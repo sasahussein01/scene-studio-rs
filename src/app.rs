@@ -29,7 +29,7 @@ const PROBE_COLOR: [f32; 4] = [0.05, 0.80, 0.30, 1.0];
 const PROBE_MILLIS: u64 = 2200;
 
 /// Drawn in the top bar, so a screenshot names the build.
-const VERSION_TEXT: &str = "0.13.0";
+const VERSION_TEXT: &str = "0.14.0";
 
 const EXPORT_W: i32 = 1920;
 const EXPORT_H: i32 = 1080;
@@ -122,6 +122,7 @@ enum Action {
     KeyB,
     Shape,
     Material,
+    Undo,
 }
 
 /// A camera pose the export can fly between.
@@ -201,6 +202,7 @@ fn build_buttons(width: f32, height: f32) -> Vec<Button> {
     let keys = [
         (Action::Shape, "SHAPE"),
         (Action::Material, "MAT"),
+        (Action::Undo, "UNDO"),
         (Action::KeyA, "KEY A"),
         (Action::KeyB, "KEY B"),
     ];
@@ -609,6 +611,7 @@ pub fn run(app: AndroidApp) {
     let mut tap_moved = 0.0f32;
     let mut next_shape: u8 = crate::shapes::SHAPE_CUBE;
     let mut next_material: u8 = 0;
+    let mut history: Vec<Vec<(Vec3, Vec3, u8)>> = Vec::new();
     let mut probe_deadline: Option<Instant> = None;
 
     trace::line("entering the main loop");
@@ -734,6 +737,10 @@ pub fn run(app: AndroidApp) {
                                     if hit(&buttons, p.x(), p.y()) == Some(action) {
                                         match action {
                                             Action::AddCube => {
+                                                history.push(scene.cubes.clone());
+                                                if history.len() > 24 {
+                                                    history.remove(0);
+                                                }
                                                 scene.add_shape(crate::shapes::pack(
                                                     next_shape,
                                                     next_material,
@@ -743,6 +750,10 @@ pub fn run(app: AndroidApp) {
                                             }
                                             Action::SetColor => {
                                                 if let Some(i) = selected {
+                                                    history.push(scene.cubes.clone());
+                                                    if history.len() > 24 {
+                                                        history.remove(0);
+                                                    }
                                                     if let Some(entry) = scene.cubes.get_mut(i) {
                                                         let next = (i + 1) % PALETTE.len();
                                                         let c = PALETTE[next];
@@ -757,6 +768,10 @@ pub fn run(app: AndroidApp) {
                                             Action::Delete => {
                                                 if let Some(i) = selected {
                                                     if i < scene.cubes.len() {
+                                                        history.push(scene.cubes.clone());
+                                                        if history.len() > 24 {
+                                                            history.remove(0);
+                                                        }
                                                         scene.cubes.remove(i);
                                                         selected = None;
                                                         save_scene(&app, &scene);
@@ -770,6 +785,10 @@ pub fn run(app: AndroidApp) {
                                                 let count = crate::shapes::SHAPE_COUNT as u8;
                                                 match selected {
                                                     Some(i) => {
+                                                        history.push(scene.cubes.clone());
+                                                        if history.len() > 24 {
+                                                            history.remove(0);
+                                                        }
                                                         if let Some(entry) = scene.cubes.get_mut(i)
                                                         {
                                                             let mat =
@@ -796,6 +815,10 @@ pub fn run(app: AndroidApp) {
                                             Action::Material => {
                                                 match selected {
                                                     Some(i) => {
+                                                        history.push(scene.cubes.clone());
+                                                        if history.len() > 24 {
+                                                            history.remove(0);
+                                                        }
                                                         if let Some(entry) = scene.cubes.get_mut(i)
                                                         {
                                                             let shape = crate::shapes::shape_of(
@@ -820,6 +843,15 @@ pub fn run(app: AndroidApp) {
                                                     }
                                                 }
                                             }
+                                            Action::Undo => match history.pop() {
+                                                Some(previous) => {
+                                                    scene.cubes = previous;
+                                                    selected = None;
+                                                    save_scene(&app, &scene);
+                                                    trace::line("undo");
+                                                }
+                                                None => trace::line("nothing to undo"),
+                                            },
                                             Action::KeyA => {
                                                 scene.key_a = Some(Pose {
                                                     yaw: camera.yaw,
