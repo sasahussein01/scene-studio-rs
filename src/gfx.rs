@@ -29,7 +29,32 @@ uniform vec3 u_base;
 uniform float u_rough;
 uniform float u_metal;
 uniform float u_kind;
+uniform float u_shadow_on;
+uniform mat4 u_light_vp;
+uniform sampler2DShadow u_shadow;
 out vec4 frag;
+const vec2 SHADOW_TEXEL = vec2(1.0 / 1024.0);
+
+float sun_visibility(vec3 world, vec3 n) {
+    if (u_shadow_on < 0.5) {
+        return 1.0;
+    }
+    vec4 lp = u_light_vp * vec4(world + n * 0.06, 1.0);
+    vec3 p = lp.xyz / lp.w * 0.5 + 0.5;
+    if (p.x < 0.0 || p.x > 1.0 || p.y < 0.0 || p.y > 1.0 || p.z > 1.0) {
+        return 1.0;
+    }
+    float bias = 0.0016;
+    float sum = 0.0;
+    for (int y = -1; y <= 1; ++y) {
+        for (int x = -1; x <= 1; ++x) {
+            vec2 offset = vec2(float(x), float(y)) * SHADOW_TEXEL * 1.4;
+            sum += texture(u_shadow, vec3(p.xy + offset, p.z - bias));
+        }
+    }
+    return sum / 9.0;
+}
+
 void main() {
     vec3 n = normalize(v_nrm);
     vec3 v = normalize(u_cam - v_world);
@@ -55,16 +80,32 @@ void main() {
     }
     vec3 l = normalize(vec3(0.35, 0.9, 0.25));
     float ndl = max(dot(n, l), 0.0);
+    float vis = sun_visibility(v_world, n);
     vec3 h = normalize(l + v);
     float spec = pow(max(dot(n, h), 0.0), mix(6.0, 220.0, 1.0 - rough));
     vec3 f0 = mix(vec3(0.04), base, metal);
-    vec3 col = base * (1.0 - metal) * ndl * 2.6;
-    col += f0 * spec * 2.2;
+    vec3 col = base * (1.0 - metal) * ndl * 2.6 * vis;
+    col += f0 * spec * 2.2 * vis;
     float up = n.y * 0.5 + 0.5;
     col += base * mix(vec3(0.030, 0.035, 0.045), vec3(0.26, 0.31, 0.42), up);
     float rim = pow(1.0 - max(dot(n, v), 0.0), 3.5);
     col += vec3(0.20, 0.30, 0.55) * rim * 0.55;
     frag = vec4(col, 1.0);
+}
+"#;
+
+const SHADOW_VS: &str = r#"#version 300 es
+layout(location=0) in vec3 a_pos;
+uniform mat4 u_light_vp;
+uniform mat4 u_model;
+void main() {
+    gl_Position = u_light_vp * u_model * vec4(a_pos, 1.0);
+}
+"#;
+
+const SHADOW_FS: &str = r#"#version 300 es
+precision mediump float;
+void main() {
 }
 "#;
 
@@ -201,6 +242,12 @@ pub struct Target {
 }
 
 #[derive(Clone, Copy)]
+pub struct Shadow {
+    fbo: glow::Framebuffer,
+    tex: glow::Texture,
+    size: i32,
+}
+
 pub struct Camera {
     pub yaw: f32,
     pub pitch: f32,
@@ -240,6 +287,8 @@ pub struct Renderer {
     scene_prog: glow::Program,
     post_prog: glow::Program,
     ui_prog: glow::Program,
+    shadow_prog: glow::Program,
+    shadow: Option<Shadow>,
     cube: Mesh,
     ground: Mesh,
     empty_vao: glow::VertexArray,
@@ -347,6 +396,8 @@ impl Renderer {
         let scene_prog = compile(&gl, SCENE_VS, SCENE_FS, "scene");
         let post_prog = compile(&gl, POST_VS, POST_FS, "post");
         let ui_prog = compile(&gl, UI_VS, UI_FS, "ui");
+        let shadow_prog = compile(&gl, SHADOW_VS, SHADOW_FS, "shadow");
+        let shadow = create_shadow(&gl, 1024);
         let (cv, ci) = cube_geometry();
         let (gv, gi) = ground_geometry();
         let cube = mesh(&gl, &cv, &ci);
@@ -382,6 +433,8 @@ impl Renderer {
             scene_prog,
             post_prog,
             ui_prog,
+            shadow_prog,
+            shadow,
             cube,
             ground,
             empty_vao,
@@ -430,6 +483,46 @@ impl Renderer {
         let (fbo, color_tex) = (self.targets[ti].fbo, self.targets[ti].color);
         unsafe {
             let gl = &self.gl;
+            // ---- shadow pass (depth only, front faces pushed back)
+            let light_vp = light_view_proj();
+            let mut shadow_on = 0.0f32;
+            if let Some(sh) = &self.shadow {
+                gl.bind_framebuffer(glow::FRAMEBUFFER, Some(sh.fbo));
+                gl.viewport(0, 0, sh.size, sh.size);
+                gl.clear(glow::DEPTH_BUFFER_BIT);
+                gl.enable(glow::POLYGON_OFFSET_FILL);
+                gl.polygon_offset(2.0, 4.0);
+                gl.use_program(Some(self.shadow_prog));
+                gl.uniform_matrix_4_f32_slice(
+                    gl.get_uniform_location(self.shadow_prog, "u_light_vp")
+                        .as_ref(),
+                    false,
+                    &light_vp.to_cols_array(),
+                );
+                gl.bind_vertex_array(Some(self.ground.vao));
+                gl.uniform_matrix_4_f32_slice(
+                    gl.get_uniform_location(self.shadow_prog, "u_model")
+                        .as_ref(),
+                    false,
+                    &Mat4::IDENTITY.to_cols_array(),
+                );
+                gl.draw_elements(glow::TRIANGLES, self.ground.count, glow::UNSIGNED_SHORT, 0);
+                gl.bind_vertex_array(Some(self.cube.vao));
+                for (pos, _) in cubes {
+                    let model =
+                        Mat4::from_translation(*pos) * Mat4::from_scale(Vec3::new(1.2, 1.2, 1.2));
+                    gl.uniform_matrix_4_f32_slice(
+                        gl.get_uniform_location(self.shadow_prog, "u_model")
+                            .as_ref(),
+                        false,
+                        &model.to_cols_array(),
+                    );
+                    gl.draw_elements(glow::TRIANGLES, self.cube.count, glow::UNSIGNED_SHORT, 0);
+                }
+                gl.bind_vertex_array(None);
+                gl.disable(glow::POLYGON_OFFSET_FILL);
+                shadow_on = 1.0;
+            }
             gl.bind_framebuffer(glow::FRAMEBUFFER, Some(fbo));
             gl.viewport(0, 0, dst_w, dst_h);
             gl.clear_color(0.012, 0.014, 0.019, 1.0);
@@ -440,6 +533,24 @@ impl Renderer {
             let eye = camera.eye();
 
             gl.use_program(Some(self.scene_prog));
+            gl.uniform_matrix_4_f32_slice(
+                gl.get_uniform_location(self.scene_prog, "u_light_vp").as_ref(),
+                false,
+                &light_vp.to_cols_array(),
+            );
+            gl.uniform_1_f32(
+                gl.get_uniform_location(self.scene_prog, "u_shadow_on").as_ref(),
+                shadow_on,
+            );
+            if let Some(sh) = &self.shadow {
+                gl.active_texture(glow::TEXTURE1);
+                gl.bind_texture(glow::TEXTURE_2D, Some(sh.tex));
+                gl.uniform_1_i32(
+                    gl.get_uniform_location(self.scene_prog, "u_shadow").as_ref(),
+                    1,
+                );
+                gl.active_texture(glow::TEXTURE0);
+            }
             gl.uniform_matrix_4_f32_slice(
                 gl.get_uniform_location(self.scene_prog, "u_viewproj").as_ref(),
                 false,
@@ -632,5 +743,63 @@ fn create_target(gl: &glow::Context, width: i32, height: i32) -> Target {
             width,
             height,
         }
+    }
+}
+
+fn light_view_proj() -> Mat4 {
+    let dir = Vec3::new(0.35, 0.9, 0.25).normalize();
+    let eye = dir * 30.0;
+    Mat4::orthographic_rh_gl(-18.0, 18.0, -18.0, 18.0, 1.0, 70.0)
+        * Mat4::look_at_rh(eye, Vec3::ZERO, Vec3::Y)
+}
+
+fn create_shadow(gl: &glow::Context, size: i32) -> Option<Shadow> {
+    unsafe {
+        let fbo = gl.create_framebuffer().ok()?;
+        gl.bind_framebuffer(glow::FRAMEBUFFER, Some(fbo));
+        let tex = gl.create_texture().ok()?;
+        gl.bind_texture(glow::TEXTURE_2D, Some(tex));
+        gl.tex_image_2d(
+            glow::TEXTURE_2D,
+            0,
+            glow::DEPTH_COMPONENT24 as i32,
+            size,
+            size,
+            0,
+            glow::DEPTH_COMPONENT,
+            glow::UNSIGNED_INT,
+            glow::PixelUnpackData::Slice(None),
+        );
+        gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_MIN_FILTER, glow::LINEAR as i32);
+        gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_MAG_FILTER, glow::LINEAR as i32);
+        gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_WRAP_S, glow::CLAMP_TO_EDGE as i32);
+        gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_WRAP_T, glow::CLAMP_TO_EDGE as i32);
+        gl.tex_parameter_i32(
+            glow::TEXTURE_2D,
+            glow::TEXTURE_COMPARE_MODE,
+            glow::COMPARE_REF_TO_TEXTURE as i32,
+        );
+        gl.tex_parameter_i32(
+            glow::TEXTURE_2D,
+            glow::TEXTURE_COMPARE_FUNC,
+            glow::LEQUAL as i32,
+        );
+        gl.framebuffer_texture_2d(
+            glow::FRAMEBUFFER,
+            glow::DEPTH_ATTACHMENT,
+            glow::TEXTURE_2D,
+            Some(tex),
+            0,
+        );
+        gl.draw_buffer(glow::NONE);
+        gl.read_buffer(glow::NONE);
+        let status = gl.check_framebuffer_status(glow::FRAMEBUFFER);
+        gl.bind_framebuffer(glow::FRAMEBUFFER, None);
+        if status != glow::FRAMEBUFFER_COMPLETE {
+            log::warn!("shadow target incomplete ({}), shadows off", status);
+            return None;
+        }
+        log::info!("shadow map {}x{} ready", size, size);
+        Some(Shadow { fbo, tex, size })
     }
 }
