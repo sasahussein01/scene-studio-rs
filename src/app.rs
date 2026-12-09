@@ -29,7 +29,7 @@ const PROBE_COLOR: [f32; 4] = [0.05, 0.80, 0.30, 1.0];
 const PROBE_MILLIS: u64 = 2200;
 
 /// Drawn in the top bar, so a screenshot names the build.
-const VERSION_TEXT: &str = "0.7.0";
+const VERSION_TEXT: &str = "0.8.0";
 
 const EXPORT_W: i32 = 1920;
 const EXPORT_H: i32 = 1080;
@@ -101,6 +101,17 @@ enum Action {
     Delete,
     ResetCamera,
     Export,
+    KeyA,
+    KeyB,
+}
+
+/// A camera pose the export can fly between.
+#[derive(Clone, Copy)]
+struct Pose {
+    yaw: f32,
+    pitch: f32,
+    distance: f32,
+    target: Vec3,
 }
 
 struct Button {
@@ -164,6 +175,24 @@ fn build_buttons(width: f32, height: f32) -> Vec<Button> {
         tint: [0.90, 0.42, 0.16, 0.96],
         icon: [1.0, 0.97, 0.94, 1.0],
     });
+    // Second row, above the toolbar: the two camera keys the export flies
+    // between. Smaller, but still a comfortable target.
+    let key = size * 0.62;
+    let key_y = y - key - gap * 0.8;
+    let keys = [(Action::KeyA, "KEY A"), (Action::KeyB, "KEY B")];
+    for (i, (action, label)) in keys.into_iter().enumerate() {
+        out.push(Button {
+            x: x0 + (key + gap) * i as f32,
+            y: key_y,
+            w: key * 1.5,
+            h: key,
+            action,
+            label,
+            shape: 4.0,
+            tint: [0.10, 0.12, 0.16, 0.90],
+            icon: [0.55, 0.80, 0.95, 1.0],
+        });
+    }
     out
 }
 
@@ -518,6 +547,8 @@ pub fn run(app: AndroidApp) {
     let mut selected: Option<usize> = None;
     let mut tap_start: Option<(f32, f32)> = None;
     let mut tap_moved = 0.0f32;
+    let mut key_a: Option<Pose> = None;
+    let mut key_b: Option<Pose> = None;
     let mut probe_deadline: Option<Instant> = None;
 
     trace::line("entering the main loop");
@@ -672,6 +703,24 @@ pub fn run(app: AndroidApp) {
                                                     trace::line("nothing selected to delete");
                                                 }
                                             }
+                                            Action::KeyA => {
+                                                key_a = Some(Pose {
+                                                    yaw: camera.yaw,
+                                                    pitch: camera.pitch,
+                                                    distance: camera.distance,
+                                                    target: camera.target,
+                                                });
+                                                trace::line("camera key A set");
+                                            }
+                                            Action::KeyB => {
+                                                key_b = Some(Pose {
+                                                    yaw: camera.yaw,
+                                                    pitch: camera.pitch,
+                                                    distance: camera.distance,
+                                                    target: camera.target,
+                                                });
+                                                trace::line("camera key B set");
+                                            }
                                             Action::ResetCamera => camera = Camera::new(),
                                             Action::Export => {
                                                 if matches!(export_state, ExportState::Idle) {
@@ -736,11 +785,21 @@ pub fn run(app: AndroidApp) {
                 if let (Some(r), Some(e)) = (&mut renderer, egl.as_ref()) {
                     if e.make_current(job.surface) {
                         let t = job.frame as f32 / job.total.max(1) as f32;
-                        let cam = Camera {
-                            yaw: camera.yaw + t * std::f32::consts::TAU,
-                            pitch: camera.pitch * 0.6 + 0.28,
-                            distance: camera.distance,
-                            target: camera.target,
+                        // A gentle ease in and out of the move.
+                        let ease = t * t * (3.0 - 2.0 * t);
+                        let cam = match (key_a, key_b) {
+                            (Some(a), Some(b)) => Camera {
+                                yaw: a.yaw + (b.yaw - a.yaw) * ease,
+                                pitch: a.pitch + (b.pitch - a.pitch) * ease,
+                                distance: a.distance + (b.distance - a.distance) * ease,
+                                target: a.target + (b.target - a.target) * ease,
+                            },
+                            _ => Camera {
+                                yaw: camera.yaw + t * std::f32::consts::TAU,
+                                pitch: camera.pitch * 0.6 + 0.28,
+                                distance: camera.distance,
+                                target: camera.target,
+                            },
                         };
                         r.draw(&cam, &scene.cubes, selected, 0.18, job.width, job.height);
                         e.presentation_time(job.surface, job.presentation_time_ns());
