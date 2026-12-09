@@ -33,11 +33,15 @@ struct Scene {
 }
 
 impl Scene {
-    fn new() -> Scene {
-        let mut scene = Scene {
+    fn empty() -> Scene {
+        Scene {
             cubes: Vec::new(),
             next_color: 0,
-        };
+        }
+    }
+
+    fn new() -> Scene {
+        let mut scene = Scene::empty();
         scene.add_cube();
         scene.add_cube();
         scene
@@ -161,6 +165,60 @@ fn hit(buttons: &[Button], x: f32, y: f32) -> Option<Action> {
     None
 }
 
+
+/// The scene lives in the app's own files directory: no permission, and it
+/// survives the app being closed.
+fn scene_path(app: &AndroidApp) -> Option<std::path::PathBuf> {
+    app.internal_data_path().map(|dir| dir.join("scene.txt"))
+}
+
+fn save_scene(app: &AndroidApp, scene: &Scene) {
+    let path = match scene_path(app) {
+        Some(p) => p,
+        None => return,
+    };
+    let mut text = String::from("scenestudio 1\n");
+    for (pos, color) in &scene.cubes {
+        text.push_str(&format!(
+            "{:.4} {:.4} {:.4} {:.4} {:.4} {:.4}\n",
+            pos.x, pos.y, pos.z, color.x, color.y, color.z
+        ));
+    }
+    match std::fs::write(&path, text) {
+        Ok(_) => log::info!("scene saved: {} primitives", scene.cubes.len()),
+        Err(e) => log::error!("scene save failed: {}", e),
+    }
+}
+
+fn load_scene(app: &AndroidApp) -> Option<Scene> {
+    let path = scene_path(app)?;
+    let text = std::fs::read_to_string(&path).ok()?;
+    let mut lines = text.lines();
+    if lines.next()? != "scenestudio 1" {
+        log::warn!("scene file has an unknown header, starting fresh");
+        return None;
+    }
+    let mut scene = Scene::empty();
+    for line in lines {
+        let nums: Vec<f32> = line
+            .split_whitespace()
+            .filter_map(|token| token.parse().ok())
+            .collect();
+        if nums.len() == 6 {
+            scene.cubes.push((
+                Vec3::new(nums[0], nums[1], nums[2]),
+                Vec3::new(nums[3], nums[4], nums[5]),
+            ));
+        }
+    }
+    if scene.cubes.is_empty() {
+        return None;
+    }
+    scene.next_color = scene.cubes.len();
+    log::info!("scene loaded: {} primitives", scene.cubes.len());
+    Some(scene)
+}
+
 fn start_export(app: &AndroidApp, egl: &Egl) -> Option<ExportJob> {
     let stamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -229,7 +287,7 @@ pub fn run(app: AndroidApp) {
     let mut renderer: Option<Renderer> = None;
     let mut window_surface: EGLSurface = std::ptr::null_mut();
     let mut camera = Camera::new();
-    let mut scene = Scene::new();
+    let mut scene = load_scene(&app).unwrap_or_else(Scene::new);
     let mut export_state = ExportState::Idle;
     let mut dragging = false;
     let mut last_touch = (0.0f32, 0.0f32);
@@ -318,7 +376,10 @@ pub fn run(app: AndroidApp) {
                                 let p = m.pointer_at_index(0);
                                 if hit(&buttons, p.x(), p.y()) == Some(action) {
                                     match action {
-                                        Action::AddCube => scene.add_cube(),
+                                        Action::AddCube => {
+                                            scene.add_cube();
+                                            save_scene(&app, &scene);
+                                        }
                                         Action::ResetCamera => camera = Camera::new(),
                                         Action::Export => {
                                             if matches!(export_state, ExportState::Idle) {
