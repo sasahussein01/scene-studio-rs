@@ -173,7 +173,9 @@ impl Egl {
     }
 }
 
-/// Builds the GL function table through `eglGetProcAddress`.
+/// Builds the GL function table. `eglGetProcAddress` is only required to
+/// answer for extensions, and a few drivers answer nothing else, so fall back
+/// to the symbol in the linked GLES library.
 pub fn load_gl() -> glow::Context {
     unsafe {
         glow::Context::from_loader_function(|name| {
@@ -181,7 +183,11 @@ pub fn load_gl() -> glow::Context {
                 Ok(c) => c,
                 Err(_) => return std::ptr::null(),
             };
-            eglGetProcAddress(c.as_ptr())
+            let direct = eglGetProcAddress(c.as_ptr());
+            if !direct.is_null() {
+                return direct;
+            }
+            libc::dlsym(libc::RTLD_DEFAULT, c.as_ptr()) as *const c_void
         })
     }
 }
