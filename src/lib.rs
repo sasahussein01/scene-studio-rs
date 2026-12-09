@@ -9,6 +9,7 @@
 mod app;
 mod egl;
 mod es2;
+mod font;
 mod export;
 mod gfx;
 mod mediastore;

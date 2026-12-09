@@ -28,22 +28,8 @@ const FAIL_PANIC: [f32; 4] = [1.0, 0.10, 0.85, 1.0]; // magenta: panic caught
 const PROBE_COLOR: [f32; 4] = [0.05, 0.80, 0.30, 1.0];
 const PROBE_MILLIS: u64 = 2200;
 
-/// The version is drawn as seven segment digits in the top bar, so a
-/// screenshot names the build without anyone reading a log.
-const VERSION_DIGITS: [u8; 3] = [0, 3, 0];
-
-const SEGMENTS: [[u8; 7]; 10] = [
-    [1, 1, 1, 1, 1, 1, 0],
-    [0, 1, 1, 0, 0, 0, 0],
-    [1, 1, 0, 1, 1, 0, 1],
-    [1, 1, 1, 1, 0, 0, 1],
-    [0, 1, 1, 0, 0, 1, 1],
-    [1, 0, 1, 1, 0, 1, 1],
-    [1, 0, 1, 1, 1, 1, 1],
-    [1, 1, 1, 0, 0, 0, 0],
-    [1, 1, 1, 1, 1, 1, 1],
-    [1, 1, 1, 1, 0, 1, 1],
-];
+/// Drawn in the top bar, so a screenshot names the build.
+const VERSION_TEXT: &str = "0.5.0";
 
 const EXPORT_W: i32 = 1920;
 const EXPORT_H: i32 = 1080;
@@ -109,6 +95,7 @@ struct Button {
     shape: f32,
     tint: [f32; 4],
     icon: [f32; 4],
+    label: &'static str,
 }
 
 enum ExportState {
@@ -136,6 +123,7 @@ fn build_buttons(width: f32, height: f32) -> Vec<Button> {
         w: size,
         h: size,
         action: Action::AddCube,
+        label: "ADD",
         shape: 2.0,
         tint: [0.13, 0.15, 0.19, 0.94],
         icon: [0.92, 0.94, 0.98, 1.0],
@@ -146,6 +134,7 @@ fn build_buttons(width: f32, height: f32) -> Vec<Button> {
         w: size,
         h: size,
         action: Action::ResetCamera,
+        label: "RESET",
         shape: 5.0,
         tint: [0.13, 0.15, 0.19, 0.94],
         icon: [0.92, 0.94, 0.98, 1.0],
@@ -156,6 +145,7 @@ fn build_buttons(width: f32, height: f32) -> Vec<Button> {
         w: wide,
         h: size,
         action: Action::Export,
+        label: "EXPORT",
         shape: 3.0,
         tint: [0.90, 0.42, 0.16, 0.96],
         icon: [1.0, 0.97, 0.94, 1.0],
@@ -163,39 +153,28 @@ fn build_buttons(width: f32, height: f32) -> Vec<Button> {
     out
 }
 
-/// One seven segment digit, returns the width it used.
-fn push_digit(verts: &mut Vec<f32>, digit: u8, x: f32, y: f32, h: f32, color: [f32; 4]) -> f32 {
-    let w = h * 0.60;
-    let t = (h * 0.17).max(3.0);
-    let h2 = h * 0.5;
-    let segs = SEGMENTS[(digit as usize) % 10];
-    let rects = [
-        (x + t, y, w - 2.0 * t, t),
-        (x + w - t, y + t, t, h2 - 1.5 * t),
-        (x + w - t, y + h2 + 0.5 * t, t, h2 - 1.5 * t),
-        (x + t, y + h - t, w - 2.0 * t, t),
-        (x, y + h2 + 0.5 * t, t, h2 - 1.5 * t),
-        (x, y + t, t, h2 - 1.5 * t),
-        (x + t, y + h2 - 0.5 * t, w - 2.0 * t, t),
-    ];
-    for (i, r) in rects.iter().enumerate() {
-        if segs[i] == 1 {
-            push_rect(verts, r.0, r.1, r.2, r.3, 0.0, color);
-        }
-    }
-    w
-}
-
-fn push_version(verts: &mut Vec<f32>, x: f32, y: f32, h: f32, color: [f32; 4]) {
-    let dot = (h * 0.16).max(3.0);
-    let gap = h * 0.22;
+/// Draws a string with the pixel font.
+fn push_text(verts: &mut Vec<f32>, text: &str, x: f32, y: f32, px: f32, color: [f32; 4]) {
     let mut cx = x;
-    for (i, digit) in VERSION_DIGITS.iter().enumerate() {
-        if i > 0 {
-            push_rect(verts, cx, y + h - dot, dot, dot, 0.0, color);
-            cx += dot + gap;
+    for ch in text.chars() {
+        if let Some(cols) = crate::font::glyph(ch) {
+            for (col, mask) in cols.iter().enumerate() {
+                for row in 0..7u8 {
+                    if mask & (1 << row) != 0 {
+                        push_rect(
+                            verts,
+                            cx + col as f32 * px,
+                            y + row as f32 * px,
+                            px,
+                            px,
+                            0.0,
+                            color,
+                        );
+                    }
+                }
+            }
         }
-        cx += push_digit(verts, *digit, cx, y, h, color) + gap;
+        cx += 6.0 * px;
     }
 }
 
@@ -741,15 +720,26 @@ pub fn run(app: AndroidApp) {
                             w,
                             bar_h,
                             0.0,
-                            [0.05, 0.06, 0.08, 0.72],
+                            [0.05, 0.06, 0.08, 0.80],
                         );
-                        let vh = (h * 0.030).clamp(26.0, 54.0);
-                        push_version(
+                        let px = (bar_h * 0.055).clamp(3.0, 7.0);
+                        let text_y = (bar_h - 7.0 * px) * 0.5;
+                        push_text(
                             &mut verts,
+                            "SCENE STUDIO",
                             30.0,
-                            (bar_h - vh) * 0.5,
-                            vh,
-                            [0.94, 0.95, 1.0, 0.96],
+                            text_y,
+                            px,
+                            [0.95, 0.96, 1.0, 0.96],
+                        );
+                        let vw = crate::font::width(VERSION_TEXT, px);
+                        push_text(
+                            &mut verts,
+                            VERSION_TEXT,
+                            w - vw - 30.0,
+                            text_y,
+                            px,
+                            [0.72, 0.80, 0.98, 0.96],
                         );
                         if let Some(first) = buttons.first() {
                             let tray = first.h + (h * 0.055).max(34.0);
@@ -777,7 +767,27 @@ pub fn run(app: AndroidApp) {
                                     icon = [0.55, 0.95, 0.60, 1.0];
                                 }
                             }
-                            push_quad(&mut verts, b, shape, icon, 0.34);
+                            let iw = b.w * 0.46;
+                            let ih = b.h * 0.46;
+                            push_rect(
+                                &mut verts,
+                                b.x + (b.w - iw) * 0.5,
+                                b.y + b.h * 0.10,
+                                iw,
+                                ih,
+                                shape,
+                                icon,
+                            );
+                            let lpx = (b.h * 0.028).clamp(2.4, 6.0);
+                            let lw = crate::font::width(b.label, lpx);
+                            push_text(
+                                &mut verts,
+                                b.label,
+                                b.x + (b.w - lw) * 0.5,
+                                b.y + b.h - 7.0 * lpx - b.h * 0.10,
+                                lpx,
+                                [0.90, 0.92, 0.97, 0.95],
+                            );
                         }
                         let progress = match &export_state {
                             ExportState::Running(job) => job.progress(),
