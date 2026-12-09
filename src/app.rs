@@ -368,6 +368,63 @@ fn start_export(app: &AndroidApp, egl: &Egl) -> Option<ExportJob> {
     Some(job)
 }
 
+/// Which renderer is running. The GLES3 one is the good one; the GLES2 one
+/// exists so a driver that refuses a GLES3 context still shows a scene.
+enum Backend {
+    Full(Renderer),
+    Simple(crate::es2::SimpleRenderer),
+}
+
+impl Backend {
+    fn dims(&self) -> (i32, i32) {
+        match self {
+            Backend::Full(r) => (r.width, r.height),
+            Backend::Simple(r) => (r.width, r.height),
+        }
+    }
+
+    fn resize(&mut self, w: i32, h: i32) {
+        match self {
+            Backend::Full(r) => r.resize(w, h),
+            Backend::Simple(r) => r.resize(w, h),
+        }
+    }
+
+    fn draw(&mut self, cam: &Camera, cubes: &[(Vec3, Vec3)], exposure: f32, w: i32, h: i32) {
+        match self {
+            Backend::Full(r) => r.draw(cam, cubes, exposure, w, h),
+            Backend::Simple(r) => r.draw(cam, cubes, exposure, w, h),
+        }
+    }
+
+    fn draw_ui(&mut self, verts: &[f32], progress: f32) {
+        match self {
+            Backend::Full(r) => r.draw_ui(verts, progress),
+            Backend::Simple(r) => r.draw_ui(verts, progress),
+        }
+    }
+}
+
+fn build_backend(gl: std::rc::Rc<glow::Context>, w: i32, h: i32, es3: bool) -> Option<Backend> {
+    if es3 {
+        if let Some(r) = Renderer::new(std::rc::Rc::clone(&gl), w, h) {
+            trace::line("full GLES3 renderer built");
+            return Some(Backend::Full(r));
+        }
+        trace::line("GLES3 renderer unavailable, trying the GLES2 one");
+    }
+    match crate::es2::SimpleRenderer::new(gl, w, h) {
+        Some(r) => {
+            trace::line("GLES2 renderer built");
+            Some(Backend::Simple(r))
+        }
+        None => {
+            trace::line("no renderer could be built, staying on a colour");
+            None
+        }
+    }
+}
+
 pub fn run(app: AndroidApp) {
     // Nothing below is allowed to close the app. Every step that can fail
     // records the failure, paints a colour that names it, and carries on.
@@ -386,7 +443,7 @@ pub fn run(app: AndroidApp) {
     };
     let gl = egl.as_ref().map(|_| std::rc::Rc::new(egl::load_gl()));
 
-    let mut renderer: Option<Renderer> = None;
+    let mut renderer: Option<Backend> = None;
     let mut window_surface: EGLSurface = std::ptr::null_mut();
     let mut camera = Camera::new();
     let mut scene = load_scene(&app).unwrap_or_else(Scene::new);
@@ -399,6 +456,7 @@ pub fn run(app: AndroidApp) {
     let mut quit = false;
     let mut renderer_pending = false;
     let mut probed = false;
+    let mut panic_count = 0u32;
     let mut probe_deadline: Option<Instant> = None;
 
     trace::line("entering the main loop");
@@ -476,6 +534,7 @@ pub fn run(app: AndroidApp) {
             window_surface = std::ptr::null_mut();
         }
 
+        let frame = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         // ---- input
         if let Ok(mut iter) = app.input_events_iter() {
             while iter.next(|event| {
@@ -645,9 +704,10 @@ pub fn run(app: AndroidApp) {
                         let (w, h) = e.surface_size(window_surface);
                         if let Some(gl) = &gl {
                             trace::line("building the renderer");
+                            let es3 = e.mode >= 3;
                             let built = std::panic::catch_unwind(
                                 std::panic::AssertUnwindSafe(|| {
-                                    Renderer::new(std::rc::Rc::clone(gl), w, h)
+                                    build_backend(std::rc::Rc::clone(gl), w, h, es3)
                                 }),
                             );
                             match built {
@@ -658,7 +718,7 @@ pub fn run(app: AndroidApp) {
                                 }
                                 Ok(None) => {
                                     fail = Some(FAIL_SHADER);
-                                    trace::line("a shader or program failed: yellow screen");
+                                    trace::line("no renderer could be built: yellow screen");
                                 }
                                 Err(_) => {
                                     fail = Some(FAIL_PANIC);
@@ -669,8 +729,9 @@ pub fn run(app: AndroidApp) {
                     }
                     match &mut renderer {
                     Some(r) => {
-                        r.draw(&camera, &scene.cubes, 0.35, r.width, r.height);
-                        let (w, h) = (r.width as f32, r.height as f32);
+                        let (dw, dh) = r.dims();
+                        r.draw(&camera, &scene.cubes, 0.35, dw, dh);
+                        let (w, h) = (dw as f32, dh as f32);
                         let mut verts = Vec::new();
                         let bar_h = (h * 0.075).max(72.0);
                         push_rect(
@@ -736,6 +797,17 @@ pub fn run(app: AndroidApp) {
                     }
                 }
                 e.swap(window_surface);
+            }
+        }
+        }));
+        if frame.is_err() {
+            panic_count += 1;
+            fail = Some(FAIL_PANIC);
+            renderer = None;
+            trace::line("a frame panicked and was contained");
+            if panic_count < 3 {
+                renderer_pending = true;
+                probe_deadline = Some(Instant::now() + Duration::from_millis(400));
             }
         }
     }
