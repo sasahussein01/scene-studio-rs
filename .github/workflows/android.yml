@@ -122,7 +122,7 @@ jobs:
           set -euo pipefail
           SHA=$(cut -d' ' -f1 SHA256.txt)
           cp scenestudio.apk "scenestudio-$VERSION.apk"
-          NOTES=$(printf 'Scene Studio RS %s, versionCode %s, commit %s\nsha256 %s\n\nCamera keys. A second toolbar row has KEY A and KEY B: frame the shot you want, tap KEY A, orbit to where the move should end, tap KEY B. Export then flies between the two poses with an ease in and out instead of orbiting on its own. With no keys set the export keeps the old orbit, so nothing breaks if he never touches them.' "$VERSION" "${{ github.run_number }}" "${{ github.sha }}" "$SHA")
+          NOTES=$(printf 'Scene Studio RS %s, versionCode %s, commit %s\nsha256 %s\n\nAmbient occlusion. The scene target now keeps depth as a texture, and the post pass reconstructs each pixel world position from it, takes a normal from the derivatives, and tests eight points in a hemisphere to darken creases and contact areas. It fades out with distance and is skipped on the sky. If the driver will not complete a framebuffer with a depth texture, it logs that, falls back to a depth renderbuffer and turns occlusion off rather than failing.' "$VERSION" "${{ github.run_number }}" "${{ github.sha }}" "$SHA")
           gh release view "v$VERSION" >/dev/null 2>&1 || \
             gh release create "v$VERSION" --title "Scene Studio RS $VERSION" --prerelease --notes "$NOTES"
           gh release upload "v$VERSION" "scenestudio-$VERSION.apk" SHA256.txt --clobber

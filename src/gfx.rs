@@ -130,10 +130,40 @@ uniform float u_punch;
 uniform float u_sat;
 uniform float u_vignette;
 uniform mat4 u_inv_vp;
+uniform mat4 u_vp;
+uniform sampler2D u_depth;
+uniform float u_ao;
 uniform vec3 u_cam;
 uniform vec3 u_sun;
 uniform vec2 u_res;
 out vec4 frag;
+// World position of the nearest surface at this pixel, from the depth buffer.
+vec3 world_at(vec2 uv) {
+    float d = texture(u_depth, uv).r;
+    vec4 p = u_inv_vp * vec4(uv * 2.0 - 1.0, d * 2.0 - 1.0, 1.0);
+    return p.xyz / p.w;
+}
+// Eight points in a hemisphere around the surface; a point counts as blocked
+// when something is closer along that direction than the sample itself.
+float occlusion(vec3 P, vec3 N) {
+    float occ = 0.0;
+    for (int i = 0; i < 8; ++i) {
+        float a = (float(i) + 0.5) * 0.7853982;
+        float r = 0.30 + 0.70 * fract(float(i) * 0.618034);
+        vec3 dir = normalize(N + vec3(cos(a), 0.0, sin(a)) * 0.9 + vec3(0.0, 0.45, 0.0));
+        vec3 S = P + dir * (0.85 * r);
+        vec4 cp = u_vp * vec4(S, 1.0);
+        vec2 suv = cp.xy / cp.w * 0.5 + 0.5;
+        if (suv.x < 0.002 || suv.x > 0.998 || suv.y < 0.002 || suv.y > 0.998) {
+            continue;
+        }
+        vec3 W = world_at(suv);
+        if (length(P - W) < length(S - P) - 0.05) {
+            occ += 1.0;
+        }
+    }
+    return clamp(1.0 - occ / 8.0 * u_ao, 0.0, 1.0);
+}
 vec3 to2020(vec3 v) {
     return vec3(
         dot(vec3(0.842479062253094, 0.0423282422610123, 0.0423756549057051), v),
@@ -169,6 +199,15 @@ void main() {
         glow += max(texture(u_scene, v_uv + o).rgb - vec3(0.85), vec3(0.0));
     }
     c += glow * 0.075;
+    if (u_ao > 0.001 && s.a > 0.5) {
+        vec3 P = world_at(v_uv);
+        vec3 N = normalize(cross(dFdx(P), dFdy(P)));
+        if (dot(N, P - u_cam) > 0.0) {
+            N = -N;
+        }
+        float fade = clamp(1.0 - length(P - u_cam) / 45.0, 0.0, 1.0);
+        c = mix(c, s.rgb * occlusion(P, N), fade);
+    }
     c *= u_exposure;
     float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
     c = mix(vec3(l), c, 1.0 + 0.35 * u_punch * u_sat);
@@ -262,6 +301,9 @@ pub struct Target {
     fbo: glow::Framebuffer,
     color: glow::Texture,
     depth: glow::Renderbuffer,
+    /// Depth as a texture when the driver allows it, which is what ambient
+    /// occlusion reads. None means a plain renderbuffer and no occlusion.
+    depth_tex: Option<glow::Texture>,
     pub width: i32,
     pub height: i32,
 }
@@ -725,6 +767,25 @@ impl Renderer {
                 false,
                 &vp.inverse().to_cols_array(),
             );
+            let depth_tex = self.targets[ti].depth_tex;
+            if let Some(dt) = depth_tex {
+                gl.active_texture(glow::TEXTURE2);
+                gl.bind_texture(glow::TEXTURE_2D, Some(dt));
+                gl.uniform_1_i32(
+                    gl.get_uniform_location(self.post_prog, "u_depth").as_ref(),
+                    2,
+                );
+                gl.active_texture(glow::TEXTURE0);
+            }
+            gl.uniform_matrix_4_f32_slice(
+                gl.get_uniform_location(self.post_prog, "u_vp").as_ref(),
+                false,
+                &vp.to_cols_array(),
+            );
+            gl.uniform_1_f32(
+                gl.get_uniform_location(self.post_prog, "u_ao").as_ref(),
+                if depth_tex.is_some() { 0.8 } else { 0.0 },
+            );
             gl.uniform_3_f32(
                 gl.get_uniform_location(self.post_prog, "u_cam").as_ref(),
                 eye.x,
@@ -825,15 +886,59 @@ fn create_target(gl: &glow::Context, width: i32, height: i32) -> Target {
             Some(color),
             0,
         );
+        // Depth as a texture first: ambient occlusion needs to read it.
+        // If the driver will not complete a framebuffer with it, drop to a
+        // renderbuffer and turn occlusion off rather than fail.
+        let mut depth_tex = None;
+        if let Ok(tex) = gl.create_texture() {
+            gl.bind_texture(glow::TEXTURE_2D, Some(tex));
+            gl.tex_image_2d(
+                glow::TEXTURE_2D,
+                0,
+                glow::DEPTH_COMPONENT24 as i32,
+                width,
+                height,
+                0,
+                glow::DEPTH_COMPONENT,
+                glow::UNSIGNED_INT,
+                glow::PixelUnpackData::Slice(None),
+            );
+            gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_MIN_FILTER, glow::NEAREST as i32);
+            gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_MAG_FILTER, glow::NEAREST as i32);
+            gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_WRAP_S, glow::CLAMP_TO_EDGE as i32);
+            gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_WRAP_T, glow::CLAMP_TO_EDGE as i32);
+            gl.framebuffer_texture_2d(
+                glow::FRAMEBUFFER,
+                glow::DEPTH_ATTACHMENT,
+                glow::TEXTURE_2D,
+                Some(tex),
+                0,
+            );
+            if gl.check_framebuffer_status(glow::FRAMEBUFFER) == glow::FRAMEBUFFER_COMPLETE {
+                depth_tex = Some(tex);
+            } else {
+                gl.framebuffer_texture_2d(
+                    glow::FRAMEBUFFER,
+                    glow::DEPTH_ATTACHMENT,
+                    glow::TEXTURE_2D,
+                    None,
+                    0,
+                );
+                gl.delete_texture(tex);
+                log::info!("depth texture incomplete, ambient occlusion off");
+            }
+        }
         let depth = gl.create_renderbuffer().expect("rb");
-        gl.bind_renderbuffer(glow::RENDERBUFFER, Some(depth));
-        gl.renderbuffer_storage(glow::RENDERBUFFER, glow::DEPTH_COMPONENT24, width, height);
-        gl.framebuffer_renderbuffer(
-            glow::FRAMEBUFFER,
-            glow::DEPTH_ATTACHMENT,
-            glow::RENDERBUFFER,
-            Some(depth),
-        );
+        if depth_tex.is_none() {
+            gl.bind_renderbuffer(glow::RENDERBUFFER, Some(depth));
+            gl.renderbuffer_storage(glow::RENDERBUFFER, glow::DEPTH_COMPONENT24, width, height);
+            gl.framebuffer_renderbuffer(
+                glow::FRAMEBUFFER,
+                glow::DEPTH_ATTACHMENT,
+                glow::RENDERBUFFER,
+                Some(depth),
+            );
+        }
         let status = gl.check_framebuffer_status(glow::FRAMEBUFFER);
         if status != glow::FRAMEBUFFER_COMPLETE {
             log::warn!("HDR target incomplete ({}), falling back to RGBA8", status);
@@ -854,6 +959,7 @@ fn create_target(gl: &glow::Context, width: i32, height: i32) -> Target {
             fbo,
             color,
             depth,
+            depth_tex,
             width,
             height,
         }
