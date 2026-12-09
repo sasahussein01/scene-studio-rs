@@ -6,7 +6,6 @@
 
 use std::ffi::{c_char, c_void, CString};
 use std::fs::File;
-use std::os::unix::io::AsRawFd;
 
 use crate::egl::EGLSurface;
 
@@ -92,7 +91,8 @@ impl ExportJob {
         fps: i32,
         frames: i32,
         path: String,
-        file: File,
+        file: Option<File>,
+        fd: i32,
     ) -> Option<ExportJob> {
         unsafe {
             let format = AMediaFormat_new();
@@ -146,7 +146,7 @@ impl ExportJob {
                 AMediaFormat_delete(format);
                 return None;
             }
-            let muxer = AMediaMuxer_new(file.as_raw_fd(), MUXER_FORMAT_MPEG4);
+            let muxer = AMediaMuxer_new(fd, MUXER_FORMAT_MPEG4);
             if muxer.is_null() {
                 log::error!("muxer open failed");
                 AMediaCodec_stop(codec);
@@ -175,7 +175,7 @@ impl ExportJob {
                 total: frames,
                 track: -1,
                 muxer_started: false,
-                file: Some(file),
+                file,
                 path,
             })
         }

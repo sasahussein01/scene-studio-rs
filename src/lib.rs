@@ -8,6 +8,7 @@ mod app;
 mod egl;
 mod export;
 mod gfx;
+mod mediastore;
 
 #[no_mangle]
 pub fn android_main(app: android_activity::AndroidApp) {

@@ -2,6 +2,7 @@
 
 use std::ffi::c_void;
 use std::fs::File;
+use std::os::unix::io::AsRawFd;
 use std::time::{Duration, Instant};
 
 use android_activity::input::{InputEvent, MotionAction};
@@ -161,31 +162,52 @@ fn hit(buttons: &[Button], x: f32, y: f32) -> Option<Action> {
 }
 
 fn start_export(app: &AndroidApp, egl: &Egl) -> Option<ExportJob> {
-    let dir = app.external_data_path()?;
-    if std::fs::create_dir_all(&dir).is_err() {
-        log::error!("cannot create {}", dir.display());
-        return None;
-    }
     let stamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0);
-    let path = dir.join(format!("scene-{}.mp4", stamp));
-    let file = match File::create(&path) {
-        Ok(f) => f,
-        Err(e) => {
-            log::error!("cannot create {}: {}", path.display(), e);
+    let name = format!("scene-{}.mp4", stamp);
+    let frames = EXPORT_SECONDS * EXPORT_FPS;
+
+    // The gallery first: a video he cannot find is worse than no video. If
+    // MediaStore refuses (old Android, no scoped storage) fall back to the
+    // app's own folder so the export still lands somewhere.
+    let mut job = if let Some(target) = crate::mediastore::create_video(&name) {
+        ExportJob::new(
+            EXPORT_W,
+            EXPORT_H,
+            EXPORT_FPS,
+            frames,
+            target.uri,
+            None,
+            target.fd,
+        )?
+    } else {
+        let dir = app.external_data_path()?;
+        if std::fs::create_dir_all(&dir).is_err() {
+            log::error!("cannot create {}", dir.display());
             return None;
         }
+        let path = dir.join(&name);
+        let file = match File::create(&path) {
+            Ok(f) => f,
+            Err(e) => {
+                log::error!("cannot create {}: {}", path.display(), e);
+                return None;
+            }
+        };
+        let fd = file.as_raw_fd();
+        ExportJob::new(
+            EXPORT_W,
+            EXPORT_H,
+            EXPORT_FPS,
+            frames,
+            path.to_string_lossy().to_string(),
+            Some(file),
+            fd,
+        )?
     };
-    let mut job = ExportJob::new(
-        EXPORT_W,
-        EXPORT_H,
-        EXPORT_FPS,
-        EXPORT_SECONDS * EXPORT_FPS,
-        path.to_string_lossy().to_string(),
-        file,
-    )?;
+
     let surface = egl.create_window_surface(job.window);
     if surface.is_null() {
         log::error!("encoder EGL surface failed");

@@ -16,6 +16,8 @@ glow = "0.16"
 glam = { version = "0.30", features = ["bytemuck"] }
 bytemuck = { version = "1", features = ["derive"] }
 libc = "0.2"
+jni = "0.21"
+ndk-context = "0.1"
 
 [profile.release]
 opt-level = 3
