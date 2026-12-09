@@ -12,6 +12,7 @@ use glam::{Mat4, Vec3};
 use glow::HasContext;
 
 use crate::gfx::Camera;
+use crate::shapes;
 
 const SCENE_VS: &str = r#"#version 100
 attribute vec3 a_pos;
@@ -155,7 +156,7 @@ pub struct SimpleRenderer {
     gl: Rc<glow::Context>,
     scene_prog: glow::Program,
     ui_prog: glow::Program,
-    cube: (glow::Buffer, glow::Buffer, i32),
+    meshes: Vec<(glow::Buffer, glow::Buffer, i32)>,
     ground: (glow::Buffer, glow::Buffer, i32),
     ui_vbo: glow::Buffer,
     pub width: i32,
@@ -166,7 +167,6 @@ impl SimpleRenderer {
     pub fn new(gl: Rc<glow::Context>, width: i32, height: i32) -> Option<SimpleRenderer> {
         let scene_prog = compile(&gl, SCENE_VS, SCENE_FS, "scene")?;
         let ui_prog = compile(&gl, UI_VS, UI_FS, "ui")?;
-        let (cv, ci) = cube_geometry();
         let (gv, gi) = ground_geometry();
         unsafe {
             let upload = |verts: &[f32], idx: &[u16]| -> Option<(glow::Buffer, glow::Buffer, i32)> {
@@ -186,8 +186,12 @@ impl SimpleRenderer {
                 );
                 Some((vbo, ibo, idx.len() as i32))
             };
-            let cube = upload(&cv, &ci)?;
             let ground = upload(&gv, &gi)?;
+            let mut meshes = Vec::new();
+            for i in 0..shapes::SHAPE_COUNT {
+                let (v, idx) = shapes::geometry(i as u8);
+                meshes.push(upload(&v, &idx)?);
+            }
             let ui_vbo = gl.create_buffer().ok()?;
             gl.bind_buffer(glow::ARRAY_BUFFER, Some(ui_vbo));
             gl.buffer_data_u8_slice(glow::ARRAY_BUFFER, &[0u8; 4], glow::DYNAMIC_DRAW);
@@ -200,7 +204,7 @@ impl SimpleRenderer {
                 gl,
                 scene_prog,
                 ui_prog,
-                cube,
+                meshes,
                 ground,
                 ui_vbo,
                 width: width.max(1),
@@ -231,7 +235,7 @@ impl SimpleRenderer {
     pub fn draw(
         &mut self,
         camera: &Camera,
-        cubes: &[(Vec3, Vec3)],
+        cubes: &[(Vec3, Vec3, u8)],
         _selected: Option<usize>,
         _exposure: f32,
         w: i32,
@@ -269,7 +273,7 @@ impl SimpleRenderer {
             gl.uniform_1_f32(gl.get_uniform_location(self.scene_prog, "u_grid").as_ref(), 1.0);
             self.draw_mesh(&self.ground);
             gl.uniform_1_f32(gl.get_uniform_location(self.scene_prog, "u_grid").as_ref(), 0.0);
-            for (pos, color) in cubes {
+            for (pos, color, shape) in cubes {
                 let mvp = view_proj * Mat4::from_translation(*pos);
                 gl.uniform_matrix_4_f32_slice(
                     gl.get_uniform_location(self.scene_prog, "u_mvp").as_ref(),
@@ -288,7 +292,8 @@ impl SimpleRenderer {
                     color.y,
                     color.z,
                 );
-                self.draw_mesh(&self.cube);
+                let m = &self.meshes[(*shape as usize).min(self.meshes.len() - 1)];
+                self.draw_mesh(m);
             }
         }
     }

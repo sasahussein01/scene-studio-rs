@@ -122,7 +122,7 @@ jobs:
           set -euo pipefail
           SHA=$(cut -d' ' -f1 SHA256.txt)
           cp scenestudio.apk "scenestudio-$VERSION.apk"
-          NOTES=$(printf 'Scene Studio RS %s, versionCode %s, commit %s\nsha256 %s\n\nAmbient occlusion. The scene target now keeps depth as a texture, and the post pass reconstructs each pixel world position from it, takes a normal from the derivatives, and tests eight points in a hemisphere to darken creases and contact areas. It fades out with distance and is skipped on the sky. If the driver will not complete a framebuffer with a depth texture, it logs that, falls back to a depth renderbuffer and turns occlusion off rather than failing.' "$VERSION" "${{ github.run_number }}" "${{ github.sha }}" "$SHA")
+          NOTES=$(printf 'Scene Studio RS %s, versionCode %s, commit %s\nsha256 %s\n\nFour primitive shapes: cube, sphere, pyramid and cylinder, generated as real geometry with normals so they light and shadow properly on both renderer paths. SHAPE in the second toolbar row cycles the shape for the next primitive, or changes the shape of whatever is selected. The scene file stores the shape per primitive and older files still load as cubes. The fresh-launch scene shows one of each.' "$VERSION" "${{ github.run_number }}" "${{ github.sha }}" "$SHA")
           gh release view "v$VERSION" >/dev/null 2>&1 || \
             gh release create "v$VERSION" --title "Scene Studio RS $VERSION" --prerelease --notes "$NOTES"
           gh release upload "v$VERSION" "scenestudio-$VERSION.apk" SHA256.txt --clobber

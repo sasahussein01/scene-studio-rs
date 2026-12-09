@@ -29,7 +29,7 @@ const PROBE_COLOR: [f32; 4] = [0.05, 0.80, 0.30, 1.0];
 const PROBE_MILLIS: u64 = 2200;
 
 /// Drawn in the top bar, so a screenshot names the build.
-const VERSION_TEXT: &str = "0.9.0";
+const VERSION_TEXT: &str = "0.10.0";
 
 const EXPORT_W: i32 = 1920;
 const EXPORT_H: i32 = 1080;
@@ -46,7 +46,7 @@ const PALETTE: [[f32; 3]; 6] = [
 ];
 
 struct Scene {
-    cubes: Vec<(Vec3, Vec3)>,
+    cubes: Vec<(Vec3, Vec3, u8)>,
     next_color: usize,
 }
 
@@ -73,24 +73,35 @@ impl Scene {
         for (x, y, z) in layout {
             let c = PALETTE[scene.next_color % PALETTE.len()];
             scene.next_color += 1;
+            let shape = match scene.cubes.len() {
+                0 => crate::shapes::SHAPE_CUBE,
+                1 => crate::shapes::SHAPE_SPHERE,
+                2 => crate::shapes::SHAPE_PYRAMID,
+                3 => crate::shapes::SHAPE_CYLINDER,
+                _ => crate::shapes::SHAPE_CUBE,
+            };
             scene
                 .cubes
-                .push((Vec3::new(x, y, z), Vec3::new(c[0], c[1], c[2])));
+                .push((Vec3::new(x, y, z), Vec3::new(c[0], c[1], c[2]), shape));
         }
         scene
     }
 
-    fn add_cube(&mut self) {
+    fn add_shape(&mut self, shape: u8) {
         let c = PALETTE[self.next_color % PALETTE.len()];
         self.next_color += 1;
         let n = self.cubes.len() as f32;
         let angle = n * 1.1;
         let radius = 1.6 + 0.45 * n;
-        let pos = Vec3::new(angle.cos() * radius, 0.6, angle.sin() * radius);
-        self.cubes.push((pos, Vec3::new(c[0], c[1], c[2])));
+        let pos = Vec3::new(angle.cos() * radius, 0.7, angle.sin() * radius);
+        self.cubes.push((pos, Vec3::new(c[0], c[1], c[2]), shape));
         if self.cubes.len() > 24 {
             self.cubes.remove(0);
         }
+    }
+
+    fn add_cube(&mut self) {
+        self.add_shape(crate::shapes::SHAPE_CUBE);
     }
 }
 
@@ -103,6 +114,7 @@ enum Action {
     Export,
     KeyA,
     KeyB,
+    Shape,
 }
 
 /// A camera pose the export can fly between.
@@ -179,7 +191,11 @@ fn build_buttons(width: f32, height: f32) -> Vec<Button> {
     // between. Smaller, but still a comfortable target.
     let key = size * 0.62;
     let key_y = y - key - gap * 0.8;
-    let keys = [(Action::KeyA, "KEY A"), (Action::KeyB, "KEY B")];
+    let keys = [
+        (Action::Shape, "SHAPE"),
+        (Action::KeyA, "KEY A"),
+        (Action::KeyB, "KEY B"),
+    ];
     for (i, (action, label)) in keys.into_iter().enumerate() {
         out.push(Button {
             x: x0 + (key + gap) * i as f32,
@@ -197,10 +213,10 @@ fn build_buttons(width: f32, height: f32) -> Vec<Button> {
 }
 
 /// Ray against the axis aligned box of each primitive; nearest hit wins.
-fn pick(origin: Vec3, dir: Vec3, cubes: &[(Vec3, Vec3)]) -> Option<usize> {
+fn pick(origin: Vec3, dir: Vec3, cubes: &[(Vec3, Vec3, u8)]) -> Option<usize> {
     let mut best: Option<(f32, usize)> = None;
-    for (i, (pos, _)) in cubes.iter().enumerate() {
-        let half = Vec3::splat(0.62);
+    for (i, (pos, _, _)) in cubes.iter().enumerate() {
+        let half = Vec3::splat(crate::shapes::HALF + 0.03);
         let min = *pos - half;
         let max = *pos + half;
         let mut t0 = 0.0f32;
@@ -349,10 +365,10 @@ fn save_scene(app: &AndroidApp, scene: &Scene) {
         None => return,
     };
     let mut text = String::from("scenestudio 1\n");
-    for (pos, color) in &scene.cubes {
+    for (pos, color, shape) in &scene.cubes {
         text.push_str(&format!(
-            "{:.4} {:.4} {:.4} {:.4} {:.4} {:.4}\n",
-            pos.x, pos.y, pos.z, color.x, color.y, color.z
+            "{:.4} {:.4} {:.4} {:.4} {:.4} {:.4} {}\n",
+            pos.x, pos.y, pos.z, color.x, color.y, color.z, shape
         ));
     }
     match std::fs::write(&path, text) {
@@ -375,10 +391,16 @@ fn load_scene(app: &AndroidApp) -> Option<Scene> {
             .split_whitespace()
             .filter_map(|token| token.parse().ok())
             .collect();
-        if nums.len() == 6 {
+        if nums.len() >= 6 {
+            let shape = if nums.len() >= 7 {
+                nums[6].max(0.0).min(3.0) as u8
+            } else {
+                crate::shapes::SHAPE_CUBE
+            };
             scene.cubes.push((
                 Vec3::new(nums[0], nums[1], nums[2]),
                 Vec3::new(nums[3], nums[4], nums[5]),
+                shape,
             ));
         }
     }
@@ -472,7 +494,7 @@ impl Backend {
     fn draw(
         &mut self,
         cam: &Camera,
-        cubes: &[(Vec3, Vec3)],
+        cubes: &[(Vec3, Vec3, u8)],
         selected: Option<usize>,
         exposure: f32,
         w: i32,
@@ -547,6 +569,7 @@ pub fn run(app: AndroidApp) {
     let mut selected: Option<usize> = None;
     let mut tap_start: Option<(f32, f32)> = None;
     let mut tap_moved = 0.0f32;
+    let mut next_shape: u8 = crate::shapes::SHAPE_CUBE;
     let mut key_a: Option<Pose> = None;
     let mut key_b: Option<Pose> = None;
     let mut probe_deadline: Option<Instant> = None;
@@ -674,7 +697,7 @@ pub fn run(app: AndroidApp) {
                                     if hit(&buttons, p.x(), p.y()) == Some(action) {
                                         match action {
                                             Action::AddCube => {
-                                                scene.add_cube();
+                                                scene.add_shape(next_shape);
                                                 save_scene(&app, &scene);
                                                 trace::line("primitive added");
                                             }
@@ -701,6 +724,26 @@ pub fn run(app: AndroidApp) {
                                                     }
                                                 } else {
                                                     trace::line("nothing selected to delete");
+                                                }
+                                            }
+                                            Action::Shape => {
+                                                let count = crate::shapes::SHAPE_COUNT as u8;
+                                                match selected {
+                                                    Some(i) => {
+                                                        if let Some(entry) = scene.cubes.get_mut(i)
+                                                        {
+                                                            entry.2 = (entry.2 + 1) % count;
+                                                            save_scene(&app, &scene);
+                                                            trace::line("shape changed");
+                                                        }
+                                                    }
+                                                    None => {
+                                                        next_shape = (next_shape + 1) % count;
+                                                        trace::line(&format!(
+                                                            "new primitives are shape {}",
+                                                            next_shape
+                                                        ));
+                                                    }
                                                 }
                                             }
                                             Action::KeyA => {

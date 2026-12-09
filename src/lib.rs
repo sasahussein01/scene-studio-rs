@@ -13,6 +13,7 @@ mod font;
 mod export;
 mod gfx;
 mod mediastore;
+mod shapes;
 mod trace;
 
 #[no_mangle]

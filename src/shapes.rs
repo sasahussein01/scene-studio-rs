@@ -1,0 +1,152 @@
+//! Primitive geometry shared by both renderers. Every shape is a plain
+//! triangle list with position and normal, six floats a vertex, so the GLES3
+//! and the GLES2 paths can upload the same bytes.
+
+pub const SHAPE_CUBE: u8 = 0;
+pub const SHAPE_SPHERE: u8 = 1;
+pub const SHAPE_PYRAMID: u8 = 2;
+pub const SHAPE_CYLINDER: u8 = 3;
+pub const SHAPE_COUNT: usize = 4;
+
+/// Half extent of every primitive, used for picking as well as geometry.
+pub const HALF: f32 = 0.6;
+
+pub fn geometry(shape: u8) -> (Vec<f32>, Vec<u16>) {
+    match shape {
+        SHAPE_SPHERE => sphere(0.5, 24, 16),
+        SHAPE_PYRAMID => pyramid(0.5),
+        SHAPE_CYLINDER => cylinder(0.5, 0.5, 20),
+        _ => cube(0.5),
+    }
+}
+
+fn cube(h: f32) -> (Vec<f32>, Vec<u16>) {
+    let faces: [([f32; 3], [[f32; 3]; 4]); 6] = [
+        ([0.0, 0.0, 1.0], [[-1.0, -1.0, 1.0], [1.0, -1.0, 1.0], [1.0, 1.0, 1.0], [-1.0, 1.0, 1.0]]),
+        ([0.0, 0.0, -1.0], [[1.0, -1.0, -1.0], [-1.0, -1.0, -1.0], [-1.0, 1.0, -1.0], [1.0, 1.0, -1.0]]),
+        ([1.0, 0.0, 0.0], [[1.0, -1.0, 1.0], [1.0, -1.0, -1.0], [1.0, 1.0, -1.0], [1.0, 1.0, 1.0]]),
+        ([-1.0, 0.0, 0.0], [[-1.0, -1.0, -1.0], [-1.0, -1.0, 1.0], [-1.0, 1.0, 1.0], [-1.0, 1.0, -1.0]]),
+        ([0.0, 1.0, 0.0], [[-1.0, 1.0, 1.0], [1.0, 1.0, 1.0], [1.0, 1.0, -1.0], [-1.0, 1.0, -1.0]]),
+        ([0.0, -1.0, 0.0], [[-1.0, -1.0, -1.0], [1.0, -1.0, -1.0], [1.0, -1.0, 1.0], [-1.0, -1.0, 1.0]]),
+    ];
+    let mut verts = Vec::new();
+    let mut idx: Vec<u16> = Vec::new();
+    for (f, (normal, corners)) in faces.iter().enumerate() {
+        for c in corners {
+            verts.extend_from_slice(&[c[0] * h, c[1] * h, c[2] * h]);
+            verts.extend_from_slice(normal);
+        }
+        let b = (f * 4) as u16;
+        idx.extend_from_slice(&[b, b + 1, b + 2, b, b + 2, b + 3]);
+    }
+    (verts, idx)
+}
+
+fn sphere(r: f32, rings: usize, segments: usize) -> (Vec<f32>, Vec<u16>) {
+    let mut verts = Vec::new();
+    let mut idx: Vec<u16> = Vec::new();
+    for ring in 0..=rings {
+        let v = ring as f32 / rings as f32;
+        let phi = v * std::f32::consts::PI;
+        let y = phi.cos();
+        let s = phi.sin();
+        for seg in 0..=segments {
+            let u = seg as f32 / segments as f32;
+            let theta = u * std::f32::consts::TAU;
+            let n = [s * theta.cos(), y, s * theta.sin()];
+            verts.extend_from_slice(&[n[0] * r, n[1] * r, n[2] * r]);
+            verts.extend_from_slice(&n);
+        }
+    }
+    let row = segments + 1;
+    for ring in 0..rings {
+        for seg in 0..segments {
+            let a = (ring * row + seg) as u16;
+            let b = a + 1;
+            let c = a + row as u16;
+            let d = c + 1;
+            idx.extend_from_slice(&[a, c, b, b, c, d]);
+        }
+    }
+    (verts, idx)
+}
+
+fn pyramid(h: f32) -> (Vec<f32>, Vec<u16>) {
+    // Square base, apex on top. Flat normals per face so it reads sharp.
+    let base = [
+        [-h, -h, -h],
+        [h, -h, -h],
+        [h, -h, h],
+        [-h, -h, h],
+    ];
+    let apex = [0.0, h * 1.6, 0.0];
+    let mut verts = Vec::new();
+    let mut idx: Vec<u16> = Vec::new();
+    let mut push = |a: [f32; 3], b: [f32; 3], c: [f32; 3]| {
+        let ab = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+        let ac = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+        let mut n = [
+            ab[1] * ac[2] - ab[2] * ac[1],
+            ab[2] * ac[0] - ab[0] * ac[2],
+            ab[0] * ac[1] - ab[1] * ac[0],
+        ];
+        let len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt().max(1e-6);
+        n = [n[0] / len, n[1] / len, n[2] / len];
+        let base_index = (verts.len() / 6) as u16;
+        for p in [a, b, c] {
+            verts.extend_from_slice(&p);
+            verts.extend_from_slice(&n);
+        }
+        idx.extend_from_slice(&[base_index, base_index + 1, base_index + 2]);
+    };
+    for i in 0..4 {
+        push(base[i], base[(i + 1) % 4], apex);
+    }
+    // Base, facing down.
+    push(base[0], base[2], base[1]);
+    push(base[0], base[3], base[2]);
+    (verts, idx)
+}
+
+fn cylinder(r: f32, h: f32, sides: usize) -> (Vec<f32>, Vec<u16>) {
+    let mut verts = Vec::new();
+    let mut idx: Vec<u16> = Vec::new();
+    // Side wall.
+    for i in 0..sides {
+        let a0 = i as f32 / sides as f32 * std::f32::consts::TAU;
+        let a1 = (i + 1) as f32 / sides as f32 * std::f32::consts::TAU;
+        let p0 = [a0.cos() * r, -h, a0.sin() * r];
+        let p1 = [a1.cos() * r, -h, a1.sin() * r];
+        let p2 = [a1.cos() * r, h, a1.sin() * r];
+        let p3 = [a0.cos() * r, h, a0.sin() * r];
+        let n0 = [a0.cos(), 0.0, a0.sin()];
+        let n1 = [a1.cos(), 0.0, a1.sin()];
+        let b = (verts.len() / 6) as u16;
+        for (p, n) in [(p0, n0), (p1, n1), (p2, n1), (p3, n0)] {
+            verts.extend_from_slice(&p);
+            verts.extend_from_slice(&n);
+        }
+        idx.extend_from_slice(&[b, b + 1, b + 2, b, b + 2, b + 3]);
+    }
+    // Caps.
+    for (y, ny) in [(h, 1.0f32), (-h, -1.0f32)] {
+        let centre = (verts.len() / 6) as u16;
+        verts.extend_from_slice(&[0.0, y, 0.0]);
+        verts.extend_from_slice(&[0.0, ny, 0.0]);
+        for i in 0..=sides {
+            let a = i as f32 / sides as f32 * std::f32::consts::TAU;
+            verts.extend_from_slice(&[a.cos() * r, y, a.sin() * r]);
+            verts.extend_from_slice(&[0.0, ny, 0.0]);
+        }
+        for i in 0..sides as u16 {
+            let i0 = centre + 1 + i;
+            let i1 = i0 + 1;
+            if ny > 0.0 {
+                idx.extend_from_slice(&[centre, i0, i1]);
+            } else {
+                idx.extend_from_slice(&[centre, i1, i0]);
+            }
+        }
+    }
+    (verts, idx)
+}

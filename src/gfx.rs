@@ -5,6 +5,8 @@ use glam::{Mat4, Vec3};
 use glow::HasContext;
 use std::rc::Rc;
 
+use crate::shapes;
+
 const SCENE_VS: &str = r#"#version 300 es
 layout(location=0) in vec3 a_pos;
 layout(location=1) in vec3 a_nrm;
@@ -356,7 +358,7 @@ pub struct Renderer {
     ui_prog: glow::Program,
     shadow_prog: glow::Program,
     shadow: Option<Shadow>,
-    cube: Mesh,
+    meshes: Vec<Mesh>,
     ground: Mesh,
     empty_vao: glow::VertexArray,
     ui_vao: glow::VertexArray,
@@ -500,10 +502,14 @@ impl Renderer {
         let ui_prog = compile(&gl, UI_VS, UI_FS, "ui")?;
         let shadow_prog = compile(&gl, SHADOW_VS, SHADOW_FS, "shadow")?;
         let shadow = create_shadow(&gl, 1024);
-        let (cv, ci) = cube_geometry();
         let (gv, gi) = ground_geometry();
-        let cube = mesh(&gl, &cv, &ci);
         let ground = mesh(&gl, &gv, &gi);
+        let meshes: Vec<Mesh> = (0..shapes::SHAPE_COUNT)
+            .map(|i| {
+                let (v, idx) = shapes::geometry(i as u8);
+                mesh(&gl, &v, &idx)
+            })
+            .collect();
         let (empty_vao, ui_vao, ui_vbo) = unsafe {
             let empty = gl.create_vertex_array().expect("empty vao");
             let uvao = gl.create_vertex_array().expect("ui vao");
@@ -537,7 +543,7 @@ impl Renderer {
             ui_prog,
             shadow_prog,
             shadow,
-            cube,
+            meshes,
             ground,
             empty_vao,
             ui_vao,
@@ -574,7 +580,7 @@ impl Renderer {
     pub fn draw(
         &mut self,
         camera: &Camera,
-        cubes: &[(Vec3, Vec3)],
+        cubes: &[(Vec3, Vec3, u8)],
         selected: Option<usize>,
         vignette: f32,
         dst_w: i32,
@@ -610,8 +616,9 @@ impl Renderer {
                     &Mat4::IDENTITY.to_cols_array(),
                 );
                 gl.draw_elements(glow::TRIANGLES, self.ground.count, glow::UNSIGNED_SHORT, 0);
-                gl.bind_vertex_array(Some(self.cube.vao));
-                for (pos, _) in cubes {
+                for (pos, _, shape) in cubes {
+                    let m = &self.meshes[(*shape as usize).min(self.meshes.len() - 1)];
+                    gl.bind_vertex_array(Some(m.vao));
                     let model =
                         Mat4::from_translation(*pos) * Mat4::from_scale(Vec3::new(1.2, 1.2, 1.2));
                     gl.uniform_matrix_4_f32_slice(
@@ -620,7 +627,7 @@ impl Renderer {
                         false,
                         &model.to_cols_array(),
                     );
-                    gl.draw_elements(glow::TRIANGLES, self.cube.count, glow::UNSIGNED_SHORT, 0);
+                    gl.draw_elements(glow::TRIANGLES, m.count, glow::UNSIGNED_SHORT, 0);
                 }
                 gl.bind_vertex_array(None);
                 gl.disable(glow::POLYGON_OFFSET_FILL);
@@ -694,12 +701,13 @@ impl Renderer {
             );
             gl.draw_elements(glow::TRIANGLES, self.ground.count, glow::UNSIGNED_SHORT, 0);
 
-            gl.bind_vertex_array(Some(self.cube.vao));
             gl.uniform_1_f32(
                 gl.get_uniform_location(self.scene_prog, "u_kind").as_ref(),
                 0.0,
             );
-            for (pos, color) in cubes {
+            for (pos, color, shape) in cubes {
+                let m = &self.meshes[(*shape as usize).min(self.meshes.len() - 1)];
+                gl.bind_vertex_array(Some(m.vao));
                 let model = Mat4::from_translation(*pos) * Mat4::from_scale(Vec3::new(1.2, 1.2, 1.2));
                 gl.uniform_matrix_4_f32_slice(
                     gl.get_uniform_location(self.scene_prog, "u_model").as_ref(),
@@ -720,12 +728,14 @@ impl Renderer {
                     gl.get_uniform_location(self.scene_prog, "u_metal").as_ref(),
                     0.15,
                 );
-                gl.draw_elements(glow::TRIANGLES, self.cube.count, glow::UNSIGNED_SHORT, 0);
+                gl.draw_elements(glow::TRIANGLES, m.count, glow::UNSIGNED_SHORT, 0);
             }
-            // Selection: the same cube again, larger and brighter, so the
+            // Selection: the same primitive again, larger and brighter, so the
             // chosen primitive reads as chosen with no new geometry.
             if let Some(i) = selected {
-                if let Some((pos, color)) = cubes.get(i) {
+                if let Some((pos, color, shape)) = cubes.get(i) {
+                    let m = &self.meshes[(*shape as usize).min(self.meshes.len() - 1)];
+                    gl.bind_vertex_array(Some(m.vao));
                     let model =
                         Mat4::from_translation(*pos) * Mat4::from_scale(Vec3::new(1.34, 1.34, 1.34));
                     gl.uniform_matrix_4_f32_slice(
@@ -747,7 +757,7 @@ impl Renderer {
                         gl.get_uniform_location(self.scene_prog, "u_metal").as_ref(),
                         0.5,
                     );
-                    gl.draw_elements(glow::TRIANGLES, self.cube.count, glow::UNSIGNED_SHORT, 0);
+                    gl.draw_elements(glow::TRIANGLES, m.count, glow::UNSIGNED_SHORT, 0);
                 }
             }
             gl.bind_vertex_array(None);
