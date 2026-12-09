@@ -228,7 +228,15 @@ impl SimpleRenderer {
         }
     }
 
-    pub fn draw(&mut self, camera: &Camera, cubes: &[(Vec3, Vec3)], _exposure: f32, w: i32, h: i32) {
+    pub fn draw(
+        &mut self,
+        camera: &Camera,
+        cubes: &[(Vec3, Vec3)],
+        _selected: Option<usize>,
+        _exposure: f32,
+        w: i32,
+        h: i32,
+    ) {
         self.width = w.max(1);
         self.height = h.max(1);
         let aspect = self.width as f32 / self.height as f32;

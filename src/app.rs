@@ -29,7 +29,7 @@ const PROBE_COLOR: [f32; 4] = [0.05, 0.80, 0.30, 1.0];
 const PROBE_MILLIS: u64 = 2200;
 
 /// Drawn in the top bar, so a screenshot names the build.
-const VERSION_TEXT: &str = "0.6.0";
+const VERSION_TEXT: &str = "0.7.0";
 
 const EXPORT_W: i32 = 1920;
 const EXPORT_H: i32 = 1080;
@@ -97,6 +97,8 @@ impl Scene {
 #[derive(Clone, Copy, PartialEq)]
 enum Action {
     AddCube,
+    SetColor,
+    Delete,
     ResetCamera,
     Export,
 }
@@ -121,41 +123,38 @@ enum ExportState {
 
 fn build_buttons(width: f32, height: f32) -> Vec<Button> {
     // Big controls with real hit targets: the toolbar is the thing he
-    // complained was too small, so it is sized from the shorter screen edge.
-    let pad = (width * 0.035).clamp(18.0, 46.0);
-    let size = (height * 0.13)
-        .min((width - 2.0 * pad) / 4.4)
-        .clamp(110.0, 230.0);
+    // complained was too small, so it is sized from the screen.
+    let pad = (width * 0.030).clamp(14.0, 40.0);
+    let size = (height * 0.115)
+        .min((width - 2.0 * pad) / 6.6)
+        .clamp(92.0, 200.0);
     let wide = size * 1.7;
-    let gap = pad * 0.8;
-    let total = size * 2.0 + wide + gap * 2.0;
+    let gap = pad * 0.7;
+    let total = size * 4.0 + wide + gap * 4.0;
     let x0 = (width - total) * 0.5;
     let y = height - size - pad;
     let mut out = Vec::new();
+    let squares = [
+        (Action::AddCube, "ADD", 2.0, [0.13, 0.15, 0.19, 0.94], [0.92, 0.94, 0.98, 1.0]),
+        (Action::SetColor, "COLOR", 2.0, [0.13, 0.15, 0.19, 0.94], [0.95, 0.80, 0.45, 1.0]),
+        (Action::Delete, "DEL", 5.0, [0.13, 0.15, 0.19, 0.94], [0.95, 0.55, 0.50, 1.0]),
+        (Action::ResetCamera, "RESET", 5.0, [0.13, 0.15, 0.19, 0.94], [0.92, 0.94, 0.98, 1.0]),
+    ];
+    for (i, (action, label, shape, tint, icon)) in squares.into_iter().enumerate() {
+        out.push(Button {
+            x: x0 + (size + gap) * i as f32,
+            y,
+            w: size,
+            h: size,
+            action,
+            label,
+            shape,
+            tint,
+            icon,
+        });
+    }
     out.push(Button {
-        x: x0,
-        y,
-        w: size,
-        h: size,
-        action: Action::AddCube,
-        label: "ADD",
-        shape: 2.0,
-        tint: [0.13, 0.15, 0.19, 0.94],
-        icon: [0.92, 0.94, 0.98, 1.0],
-    });
-    out.push(Button {
-        x: x0 + size + gap,
-        y,
-        w: size,
-        h: size,
-        action: Action::ResetCamera,
-        label: "RESET",
-        shape: 5.0,
-        tint: [0.13, 0.15, 0.19, 0.94],
-        icon: [0.92, 0.94, 0.98, 1.0],
-    });
-    out.push(Button {
-        x: x0 + size * 2.0 + gap * 2.0,
+        x: x0 + (size + gap) * 4.0,
         y,
         w: wide,
         h: size,
@@ -166,6 +165,63 @@ fn build_buttons(width: f32, height: f32) -> Vec<Button> {
         icon: [1.0, 0.97, 0.94, 1.0],
     });
     out
+}
+
+/// Ray against the axis aligned box of each primitive; nearest hit wins.
+fn pick(origin: Vec3, dir: Vec3, cubes: &[(Vec3, Vec3)]) -> Option<usize> {
+    let mut best: Option<(f32, usize)> = None;
+    for (i, (pos, _)) in cubes.iter().enumerate() {
+        let half = Vec3::splat(0.62);
+        let min = *pos - half;
+        let max = *pos + half;
+        let mut t0 = 0.0f32;
+        let mut t1 = 1.0e9f32;
+        let mut hit = true;
+        for axis in 0..3 {
+            let d = dir[axis];
+            let o = origin[axis];
+            if d.abs() < 1.0e-6 {
+                if o < min[axis] || o > max[axis] {
+                    hit = false;
+                    break;
+                }
+            } else {
+                let inv = 1.0 / d;
+                let mut ta = (min[axis] - o) * inv;
+                let mut tb = (max[axis] - o) * inv;
+                if ta > tb {
+                    std::mem::swap(&mut ta, &mut tb);
+                }
+                if ta > t0 {
+                    t0 = ta;
+                }
+                if tb < t1 {
+                    t1 = tb;
+                }
+                if t0 > t1 {
+                    hit = false;
+                    break;
+                }
+            }
+        }
+        if hit && best.map(|(bt, _)| t0 < bt).unwrap_or(true) {
+            best = Some((t0, i));
+        }
+    }
+    best.map(|(_, i)| i)
+}
+
+/// Screen point to a world ray through the camera.
+fn screen_ray(camera: &Camera, x: f32, y: f32, w: f32, h: f32) -> (Vec3, Vec3) {
+    let aspect = (w / h).max(0.05);
+    let inv = camera.view_proj(aspect).inverse();
+    let ndc_x = (x / w.max(1.0)) * 2.0 - 1.0;
+    let ndc_y = 1.0 - (y / h.max(1.0)) * 2.0;
+    let near = inv * glam::Vec4::new(ndc_x, ndc_y, -1.0, 1.0);
+    let far = inv * glam::Vec4::new(ndc_x, ndc_y, 1.0, 1.0);
+    let a = near.truncate() / near.w;
+    let b = far.truncate() / far.w;
+    (a, (b - a).normalize())
 }
 
 /// Draws a string with the pixel font.
@@ -384,10 +440,18 @@ impl Backend {
         }
     }
 
-    fn draw(&mut self, cam: &Camera, cubes: &[(Vec3, Vec3)], exposure: f32, w: i32, h: i32) {
+    fn draw(
+        &mut self,
+        cam: &Camera,
+        cubes: &[(Vec3, Vec3)],
+        selected: Option<usize>,
+        exposure: f32,
+        w: i32,
+        h: i32,
+    ) {
         match self {
-            Backend::Full(r) => r.draw(cam, cubes, exposure, w, h),
-            Backend::Simple(r) => r.draw(cam, cubes, exposure, w, h),
+            Backend::Full(r) => r.draw(cam, cubes, selected, exposure, w, h),
+            Backend::Simple(r) => r.draw(cam, cubes, selected, exposure, w, h),
         }
     }
 
@@ -451,6 +515,9 @@ pub fn run(app: AndroidApp) {
     let mut renderer_pending = false;
     let mut probed = false;
     let mut panic_count = 0u32;
+    let mut selected: Option<usize> = None;
+    let mut tap_start: Option<(f32, f32)> = None;
+    let mut tap_moved = 0.0f32;
     let mut probe_deadline: Option<Instant> = None;
 
     trace::line("entering the main loop");
@@ -538,6 +605,8 @@ pub fn run(app: AndroidApp) {
                             if m.pointer_count() > 0 {
                                 let p = m.pointer_at_index(0);
                                 last_touch = (p.x(), p.y());
+                                tap_start = Some(last_touch);
+                                tap_moved = 0.0;
                                 active_button = hit(&buttons, last_touch.0, last_touch.1);
                                 dragging = active_button.is_none();
                             }
@@ -563,6 +632,7 @@ pub fn run(app: AndroidApp) {
                                 let dy = y - last_touch.1;
                                 camera.yaw -= dx * 0.006;
                                 camera.pitch = (camera.pitch + dy * 0.005).clamp(-0.35, 1.45);
+                                tap_moved += dx.abs() + dy.abs();
                                 last_touch = (x, y);
                             }
                         }
@@ -576,6 +646,31 @@ pub fn run(app: AndroidApp) {
                                                 scene.add_cube();
                                                 save_scene(&app, &scene);
                                                 trace::line("primitive added");
+                                            }
+                                            Action::SetColor => {
+                                                if let Some(i) = selected {
+                                                    if let Some(entry) = scene.cubes.get_mut(i) {
+                                                        let next = (i + 1) % PALETTE.len();
+                                                        let c = PALETTE[next];
+                                                        entry.1 = Vec3::new(c[0], c[1], c[2]);
+                                                        save_scene(&app, &scene);
+                                                        trace::line("colour changed");
+                                                    }
+                                                } else {
+                                                    trace::line("nothing selected for colour");
+                                                }
+                                            }
+                                            Action::Delete => {
+                                                if let Some(i) = selected {
+                                                    if i < scene.cubes.len() {
+                                                        scene.cubes.remove(i);
+                                                        selected = None;
+                                                        save_scene(&app, &scene);
+                                                        trace::line("primitive deleted");
+                                                    }
+                                                } else {
+                                                    trace::line("nothing selected to delete");
+                                                }
                                             }
                                             Action::ResetCamera => camera = Camera::new(),
                                             Action::Export => {
@@ -605,6 +700,19 @@ pub fn run(app: AndroidApp) {
                                     }
                                 }
                             }
+                            if active_button.is_none() && tap_moved < 26.0 {
+                                if let (Some(start), Some(r)) = (tap_start, renderer.as_ref()) {
+                                    let (dw, dh) = r.dims();
+                                    let (o, d) =
+                                        screen_ray(&camera, start.0, start.1, dw as f32, dh as f32);
+                                    let picked = pick(o, d, &scene.cubes);
+                                    if picked != selected {
+                                        trace::line(&format!("selected {:?}", picked));
+                                    }
+                                    selected = picked;
+                                }
+                            }
+                            tap_start = None;
                             active_button = None;
                             dragging = false;
                             pinch_distance = None;
@@ -634,7 +742,7 @@ pub fn run(app: AndroidApp) {
                             distance: camera.distance,
                             target: camera.target,
                         };
-                        r.draw(&cam, &scene.cubes, 0.18, job.width, job.height);
+                        r.draw(&cam, &scene.cubes, selected, 0.18, job.width, job.height);
                         e.presentation_time(job.surface, job.presentation_time_ns());
                         e.swap(job.surface);
                         job.drain(0);
@@ -724,7 +832,7 @@ pub fn run(app: AndroidApp) {
                     match &mut renderer {
                     Some(r) => {
                         let (dw, dh) = r.dims();
-                        r.draw(&camera, &scene.cubes, 0.35, dw, dh);
+                        r.draw(&camera, &scene.cubes, selected, 0.35, dw, dh);
                         let (w, h) = (dw as f32, dh as f32);
                         let mut verts = Vec::new();
                         let bar_h = (h * 0.075).max(72.0);

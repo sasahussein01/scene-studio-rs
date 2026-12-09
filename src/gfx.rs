@@ -533,6 +533,7 @@ impl Renderer {
         &mut self,
         camera: &Camera,
         cubes: &[(Vec3, Vec3)],
+        selected: Option<usize>,
         vignette: f32,
         dst_w: i32,
         dst_h: i32,
@@ -678,6 +679,34 @@ impl Renderer {
                     0.15,
                 );
                 gl.draw_elements(glow::TRIANGLES, self.cube.count, glow::UNSIGNED_SHORT, 0);
+            }
+            // Selection: the same cube again, larger and brighter, so the
+            // chosen primitive reads as chosen with no new geometry.
+            if let Some(i) = selected {
+                if let Some((pos, color)) = cubes.get(i) {
+                    let model =
+                        Mat4::from_translation(*pos) * Mat4::from_scale(Vec3::new(1.34, 1.34, 1.34));
+                    gl.uniform_matrix_4_f32_slice(
+                        gl.get_uniform_location(self.scene_prog, "u_model").as_ref(),
+                        false,
+                        &model.to_cols_array(),
+                    );
+                    gl.uniform_3_f32(
+                        gl.get_uniform_location(self.scene_prog, "u_base").as_ref(),
+                        color.x * 0.5 + 0.5,
+                        color.y * 0.5 + 0.5,
+                        color.z * 0.5 + 0.5,
+                    );
+                    gl.uniform_1_f32(
+                        gl.get_uniform_location(self.scene_prog, "u_rough").as_ref(),
+                        0.12,
+                    );
+                    gl.uniform_1_f32(
+                        gl.get_uniform_location(self.scene_prog, "u_metal").as_ref(),
+                        0.5,
+                    );
+                    gl.draw_elements(glow::TRIANGLES, self.cube.count, glow::UNSIGNED_SHORT, 0);
+                }
             }
             gl.bind_vertex_array(None);
 
