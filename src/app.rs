@@ -399,6 +399,11 @@ pub fn run(app: AndroidApp) {
         }
 
         // ---- draw the window frame
+        if window_surface.is_null() {
+            // Backgrounded: no window to draw into. Sleep instead of
+            // spinning so the app is not burning a core behind his back.
+            std::thread::sleep(Duration::from_millis(16));
+        }
         if let Some(r) = &mut renderer {
             if !window_surface.is_null() && egl.make_current(window_surface) {
                 r.draw(&camera, &scene.cubes, 0.35, r.width, r.height);
