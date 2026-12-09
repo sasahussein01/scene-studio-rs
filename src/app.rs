@@ -13,6 +13,10 @@ use crate::egl::{self, Egl, EGLSurface};
 use crate::export::ExportJob;
 use crate::gfx::{Camera, Renderer};
 
+/// Shown as that many pips in the top left corner, so a build can be told
+/// apart on a phone without any text rendering.
+const VERSION_MINOR: usize = 2;
+
 const EXPORT_W: i32 = 1920;
 const EXPORT_H: i32 = 1080;
 const EXPORT_FPS: i32 = 30;
@@ -127,11 +131,19 @@ fn build_buttons(width: f32, height: f32) -> Vec<Button> {
     out
 }
 
-fn push_quad(verts: &mut Vec<f32>, b: &Button, shape: f32, color: [f32; 4], inset: f32) {
-    let cx = b.x + b.w * 0.5;
-    let cy = b.y + b.h * 0.5;
-    let hw = b.w * 0.5 * (1.0 - inset);
-    let hh = b.h * 0.5 * (1.0 - inset);
+fn push_rect(
+    verts: &mut Vec<f32>,
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    shape: f32,
+    color: [f32; 4],
+) {
+    let cx = x + w * 0.5;
+    let cy = y + h * 0.5;
+    let hw = w * 0.5;
+    let hh = h * 0.5;
     let corners = [
         (cx - hw, cy - hh, -1.0f32, -1.0f32),
         (cx + hw, cy - hh, 1.0, -1.0),
@@ -143,6 +155,18 @@ fn push_quad(verts: &mut Vec<f32>, b: &Button, shape: f32, color: [f32; 4], inse
     for (px, py, lx, ly) in corners {
         verts.extend_from_slice(&[px, py, color[0], color[1], color[2], color[3], lx, ly, shape]);
     }
+}
+
+fn push_quad(verts: &mut Vec<f32>, b: &Button, shape: f32, color: [f32; 4], inset: f32) {
+    push_rect(
+        verts,
+        b.x + b.w * inset * 0.5,
+        b.y + b.h * inset * 0.5,
+        b.w * (1.0 - inset),
+        b.h * (1.0 - inset),
+        shape,
+        color,
+    );
 }
 
 fn distance_between(m: &android_activity::input::MotionEvent) -> f32 {
@@ -230,6 +254,7 @@ fn start_export(app: &AndroidApp, egl: &Egl) -> Option<ExportJob> {
     // The gallery first: a video he cannot find is worse than no video. If
     // MediaStore refuses (old Android, no scoped storage) fall back to the
     // app's own folder so the export still lands somewhere.
+    crate::mediastore::start_export_service();
     let mut job = if let Some(target) = crate::mediastore::create_video(&name) {
         ExportJob::new(
             EXPORT_W,
@@ -446,6 +471,7 @@ pub fn run(app: AndroidApp) {
                 egl.release_current();
                 egl.destroy_surface(surface);
                 let path = job.finish();
+                crate::mediastore::stop_export_service();
                 export_state = ExportState::Finished(Instant::now(), path);
             }
             if !window_surface.is_null() {
@@ -484,6 +510,19 @@ pub fn run(app: AndroidApp) {
                         }
                     }
                     push_quad(&mut verts, b, shape, icon, 0.34);
+                }
+                // version pips, top left: one small square per minor version
+                let pip = 16.0;
+                for i in 0..VERSION_MINOR {
+                    push_rect(
+                        &mut verts,
+                        24.0 + i as f32 * (pip + 8.0),
+                        48.0,
+                        pip,
+                        pip,
+                        0.0,
+                        [0.85, 0.88, 0.95, 0.85],
+                    );
                 }
                 let progress = match &export_state {
                     ExportState::Running(job) => job.progress(),

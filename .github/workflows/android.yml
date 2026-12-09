@@ -30,6 +30,13 @@ jobs:
         with:
           packages: "platforms;android-34 build-tools;34.0.0 ndk;27.0.12077973"
 
+      - name: Read version
+        id: ver
+        run: |
+          VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "building $VERSION as versionCode ${{ github.run_number }}"
+
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
 
@@ -55,11 +62,22 @@ jobs:
           ls -l target/aarch64-linux-android/release/libscenestudio.so
           ls -l target/armv7-linux-androideabi/release/libscenestudio.so
 
+      - name: Compile the export service to dex
+        run: |
+          set -euo pipefail
+          BT="$ANDROID_HOME/build-tools/34.0.0"
+          JAR="$ANDROID_HOME/platforms/android-34/android.jar"
+          rm -rf javaout out && mkdir -p javaout out/dex
+          javac -source 8 -target 8 -nowarn -classpath "$JAR" -d javaout android/ExportService.java
+          "$BT/d8" --release --lib "$JAR" --output out/dex $(find javaout -name '*.class')
+          ls -l out/dex/classes.dex
+
       - name: Package APK
         run: |
           set -euo pipefail
           BT="$ANDROID_HOME/build-tools/34.0.0"
-          rm -rf out && mkdir -p out/lib/arm64-v8a out/lib/armeabi-v7a
+          mkdir -p out/lib/arm64-v8a out/lib/armeabi-v7a
+          cp out/dex/classes.dex out/classes.dex
           cp target/aarch64-linux-android/release/libscenestudio.so out/lib/arm64-v8a/
           cp target/armv7-linux-androideabi/release/libscenestudio.so out/lib/armeabi-v7a/
           "$BT/aapt2" link \
@@ -68,8 +86,8 @@ jobs:
             --manifest android/AndroidManifest.xml \
             --min-sdk-version 24 --target-sdk-version 34 \
             --version-code "${{ github.run_number }}" \
-            --version-name "0.1.${{ github.run_number }}"
-          cd out && zip -qr base.apk lib && cd ..
+            --version-name "${{ steps.ver.outputs.version }}"
+          cd out && zip -qr base.apk lib classes.dex && cd ..
           "$BT/zipalign" -f 4 out/base.apk out/aligned.apk
 
       - name: Sign APK
@@ -96,12 +114,19 @@ jobs:
             scenestudio.apk
             SHA256.txt
 
-      - name: Publish to rust-latest release
+      - name: Publish this version
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.ver.outputs.version }}
         run: |
           set -euo pipefail
+          SHA=$(cut -d' ' -f1 SHA256.txt)
+          cp scenestudio.apk "scenestudio-$VERSION.apk"
+          NOTES=$(printf 'Scene Studio RS %s, versionCode %s, commit %s\nsha256 %s\n\nRust + GLES3, no engine. Sun shadows, scene persistence, 1080p MP4 export through MediaStore, foreground service during export.' "$VERSION" "${{ github.run_number }}" "${{ github.sha }}" "$SHA")
+          gh release view "v$VERSION" >/dev/null 2>&1 || \
+            gh release create "v$VERSION" --title "Scene Studio RS $VERSION" --prerelease --notes "$NOTES"
+          gh release upload "v$VERSION" "scenestudio-$VERSION.apk" SHA256.txt --clobber
           gh release view rust-latest >/dev/null 2>&1 || \
-            gh release create rust-latest --title "Scene Studio RS - latest build" --prerelease \
-              --notes "Automatic build of the Rust Scene Studio. 1080p MP4 export, primitives, orbit camera."
-          gh release upload rust-latest scenestudio.apk SHA256.txt --clobber
+            gh release create rust-latest --title "Latest build pointer" --prerelease --notes "pointer"
+          gh release upload rust-latest "scenestudio-$VERSION.apk" scenestudio.apk --clobber
+          gh release edit rust-latest --notes "Newest build: $VERSION (versionCode ${{ github.run_number }}), sha256 $SHA. Permanent copy: tag v$VERSION."

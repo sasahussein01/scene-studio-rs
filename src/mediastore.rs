@@ -119,6 +119,95 @@ fn inner(env: &mut jni::JNIEnv, activity: &JObject, name: &str) -> Option<MediaT
     })
 }
 
+fn sdk_int(env: &mut jni::JNIEnv) -> i32 {
+    let class = match env.find_class("android/os/Build$VERSION") {
+        Ok(c) => c,
+        Err(_) => return 0,
+    };
+    match env.get_static_field(class, "SDK_INT", "I") {
+        Ok(value) => value.i().unwrap_or(0),
+        Err(_) => 0,
+    }
+}
+
+fn service_intent<'local>(
+    env: &mut jni::JNIEnv<'local>,
+    activity: &JObject<'local>,
+) -> Option<JObject<'local>> {
+    let class = env
+        .find_class("com/mostafa/scenestudiorust/ExportService")
+        .ok()?;
+    let class_object = JObject::from(class);
+    env.new_object(
+        "android/content/Intent",
+        "(Landroid/content/Context;Ljava/lang/Class;)V",
+        &[JValue::Object(activity), JValue::Object(&class_object)],
+    )
+    .ok()
+}
+
+/// Starts the foreground service that keeps the export alive when the app is
+/// not in front, and shows the notification that says so.
+pub fn start_export_service() {
+    let context = ndk_context::android_context();
+    let vm = match unsafe { JavaVM::from_raw(context.vm().cast()) } {
+        Ok(vm) => vm,
+        Err(_) => return,
+    };
+    let mut env = match vm.attach_current_thread() {
+        Ok(env) => env,
+        Err(_) => return,
+    };
+    let activity = unsafe { JObject::from_raw(context.context().cast()) };
+    let sdk = sdk_int(&mut env);
+    if let Some(intent) = service_intent(&mut env, &activity) {
+        let method = if sdk >= 26 {
+            "startForegroundService"
+        } else {
+            "startService"
+        };
+        let result = env.call_method(
+            &activity,
+            method,
+            "(Landroid/content/Intent;)Landroid/content/ComponentName;",
+            &[JValue::Object(&intent)],
+        );
+        if result.is_err() {
+            log::error!("could not start the export service");
+        } else {
+            log::info!("export service started");
+        }
+    }
+    if let Ok(true) = env.exception_check() {
+        let _ = env.exception_describe();
+        let _ = env.exception_clear();
+    }
+}
+
+pub fn stop_export_service() {
+    let context = ndk_context::android_context();
+    let vm = match unsafe { JavaVM::from_raw(context.vm().cast()) } {
+        Ok(vm) => vm,
+        Err(_) => return,
+    };
+    let mut env = match vm.attach_current_thread() {
+        Ok(env) => env,
+        Err(_) => return,
+    };
+    let activity = unsafe { JObject::from_raw(context.context().cast()) };
+    if let Some(intent) = service_intent(&mut env, &activity) {
+        let _ = env.call_method(
+            &activity,
+            "stopService",
+            "(Landroid/content/Intent;)Z",
+            &[JValue::Object(&intent)],
+        );
+    }
+    if let Ok(true) = env.exception_check() {
+        let _ = env.exception_clear();
+    }
+}
+
 pub fn create_video(name: &str) -> Option<MediaTarget> {
     let context = ndk_context::android_context();
     let vm = unsafe { JavaVM::from_raw(context.vm().cast()) }.ok()?;
