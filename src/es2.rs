@@ -273,7 +273,7 @@ impl SimpleRenderer {
             gl.uniform_1_f32(gl.get_uniform_location(self.scene_prog, "u_grid").as_ref(), 1.0);
             self.draw_mesh(&self.ground);
             gl.uniform_1_f32(gl.get_uniform_location(self.scene_prog, "u_grid").as_ref(), 0.0);
-            for (pos, color, shape) in cubes {
+            for (pos, color, packed) in cubes {
                 let mvp = view_proj * Mat4::from_translation(*pos);
                 gl.uniform_matrix_4_f32_slice(
                     gl.get_uniform_location(self.scene_prog, "u_mvp").as_ref(),
@@ -292,7 +292,8 @@ impl SimpleRenderer {
                     color.y,
                     color.z,
                 );
-                let m = &self.meshes[(*shape as usize).min(self.meshes.len() - 1)];
+                let m = &self.meshes
+                    [(shapes::shape_of(*packed) as usize).min(self.meshes.len() - 1)];
                 self.draw_mesh(m);
             }
         }

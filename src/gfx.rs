@@ -616,8 +616,9 @@ impl Renderer {
                     &Mat4::IDENTITY.to_cols_array(),
                 );
                 gl.draw_elements(glow::TRIANGLES, self.ground.count, glow::UNSIGNED_SHORT, 0);
-                for (pos, _, shape) in cubes {
-                    let m = &self.meshes[(*shape as usize).min(self.meshes.len() - 1)];
+                for (pos, _, packed) in cubes {
+                    let m = &self.meshes
+                        [(shapes::shape_of(*packed) as usize).min(self.meshes.len() - 1)];
                     gl.bind_vertex_array(Some(m.vao));
                     let model =
                         Mat4::from_translation(*pos) * Mat4::from_scale(Vec3::new(1.2, 1.2, 1.2));
@@ -705,8 +706,10 @@ impl Renderer {
                 gl.get_uniform_location(self.scene_prog, "u_kind").as_ref(),
                 0.0,
             );
-            for (pos, color, shape) in cubes {
-                let m = &self.meshes[(*shape as usize).min(self.meshes.len() - 1)];
+            for (pos, color, packed) in cubes {
+                let m = &self.meshes
+                    [(shapes::shape_of(*packed) as usize).min(self.meshes.len() - 1)];
+                let (rough, metal) = shapes::material(shapes::material_of(*packed));
                 gl.bind_vertex_array(Some(m.vao));
                 let model = Mat4::from_translation(*pos) * Mat4::from_scale(Vec3::new(1.2, 1.2, 1.2));
                 gl.uniform_matrix_4_f32_slice(
@@ -722,19 +725,20 @@ impl Renderer {
                 );
                 gl.uniform_1_f32(
                     gl.get_uniform_location(self.scene_prog, "u_rough").as_ref(),
-                    0.34,
+                    rough,
                 );
                 gl.uniform_1_f32(
                     gl.get_uniform_location(self.scene_prog, "u_metal").as_ref(),
-                    0.15,
+                    metal,
                 );
                 gl.draw_elements(glow::TRIANGLES, m.count, glow::UNSIGNED_SHORT, 0);
             }
             // Selection: the same primitive again, larger and brighter, so the
             // chosen primitive reads as chosen with no new geometry.
             if let Some(i) = selected {
-                if let Some((pos, color, shape)) = cubes.get(i) {
-                    let m = &self.meshes[(*shape as usize).min(self.meshes.len() - 1)];
+                if let Some((pos, color, packed)) = cubes.get(i) {
+                    let m = &self.meshes
+                        [(shapes::shape_of(*packed) as usize).min(self.meshes.len() - 1)];
                     gl.bind_vertex_array(Some(m.vao));
                     let model =
                         Mat4::from_translation(*pos) * Mat4::from_scale(Vec3::new(1.34, 1.34, 1.34));

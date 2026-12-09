@@ -29,7 +29,7 @@ const PROBE_COLOR: [f32; 4] = [0.05, 0.80, 0.30, 1.0];
 const PROBE_MILLIS: u64 = 2200;
 
 /// Drawn in the top bar, so a screenshot names the build.
-const VERSION_TEXT: &str = "0.11.0";
+const VERSION_TEXT: &str = "0.12.0";
 
 const EXPORT_W: i32 = 1920;
 const EXPORT_H: i32 = 1080;
@@ -121,6 +121,7 @@ enum Action {
     KeyA,
     KeyB,
     Shape,
+    Material,
 }
 
 /// A camera pose the export can fly between.
@@ -199,6 +200,7 @@ fn build_buttons(width: f32, height: f32) -> Vec<Button> {
     let key_y = y - key - gap * 0.8;
     let keys = [
         (Action::Shape, "SHAPE"),
+        (Action::Material, "MAT"),
         (Action::KeyA, "KEY A"),
         (Action::KeyB, "KEY B"),
     ];
@@ -606,6 +608,7 @@ pub fn run(app: AndroidApp) {
     let mut tap_start: Option<(f32, f32)> = None;
     let mut tap_moved = 0.0f32;
     let mut next_shape: u8 = crate::shapes::SHAPE_CUBE;
+    let mut next_material: u8 = 0;
     let mut probe_deadline: Option<Instant> = None;
 
     trace::line("entering the main loop");
@@ -731,7 +734,10 @@ pub fn run(app: AndroidApp) {
                                     if hit(&buttons, p.x(), p.y()) == Some(action) {
                                         match action {
                                             Action::AddCube => {
-                                                scene.add_shape(next_shape);
+                                                scene.add_shape(crate::shapes::pack(
+                                                    next_shape,
+                                                    next_material,
+                                                ));
                                                 save_scene(&app, &scene);
                                                 trace::line("primitive added");
                                             }
@@ -766,7 +772,14 @@ pub fn run(app: AndroidApp) {
                                                     Some(i) => {
                                                         if let Some(entry) = scene.cubes.get_mut(i)
                                                         {
-                                                            entry.2 = (entry.2 + 1) % count;
+                                                            let mat =
+                                                                crate::shapes::material_of(entry.2);
+                                                            let next = (crate::shapes::shape_of(
+                                                                entry.2,
+                                                            ) + 1)
+                                                                % count;
+                                                            entry.2 =
+                                                                crate::shapes::pack(next, mat);
                                                             save_scene(&app, &scene);
                                                             trace::line("shape changed");
                                                         }
@@ -776,6 +789,33 @@ pub fn run(app: AndroidApp) {
                                                         trace::line(&format!(
                                                             "new primitives are shape {}",
                                                             next_shape
+                                                        ));
+                                                    }
+                                                }
+                                            }
+                                            Action::Material => {
+                                                match selected {
+                                                    Some(i) => {
+                                                        if let Some(entry) = scene.cubes.get_mut(i)
+                                                        {
+                                                            let shape = crate::shapes::shape_of(
+                                                                entry.2,
+                                                            );
+                                                            let next =
+                                                                (crate::shapes::material_of(entry.2)
+                                                                    + 1)
+                                                                    % 4;
+                                                            entry.2 =
+                                                                crate::shapes::pack(shape, next);
+                                                            save_scene(&app, &scene);
+                                                            trace::line("material changed");
+                                                        }
+                                                    }
+                                                    None => {
+                                                        next_material = (next_material + 1) % 4;
+                                                        trace::line(&format!(
+                                                            "new primitives use material {}",
+                                                            next_material
                                                         ));
                                                     }
                                                 }

@@ -11,6 +11,30 @@ pub const SHAPE_COUNT: usize = 4;
 /// Half extent of every primitive, used for picking as well as geometry.
 pub const HALF: f32 = 0.6;
 
+/// Shape in the low two bits, material in the next two, packed into the one
+/// byte the scene keeps per primitive.
+pub fn pack(shape: u8, material: u8) -> u8 {
+    (shape & 0b11) | ((material & 0b11) << 2)
+}
+
+pub fn shape_of(packed: u8) -> u8 {
+    packed & 0b11
+}
+
+pub fn material_of(packed: u8) -> u8 {
+    (packed >> 2) & 0b11
+}
+
+/// Roughness and metalness for each material preset.
+pub fn material(m: u8) -> (f32, f32) {
+    match m {
+        1 => (0.30, 0.10), // plastic
+        2 => (0.24, 0.90), // metal
+        3 => (0.06, 0.45), // polished
+        _ => (0.82, 0.00), // matte
+    }
+}
+
 pub fn geometry(shape: u8) -> (Vec<f32>, Vec<u16>) {
     match shape {
         SHAPE_SPHERE => sphere(0.5, 24, 16),
