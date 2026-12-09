@@ -129,6 +129,10 @@ uniform float u_exposure;
 uniform float u_punch;
 uniform float u_sat;
 uniform float u_vignette;
+uniform mat4 u_inv_vp;
+uniform vec3 u_cam;
+uniform vec3 u_sun;
+uniform vec2 u_res;
 out vec4 frag;
 vec3 to2020(vec3 v) {
     return vec3(
@@ -143,7 +147,28 @@ vec3 from2020(vec3 v) {
         dot(vec3(-0.0990297440797205, -0.0989611768448433, 1.15107367264116), v));
 }
 void main() {
-    vec3 c = texture(u_scene, v_uv).rgb;
+    vec4 s = texture(u_scene, v_uv);
+    // Sky behind everything: a view-ray gradient with a sun and a horizon
+    // band, so the scene sits in a world instead of a black void. The scene
+    // pass clears alpha to zero, so its alpha is a coverage mask.
+    vec4 far = u_inv_vp * vec4(v_uv * 2.0 - 1.0, 1.0, 1.0);
+    vec3 dir = normalize(far.xyz / far.w - u_cam);
+    float up = clamp(dir.y * 0.5 + 0.5, 0.0, 1.0);
+    vec3 sky = mix(vec3(0.075, 0.095, 0.125), vec3(0.014, 0.022, 0.048),
+                   smoothstep(0.5, 0.95, up));
+    sky = mix(sky, vec3(0.20, 0.22, 0.26), 1.0 - smoothstep(0.455, 0.50, up));
+    float sd = max(dot(dir, u_sun), 0.0);
+    sky += vec3(1.5, 1.3, 0.95) * pow(sd, 420.0) * 3.0;
+    sky += vec3(0.60, 0.50, 0.38) * pow(sd, 10.0) * 0.09;
+    vec3 c = mix(sky, s.rgb, clamp(s.a, 0.0, 1.0));
+    // Cheap bloom: eight taps around the pixel, only what is above white.
+    vec3 glow = vec3(0.0);
+    for (int i = 0; i < 8; ++i) {
+        float a = float(i) * 0.7853982;
+        vec2 o = vec2(cos(a), sin(a)) * (2.6 / u_res);
+        glow += max(texture(u_scene, v_uv + o).rgb - vec3(0.85), vec3(0.0));
+    }
+    c += glow * 0.075;
     c *= u_exposure;
     float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
     c = mix(vec3(l), c, 1.0 + 0.35 * u_punch * u_sat);
@@ -560,7 +585,9 @@ impl Renderer {
             }
             gl.bind_framebuffer(glow::FRAMEBUFFER, Some(fbo));
             gl.viewport(0, 0, dst_w, dst_h);
-            gl.clear_color(0.012, 0.014, 0.019, 1.0);
+            // Alpha zero: the post pass treats it as "no geometry here" and
+            // paints the sky instead.
+            gl.clear_color(0.0, 0.0, 0.0, 0.0);
             gl.clear(glow::COLOR_BUFFER_BIT | glow::DEPTH_BUFFER_BIT);
 
             let aspect = dst_w as f32 / dst_h as f32;
@@ -663,6 +690,29 @@ impl Renderer {
             gl.uniform_1_i32(
                 gl.get_uniform_location(self.post_prog, "u_scene").as_ref(),
                 0,
+            );
+            gl.uniform_matrix_4_f32_slice(
+                gl.get_uniform_location(self.post_prog, "u_inv_vp").as_ref(),
+                false,
+                &vp.inverse().to_cols_array(),
+            );
+            gl.uniform_3_f32(
+                gl.get_uniform_location(self.post_prog, "u_cam").as_ref(),
+                eye.x,
+                eye.y,
+                eye.z,
+            );
+            let sun = Vec3::new(0.35, 0.9, 0.25).normalize();
+            gl.uniform_3_f32(
+                gl.get_uniform_location(self.post_prog, "u_sun").as_ref(),
+                sun.x,
+                sun.y,
+                sun.z,
+            );
+            gl.uniform_2_f32(
+                gl.get_uniform_location(self.post_prog, "u_res").as_ref(),
+                dst_w as f32,
+                dst_h as f32,
             );
             gl.uniform_1_f32(
                 gl.get_uniform_location(self.post_prog, "u_exposure").as_ref(),

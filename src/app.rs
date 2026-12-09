@@ -29,7 +29,7 @@ const PROBE_COLOR: [f32; 4] = [0.05, 0.80, 0.30, 1.0];
 const PROBE_MILLIS: u64 = 2200;
 
 /// Drawn in the top bar, so a screenshot names the build.
-const VERSION_TEXT: &str = "0.5.0";
+const VERSION_TEXT: &str = "0.6.0";
 
 const EXPORT_W: i32 = 1920;
 const EXPORT_H: i32 = 1080;
@@ -59,9 +59,24 @@ impl Scene {
     }
 
     fn new() -> Scene {
+        // Something worth looking at on a fresh launch: a loose arc of
+        // primitives at different heights, so the default frame has depth
+        // instead of two cubes on an empty grid.
         let mut scene = Scene::empty();
-        scene.add_cube();
-        scene.add_cube();
+        let layout = [
+            (-2.6, 0.6, 0.4),
+            (-0.6, 0.9, -1.9),
+            (1.6, 0.7, 0.9),
+            (3.1, 1.1, -1.1),
+            (0.2, 1.5, 2.2),
+        ];
+        for (x, y, z) in layout {
+            let c = PALETTE[scene.next_color % PALETTE.len()];
+            scene.next_color += 1;
+            scene
+                .cubes
+                .push((Vec3::new(x, y, z), Vec3::new(c[0], c[1], c[2])));
+        }
         scene
     }
 
