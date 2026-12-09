@@ -1,0 +1,24 @@
+[package]
+name = "scenestudio"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+name = "scenestudio"
+crate-type = ["cdylib"]
+
+[dependencies]
+android-activity = { version = "0.6", features = ["native-activity"] }
+android_logger = "0.14"
+log = "0.4"
+glow = "0.16"
+glam = { version = "0.30", features = ["bytemuck"] }
+bytemuck = { version = "1", features = ["derive"] }
+libc = "0.2"
+
+[profile.release]
+opt-level = 3
+lto = "off"
+codegen-units = 16
+strip = true

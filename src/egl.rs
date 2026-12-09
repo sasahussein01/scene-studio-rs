@@ -1,0 +1,187 @@
+//! Minimal EGL + GLES bindings. Android only, so the libraries are linked
+//! directly instead of being loaded at runtime.
+
+use std::ffi::{c_char, c_void, CString};
+
+pub type EGLint = i32;
+pub type EGLDisplay = *mut c_void;
+pub type EGLConfig = *mut c_void;
+pub type EGLSurface = *mut c_void;
+pub type EGLContext = *mut c_void;
+
+pub const EGL_NONE: EGLint = 0x3038;
+const EGL_RENDERABLE_TYPE: EGLint = 0x3040;
+const EGL_OPENGL_ES3_BIT: EGLint = 0x0040;
+const EGL_SURFACE_TYPE: EGLint = 0x3033;
+const EGL_WINDOW_BIT: EGLint = 0x0004;
+const EGL_RED_SIZE: EGLint = 0x3024;
+const EGL_GREEN_SIZE: EGLint = 0x3023;
+const EGL_BLUE_SIZE: EGLint = 0x3022;
+const EGL_ALPHA_SIZE: EGLint = 0x3021;
+const EGL_DEPTH_SIZE: EGLint = 0x3025;
+const EGL_CONTEXT_CLIENT_VERSION: EGLint = 0x3098;
+const EGL_WIDTH: EGLint = 0x3057;
+const EGL_HEIGHT: EGLint = 0x3056;
+
+#[link(name = "EGL")]
+extern "C" {
+    fn eglGetDisplay(display_id: *mut c_void) -> EGLDisplay;
+    fn eglInitialize(dpy: EGLDisplay, major: *mut EGLint, minor: *mut EGLint) -> u32;
+    fn eglChooseConfig(
+        dpy: EGLDisplay,
+        attrib_list: *const EGLint,
+        configs: *mut EGLConfig,
+        config_size: EGLint,
+        num_config: *mut EGLint,
+    ) -> u32;
+    fn eglCreateContext(
+        dpy: EGLDisplay,
+        config: EGLConfig,
+        share: EGLContext,
+        attribs: *const EGLint,
+    ) -> EGLContext;
+    fn eglCreateWindowSurface(
+        dpy: EGLDisplay,
+        config: EGLConfig,
+        win: *mut c_void,
+        attribs: *const EGLint,
+    ) -> EGLSurface;
+    fn eglMakeCurrent(dpy: EGLDisplay, draw: EGLSurface, read: EGLSurface, ctx: EGLContext) -> u32;
+    fn eglSwapBuffers(dpy: EGLDisplay, surface: EGLSurface) -> u32;
+    fn eglGetProcAddress(name: *const c_char) -> *const c_void;
+    fn eglDestroySurface(dpy: EGLDisplay, surface: EGLSurface) -> u32;
+    fn eglDestroyContext(dpy: EGLDisplay, ctx: EGLContext) -> u32;
+    fn eglTerminate(dpy: EGLDisplay) -> u32;
+    fn eglQuerySurface(dpy: EGLDisplay, surface: EGLSurface, attr: EGLint, value: *mut EGLint) -> u32;
+    fn eglPresentationTimeANDROID(dpy: EGLDisplay, surface: EGLSurface, time: i64) -> u32;
+}
+
+pub struct Egl {
+    pub display: EGLDisplay,
+    pub config: EGLConfig,
+    pub context: EGLContext,
+}
+
+impl Egl {
+    pub fn new() -> Option<Egl> {
+        unsafe {
+            let display = eglGetDisplay(std::ptr::null_mut());
+            if display.is_null() {
+                log::error!("eglGetDisplay failed");
+                return None;
+            }
+            let (mut major, mut minor) = (0, 0);
+            if eglInitialize(display, &mut major, &mut minor) == 0 {
+                log::error!("eglInitialize failed");
+                return None;
+            }
+            let attribs = [
+                EGL_RENDERABLE_TYPE,
+                EGL_OPENGL_ES3_BIT,
+                EGL_SURFACE_TYPE,
+                EGL_WINDOW_BIT,
+                EGL_RED_SIZE,
+                8,
+                EGL_GREEN_SIZE,
+                8,
+                EGL_BLUE_SIZE,
+                8,
+                EGL_ALPHA_SIZE,
+                8,
+                EGL_DEPTH_SIZE,
+                24,
+                EGL_NONE,
+            ];
+            let mut config: EGLConfig = std::ptr::null_mut();
+            let mut count: EGLint = 0;
+            if eglChooseConfig(display, attribs.as_ptr(), &mut config, 1, &mut count) == 0 || count == 0
+            {
+                log::error!("no EGL config for GLES3");
+                return None;
+            }
+            let ctx_attribs = [EGL_CONTEXT_CLIENT_VERSION, 3, EGL_NONE];
+            let context = eglCreateContext(display, config, std::ptr::null_mut(), ctx_attribs.as_ptr());
+            if context.is_null() {
+                log::error!("eglCreateContext failed");
+                return None;
+            }
+            log::info!("EGL {}.{} ready", major, minor);
+            Some(Egl { display, config, context })
+        }
+    }
+
+    pub fn create_window_surface(&self, window: *mut c_void) -> EGLSurface {
+        unsafe {
+            eglCreateWindowSurface(self.display, self.config, window, [EGL_NONE].as_ptr())
+        }
+    }
+
+    pub fn make_current(&self, surface: EGLSurface) -> bool {
+        unsafe { eglMakeCurrent(self.display, surface, surface, self.context) != 0 }
+    }
+
+    pub fn release_current(&self) {
+        unsafe {
+            eglMakeCurrent(
+                self.display,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+            );
+        }
+    }
+
+    pub fn swap(&self, surface: EGLSurface) {
+        unsafe {
+            eglSwapBuffers(self.display, surface);
+        }
+    }
+
+    pub fn presentation_time(&self, surface: EGLSurface, nanos: i64) {
+        unsafe {
+            eglPresentationTimeANDROID(self.display, surface, nanos);
+        }
+    }
+
+    pub fn surface_size(&self, surface: EGLSurface) -> (i32, i32) {
+        let mut w: EGLint = 0;
+        let mut h: EGLint = 0;
+        unsafe {
+            eglQuerySurface(self.display, surface, EGL_WIDTH, &mut w);
+            eglQuerySurface(self.display, surface, EGL_HEIGHT, &mut h);
+        }
+        (w.max(1), h.max(1))
+    }
+
+    pub fn destroy_surface(&self, surface: EGLSurface) {
+        unsafe {
+            eglDestroySurface(self.display, surface);
+        }
+    }
+
+    pub fn teardown(&self) {
+        unsafe {
+            eglMakeCurrent(
+                self.display,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+            );
+            eglDestroyContext(self.display, self.context);
+            eglTerminate(self.display);
+        }
+    }
+}
+
+/// Builds the GL function table through `eglGetProcAddress`.
+pub fn load_gl() -> glow::Context {
+    unsafe {
+        glow::Context::from_loader_function(|name| {
+            let c = match CString::new(name) {
+                Ok(c) => c,
+                Err(_) => return std::ptr::null(),
+            };
+            eglGetProcAddress(c.as_ptr())
+        })
+    }
+}

@@ -1,0 +1,636 @@
+//! Renderer: scene pass into a linear HDR target, AgX grade pass to the
+//! screen, then a small immediate-mode UI drawn on top.
+
+use glam::{Mat4, Vec3};
+use glow::HasContext;
+use std::rc::Rc;
+
+const SCENE_VS: &str = r#"#version 300 es
+layout(location=0) in vec3 a_pos;
+layout(location=1) in vec3 a_nrm;
+uniform mat4 u_viewproj;
+uniform mat4 u_model;
+out vec3 v_world;
+out vec3 v_nrm;
+void main() {
+    vec4 w = u_model * vec4(a_pos, 1.0);
+    v_world = w.xyz;
+    v_nrm = mat3(u_model) * a_nrm;
+    gl_Position = u_viewproj * w;
+}
+"#;
+
+const SCENE_FS: &str = r#"#version 300 es
+precision highp float;
+in vec3 v_world;
+in vec3 v_nrm;
+uniform vec3 u_cam;
+uniform vec3 u_base;
+uniform float u_rough;
+uniform float u_metal;
+uniform float u_kind;
+out vec4 frag;
+void main() {
+    vec3 n = normalize(v_nrm);
+    vec3 v = normalize(u_cam - v_world);
+    vec3 base = u_base;
+    float rough = u_rough;
+    float metal = u_metal;
+    if (u_kind > 0.5) {
+        vec2 g = v_world.xz;
+        vec2 w1 = fwidth(g);
+        vec2 d1 = abs(fract(g) - 0.5) / max(w1, vec2(1e-5));
+        float minor = 1.0 - min(min(d1.x, d1.y), 1.0);
+        vec2 g5 = g / 5.0;
+        vec2 w5 = fwidth(g5);
+        vec2 d5 = abs(fract(g5) - 0.5) / max(w5, vec2(1e-5));
+        float major = 1.0 - min(min(d5.x, d5.y), 1.0);
+        float dist = length(v_world.xz - u_cam.xz);
+        float fade = 1.0 - smoothstep(8.0, 42.0, dist);
+        base = vec3(0.026, 0.029, 0.035);
+        base = mix(base, vec3(0.10, 0.11, 0.13), minor * 0.30 * fade);
+        base = mix(base, vec3(0.24, 0.26, 0.30), major * 0.65 * fade);
+        rough = 0.7;
+        metal = 0.0;
+    }
+    vec3 l = normalize(vec3(0.35, 0.9, 0.25));
+    float ndl = max(dot(n, l), 0.0);
+    vec3 h = normalize(l + v);
+    float spec = pow(max(dot(n, h), 0.0), mix(6.0, 220.0, 1.0 - rough));
+    vec3 f0 = mix(vec3(0.04), base, metal);
+    vec3 col = base * (1.0 - metal) * ndl * 2.6;
+    col += f0 * spec * 2.2;
+    float up = n.y * 0.5 + 0.5;
+    col += base * mix(vec3(0.030, 0.035, 0.045), vec3(0.26, 0.31, 0.42), up);
+    float rim = pow(1.0 - max(dot(n, v), 0.0), 3.5);
+    col += vec3(0.20, 0.30, 0.55) * rim * 0.55;
+    frag = vec4(col, 1.0);
+}
+"#;
+
+const POST_VS: &str = r#"#version 300 es
+out vec2 v_uv;
+void main() {
+    vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));
+    v_uv = p;
+    gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
+}
+"#;
+
+// AgX (Troy Sobotka) with the punchy grade in front of the curve, using the
+// constants the shipped Unity build measured. Input is linear HDR, output is
+// gamma-encoded display values.
+const POST_FS: &str = r#"#version 300 es
+precision highp float;
+in vec2 v_uv;
+uniform sampler2D u_scene;
+uniform float u_exposure;
+uniform float u_punch;
+uniform float u_sat;
+uniform float u_vignette;
+out vec4 frag;
+vec3 to2020(vec3 v) {
+    return vec3(
+        dot(vec3(0.842479062253094, 0.0423282422610123, 0.0423756549057051), v),
+        dot(vec3(0.0784335999999992, 0.878468636469772, 0.0784336), v),
+        dot(vec3(0.0792237451477643, 0.0791661274605434, 0.879142973793104), v));
+}
+vec3 from2020(vec3 v) {
+    return vec3(
+        dot(vec3(1.19687900512017, -0.0528968517574562, -0.0529716355144438), v),
+        dot(vec3(-0.0980208811401368, 1.15190312990417, -0.0980434501171241), v),
+        dot(vec3(-0.0990297440797205, -0.0989611768448433, 1.15107367264116), v));
+}
+void main() {
+    vec3 c = texture(u_scene, v_uv).rgb;
+    c *= u_exposure;
+    float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
+    c = mix(vec3(l), c, 1.0 + 0.35 * u_punch * u_sat);
+    c *= 1.0 + 0.15 * u_punch;
+    c = max(c, 0.0);
+    c = to2020(c);
+    c = clamp(log2(max(c, vec3(1e-10))), vec3(-12.47393), vec3(4.026069));
+    c = (c + 12.47393) / (4.026069 + 12.47393);
+    vec3 x2 = c * c;
+    vec3 x4 = x2 * x2;
+    c = 15.5 * (x4 * x2) - 40.14 * (x4 * c) + 31.96 * x4 - 6.868 * (x2 * c)
+        + 0.4298 * x2 + 0.1191 * c - 0.00232;
+    c = from2020(c);
+    c = max(c, 0.0);
+    vec2 d = v_uv - 0.5;
+    c *= clamp(1.0 - u_vignette * dot(d, d) * 2.2, 0.0, 1.0);
+    // The AgX sigmoid already lands in display values: the shipped Unity
+    // build measured 0.18 -> 0.215 and 4.0 -> 0.995 straight out of it.
+    float n = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453);
+    c += (n - 0.5) / 255.0;
+    frag = vec4(c, 1.0);
+}
+"#;
+
+const UI_VS: &str = r#"#version 300 es
+layout(location=0) in vec2 a_pos;
+layout(location=1) in vec4 a_color;
+layout(location=2) in vec2 a_local;
+layout(location=3) in float a_shape;
+uniform vec2 u_res;
+out vec4 v_color;
+out vec2 v_local;
+out float v_shape;
+void main() {
+    vec2 p = a_pos / u_res * 2.0 - 1.0;
+    gl_Position = vec4(p.x, -p.y, 0.0, 1.0);
+    v_color = a_color;
+    v_local = a_local;
+    v_shape = a_shape;
+}
+"#;
+
+const UI_FS: &str = r#"#version 300 es
+precision highp float;
+in vec4 v_color;
+in vec2 v_local;
+in float v_shape;
+uniform float u_progress;
+out vec4 frag;
+float sd_box(vec2 p, vec2 b, float r) {
+    vec2 q = abs(p) - b + r;
+    return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
+}
+void main() {
+    vec2 p = v_local;
+    float d;
+    int shape = int(v_shape + 0.5);
+    if (shape == 1) {
+        d = length(p) - 0.86;
+    } else if (shape == 2) {
+        d = min(sd_box(p, vec2(0.78, 0.24), 0.06), sd_box(p, vec2(0.24, 0.78), 0.06));
+    } else if (shape == 3) {
+        d = max(abs(p.x) * 0.866 + p.y * 0.5, -p.y - 0.10) - 0.62;
+    } else if (shape == 4) {
+        float ang = atan(p.x, p.y);
+        float a = ang < 0.0 ? ang + 6.2831853 : ang;
+        float ring = abs(length(p) - 0.74) - 0.11;
+        float on = a < u_progress * 6.2831853 ? 1.0 : 0.0;
+        d = mix(1.0, ring, on);
+    } else if (shape == 5) {
+        d = max(length(p) - 0.86, -(length(p) - 0.44));
+    } else {
+        d = sd_box(p, vec2(0.88), 0.34);
+    }
+    float aa = fwidth(d) * 1.2;
+    float alpha = 1.0 - smoothstep(-aa, aa, d);
+    frag = vec4(v_color.rgb, v_color.a * alpha);
+}
+"#;
+
+pub struct Mesh {
+    vao: glow::VertexArray,
+    #[allow(dead_code)]
+    vbo: glow::Buffer,
+    #[allow(dead_code)]
+    ibo: glow::Buffer,
+    count: i32,
+}
+
+pub struct Target {
+    fbo: glow::Framebuffer,
+    color: glow::Texture,
+    depth: glow::Renderbuffer,
+    pub width: i32,
+    pub height: i32,
+}
+
+#[derive(Clone, Copy)]
+pub struct Camera {
+    pub yaw: f32,
+    pub pitch: f32,
+    pub distance: f32,
+    pub target: Vec3,
+}
+
+impl Camera {
+    pub fn new() -> Camera {
+        Camera {
+            yaw: 0.7,
+            pitch: 0.42,
+            distance: 9.0,
+            target: Vec3::new(0.0, 0.6, 0.0),
+        }
+    }
+
+    pub fn eye(&self) -> Vec3 {
+        let cp = self.pitch.cos();
+        self.target
+            + Vec3::new(
+                self.distance * cp * self.yaw.sin(),
+                self.distance * self.pitch.sin(),
+                self.distance * cp * self.yaw.cos(),
+            )
+    }
+
+    pub fn view_proj(&self, aspect: f32) -> Mat4 {
+        let proj = Mat4::perspective_rh_gl(50f32.to_radians(), aspect.max(0.05), 0.1, 200.0);
+        let view = Mat4::look_at_rh(self.eye(), self.target, Vec3::Y);
+        proj * view
+    }
+}
+
+pub struct Renderer {
+    gl: Rc<glow::Context>,
+    scene_prog: glow::Program,
+    post_prog: glow::Program,
+    ui_prog: glow::Program,
+    cube: Mesh,
+    ground: Mesh,
+    empty_vao: glow::VertexArray,
+    ui_vao: glow::VertexArray,
+    ui_vbo: glow::Buffer,
+    targets: Vec<Target>,
+    pub width: i32,
+    pub height: i32,
+}
+
+fn compile(gl: &glow::Context, vs: &str, fs: &str, name: &str) -> glow::Program {
+    unsafe {
+        let prog = gl.create_program().expect("program");
+        let mut shaders = Vec::new();
+        for (kind, src) in [(glow::VERTEX_SHADER, vs), (glow::FRAGMENT_SHADER, fs)] {
+            let sh = gl.create_shader(kind).expect("shader");
+            gl.shader_source(sh, src);
+            gl.compile_shader(sh);
+            if !gl.get_shader_compile_status(sh) {
+                log::error!("{} shader: {}", name, gl.get_shader_info_log(sh));
+            }
+            gl.attach_shader(prog, sh);
+            shaders.push(sh);
+        }
+        gl.link_program(prog);
+        if !gl.get_program_link_status(prog) {
+            log::error!("{} link: {}", name, gl.get_program_info_log(prog));
+        }
+        for sh in shaders {
+            gl.detach_shader(prog, sh);
+            gl.delete_shader(sh);
+        }
+        prog
+    }
+}
+
+fn mesh(gl: &glow::Context, verts: &[f32], indices: &[u16]) -> Mesh {
+    unsafe {
+        let vao = gl.create_vertex_array().expect("vao");
+        gl.bind_vertex_array(Some(vao));
+        let vbo = gl.create_buffer().expect("vbo");
+        gl.bind_buffer(glow::ARRAY_BUFFER, Some(vbo));
+        gl.buffer_data_u8_slice(
+            glow::ARRAY_BUFFER,
+            bytemuck::cast_slice(verts),
+            glow::STATIC_DRAW,
+        );
+        let ibo = gl.create_buffer().expect("ibo");
+        gl.bind_buffer(glow::ELEMENT_ARRAY_BUFFER, Some(ibo));
+        gl.buffer_data_u8_slice(
+            glow::ELEMENT_ARRAY_BUFFER,
+            bytemuck::cast_slice(indices),
+            glow::STATIC_DRAW,
+        );
+        let stride = 6 * 4;
+        gl.enable_vertex_attrib_array(0);
+        gl.vertex_attrib_pointer_f32(0, 3, glow::FLOAT, false, stride, 0);
+        gl.enable_vertex_attrib_array(1);
+        gl.vertex_attrib_pointer_f32(1, 3, glow::FLOAT, false, stride, 3 * 4);
+        gl.bind_vertex_array(None);
+        Mesh {
+            vao,
+            vbo,
+            ibo,
+            count: indices.len() as i32,
+        }
+    }
+}
+
+fn cube_geometry() -> (Vec<f32>, Vec<u16>) {
+    let faces: [([f32; 3], [f32; 3], [f32; 3]); 6] = [
+        ([0.0, 0.0, 1.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]),
+        ([0.0, 0.0, -1.0], [-1.0, 0.0, 0.0], [0.0, 1.0, 0.0]),
+        ([1.0, 0.0, 0.0], [0.0, 0.0, -1.0], [0.0, 1.0, 0.0]),
+        ([-1.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.0, 1.0, 0.0]),
+        ([0.0, 1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, -1.0]),
+        ([0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]),
+    ];
+    let mut verts = Vec::new();
+    let mut indices = Vec::new();
+    for (f, (n, u, v)) in faces.iter().enumerate() {
+        for (su, sv) in [(-1.0f32, -1.0f32), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
+            for k in 0..3 {
+                verts.push(n[k] * 0.5 + u[k] * 0.5 * su + v[k] * 0.5 * sv);
+            }
+            verts.extend_from_slice(n);
+        }
+        let b = (f * 4) as u16;
+        indices.extend_from_slice(&[b, b + 1, b + 2, b, b + 2, b + 3]);
+    }
+    (verts, indices)
+}
+
+fn ground_geometry() -> (Vec<f32>, Vec<u16>) {
+    let s = 60.0f32;
+    let verts = vec![
+        -s, 0.0, -s, 0.0, 1.0, 0.0, s, 0.0, -s, 0.0, 1.0, 0.0, s, 0.0, s, 0.0, 1.0, 0.0, -s, 0.0, s,
+        0.0, 1.0, 0.0,
+    ];
+    (verts, vec![0, 1, 2, 0, 2, 3])
+}
+
+impl Renderer {
+    pub fn new(gl: Rc<glow::Context>, width: i32, height: i32) -> Renderer {
+        let scene_prog = compile(&gl, SCENE_VS, SCENE_FS, "scene");
+        let post_prog = compile(&gl, POST_VS, POST_FS, "post");
+        let ui_prog = compile(&gl, UI_VS, UI_FS, "ui");
+        let (cv, ci) = cube_geometry();
+        let (gv, gi) = ground_geometry();
+        let cube = mesh(&gl, &cv, &ci);
+        let ground = mesh(&gl, &gv, &gi);
+        let (empty_vao, ui_vao, ui_vbo) = unsafe {
+            let empty = gl.create_vertex_array().expect("empty vao");
+            let uvao = gl.create_vertex_array().expect("ui vao");
+            gl.bind_vertex_array(Some(uvao));
+            let uvbo = gl.create_buffer().expect("ui vbo");
+            gl.bind_buffer(glow::ARRAY_BUFFER, Some(uvbo));
+            let stride = 9 * 4;
+            gl.enable_vertex_attrib_array(0);
+            gl.vertex_attrib_pointer_f32(0, 2, glow::FLOAT, false, stride, 0);
+            gl.enable_vertex_attrib_array(1);
+            gl.vertex_attrib_pointer_f32(1, 4, glow::FLOAT, false, stride, 2 * 4);
+            gl.enable_vertex_attrib_array(2);
+            gl.vertex_attrib_pointer_f32(2, 2, glow::FLOAT, false, stride, 6 * 4);
+            gl.enable_vertex_attrib_array(3);
+            gl.vertex_attrib_pointer_f32(3, 1, glow::FLOAT, false, stride, 8 * 4);
+            gl.bind_vertex_array(None);
+            (empty, uvao, uvbo)
+        };
+        let targets = vec![create_target(&gl, width.max(1), height.max(1))];
+        unsafe {
+            gl.enable(glow::DEPTH_TEST);
+            gl.depth_func(glow::LESS);
+            gl.disable(glow::CULL_FACE);
+            gl.clear_color(0.0, 0.0, 0.0, 1.0);
+        }
+        log::info!("renderer ready {}x{}", width, height);
+        Renderer {
+            gl,
+            scene_prog,
+            post_prog,
+            ui_prog,
+            cube,
+            ground,
+            empty_vao,
+            ui_vao,
+            ui_vbo,
+            targets,
+            width,
+            height,
+        }
+    }
+
+    pub fn resize(&mut self, width: i32, height: i32) {
+        self.width = width.max(1);
+        self.height = height.max(1);
+        log::info!("window is {}x{}", self.width, self.height);
+    }
+
+    fn target_index(&mut self, width: i32, height: i32) -> usize {
+        if let Some(i) = self
+            .targets
+            .iter()
+            .position(|t| t.width == width && t.height == height)
+        {
+            return i;
+        }
+        if self.targets.len() >= 2 {
+            self.targets.remove(0);
+        }
+        self.targets.push(create_target(&self.gl, width, height));
+        self.targets.len() - 1
+    }
+
+    /// Draws the scene into a linear HDR target, then grades it into the bound
+    /// framebuffer at `dst_w` x `dst_h`.
+    pub fn draw(
+        &mut self,
+        camera: &Camera,
+        cubes: &[(Vec3, Vec3)],
+        vignette: f32,
+        dst_w: i32,
+        dst_h: i32,
+    ) {
+        let dst_w = dst_w.max(1);
+        let dst_h = dst_h.max(1);
+        let ti = self.target_index(dst_w, dst_h);
+        let (fbo, color_tex) = (self.targets[ti].fbo, self.targets[ti].color);
+        unsafe {
+            let gl = &self.gl;
+            gl.bind_framebuffer(glow::FRAMEBUFFER, Some(fbo));
+            gl.viewport(0, 0, dst_w, dst_h);
+            gl.clear_color(0.012, 0.014, 0.019, 1.0);
+            gl.clear(glow::COLOR_BUFFER_BIT | glow::DEPTH_BUFFER_BIT);
+
+            let aspect = dst_w as f32 / dst_h as f32;
+            let vp = camera.view_proj(aspect);
+            let eye = camera.eye();
+
+            gl.use_program(Some(self.scene_prog));
+            gl.uniform_matrix_4_f32_slice(
+                gl.get_uniform_location(self.scene_prog, "u_viewproj").as_ref(),
+                false,
+                &vp.to_cols_array(),
+            );
+            gl.uniform_3_f32(
+                gl.get_uniform_location(self.scene_prog, "u_cam").as_ref(),
+                eye.x,
+                eye.y,
+                eye.z,
+            );
+
+            gl.bind_vertex_array(Some(self.ground.vao));
+            gl.uniform_matrix_4_f32_slice(
+                gl.get_uniform_location(self.scene_prog, "u_model").as_ref(),
+                false,
+                &Mat4::IDENTITY.to_cols_array(),
+            );
+            gl.uniform_3_f32(
+                gl.get_uniform_location(self.scene_prog, "u_base").as_ref(),
+                0.1,
+                0.1,
+                0.1,
+            );
+            gl.uniform_1_f32(
+                gl.get_uniform_location(self.scene_prog, "u_rough").as_ref(),
+                0.7,
+            );
+            gl.uniform_1_f32(
+                gl.get_uniform_location(self.scene_prog, "u_metal").as_ref(),
+                0.0,
+            );
+            gl.uniform_1_f32(
+                gl.get_uniform_location(self.scene_prog, "u_kind").as_ref(),
+                1.0,
+            );
+            gl.draw_elements(glow::TRIANGLES, self.ground.count, glow::UNSIGNED_SHORT, 0);
+
+            gl.bind_vertex_array(Some(self.cube.vao));
+            gl.uniform_1_f32(
+                gl.get_uniform_location(self.scene_prog, "u_kind").as_ref(),
+                0.0,
+            );
+            for (pos, color) in cubes {
+                let model = Mat4::from_translation(*pos) * Mat4::from_scale(Vec3::new(1.2, 1.2, 1.2));
+                gl.uniform_matrix_4_f32_slice(
+                    gl.get_uniform_location(self.scene_prog, "u_model").as_ref(),
+                    false,
+                    &model.to_cols_array(),
+                );
+                gl.uniform_3_f32(
+                    gl.get_uniform_location(self.scene_prog, "u_base").as_ref(),
+                    color.x,
+                    color.y,
+                    color.z,
+                );
+                gl.uniform_1_f32(
+                    gl.get_uniform_location(self.scene_prog, "u_rough").as_ref(),
+                    0.34,
+                );
+                gl.uniform_1_f32(
+                    gl.get_uniform_location(self.scene_prog, "u_metal").as_ref(),
+                    0.15,
+                );
+                gl.draw_elements(glow::TRIANGLES, self.cube.count, glow::UNSIGNED_SHORT, 0);
+            }
+            gl.bind_vertex_array(None);
+
+            gl.bind_framebuffer(glow::FRAMEBUFFER, None);
+            gl.viewport(0, 0, dst_w, dst_h);
+            gl.disable(glow::DEPTH_TEST);
+            gl.use_program(Some(self.post_prog));
+            gl.active_texture(glow::TEXTURE0);
+            gl.bind_texture(glow::TEXTURE_2D, Some(color_tex));
+            gl.uniform_1_i32(
+                gl.get_uniform_location(self.post_prog, "u_scene").as_ref(),
+                0,
+            );
+            gl.uniform_1_f32(
+                gl.get_uniform_location(self.post_prog, "u_exposure").as_ref(),
+                1.0,
+            );
+            gl.uniform_1_f32(
+                gl.get_uniform_location(self.post_prog, "u_punch").as_ref(),
+                1.0,
+            );
+            gl.uniform_1_f32(
+                gl.get_uniform_location(self.post_prog, "u_sat").as_ref(),
+                1.0,
+            );
+            gl.uniform_1_f32(
+                gl.get_uniform_location(self.post_prog, "u_vignette").as_ref(),
+                vignette,
+            );
+            gl.bind_vertex_array(Some(self.empty_vao));
+            gl.draw_arrays(glow::TRIANGLES, 0, 3);
+            gl.bind_vertex_array(None);
+            gl.enable(glow::DEPTH_TEST);
+        }
+    }
+
+    /// Draws UI quads. `verts` is a flat list of 9-float vertices, 6 per quad.
+    pub fn draw_ui(&mut self, verts: &[f32], progress: f32) {
+        if verts.is_empty() {
+            return;
+        }
+        unsafe {
+            let gl = &self.gl;
+            gl.disable(glow::DEPTH_TEST);
+            gl.enable(glow::BLEND);
+            gl.blend_func(glow::SRC_ALPHA, glow::ONE_MINUS_SRC_ALPHA);
+            gl.use_program(Some(self.ui_prog));
+            gl.uniform_2_f32(
+                gl.get_uniform_location(self.ui_prog, "u_res").as_ref(),
+                self.width as f32,
+                self.height as f32,
+            );
+            gl.uniform_1_f32(
+                gl.get_uniform_location(self.ui_prog, "u_progress").as_ref(),
+                progress,
+            );
+            gl.bind_vertex_array(Some(self.ui_vao));
+            gl.bind_buffer(glow::ARRAY_BUFFER, Some(self.ui_vbo));
+            gl.buffer_data_u8_slice(glow::ARRAY_BUFFER, bytemuck::cast_slice(verts), glow::DYNAMIC_DRAW);
+            gl.draw_arrays(glow::TRIANGLES, 0, (verts.len() / 9) as i32);
+            gl.bind_vertex_array(None);
+            gl.disable(glow::BLEND);
+            gl.enable(glow::DEPTH_TEST);
+        }
+    }
+}
+
+fn create_target(gl: &glow::Context, width: i32, height: i32) -> Target {
+    unsafe {
+        let fbo = gl.create_framebuffer().expect("fbo");
+        gl.bind_framebuffer(glow::FRAMEBUFFER, Some(fbo));
+        let color = gl.create_texture().expect("tex");
+        gl.bind_texture(glow::TEXTURE_2D, Some(color));
+        gl.tex_image_2d(
+            glow::TEXTURE_2D,
+            0,
+            glow::RGBA16F as i32,
+            width,
+            height,
+            0,
+            glow::RGBA,
+            glow::HALF_FLOAT,
+            glow::PixelUnpackData::Slice(None),
+        );
+        gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_MIN_FILTER, glow::LINEAR as i32);
+        gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_MAG_FILTER, glow::LINEAR as i32);
+        gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_WRAP_S, glow::CLAMP_TO_EDGE as i32);
+        gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_WRAP_T, glow::CLAMP_TO_EDGE as i32);
+        gl.framebuffer_texture_2d(
+            glow::FRAMEBUFFER,
+            glow::COLOR_ATTACHMENT0,
+            glow::TEXTURE_2D,
+            Some(color),
+            0,
+        );
+        let depth = gl.create_renderbuffer().expect("rb");
+        gl.bind_renderbuffer(glow::RENDERBUFFER, Some(depth));
+        gl.renderbuffer_storage(glow::RENDERBUFFER, glow::DEPTH_COMPONENT24, width, height);
+        gl.framebuffer_renderbuffer(
+            glow::FRAMEBUFFER,
+            glow::DEPTH_ATTACHMENT,
+            glow::RENDERBUFFER,
+            Some(depth),
+        );
+        let status = gl.check_framebuffer_status(glow::FRAMEBUFFER);
+        if status != glow::FRAMEBUFFER_COMPLETE {
+            log::warn!("HDR target incomplete ({}), falling back to RGBA8", status);
+            gl.tex_image_2d(
+                glow::TEXTURE_2D,
+                0,
+                glow::RGBA8 as i32,
+                width,
+                height,
+                0,
+                glow::RGBA,
+                glow::UNSIGNED_BYTE,
+                glow::PixelUnpackData::Slice(None),
+            );
+        }
+        gl.bind_framebuffer(glow::FRAMEBUFFER, None);
+        Target {
+            fbo,
+            color,
+            depth,
+            width,
+            height,
+        }
+    }
+}

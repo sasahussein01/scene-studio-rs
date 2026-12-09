@@ -1,0 +1,304 @@
+//! 1080p H.264 export through MediaCodec + MediaMuxer.
+//!
+//! The encoder is fed from an EGL surface (`createInputSurface`), so frames
+//! go from the GPU straight into the hardware encoder. No pixel readback and
+//! no colour conversion on the CPU.
+
+use std::ffi::{c_char, c_void, CString};
+use std::fs::File;
+use std::os::unix::io::AsRawFd;
+
+use crate::egl::EGLSurface;
+
+#[repr(C)]
+struct BufferInfo {
+    offset: i32,
+    size: i32,
+    presentation_time_us: i64,
+    flags: u32,
+}
+
+const FLAG_CODEC_CONFIG: u32 = 2;
+const FLAG_END_OF_STREAM: u32 = 4;
+const INFO_OUTPUT_FORMAT_CHANGED: isize = -2;
+const CONFIGURE_FLAG_ENCODE: u32 = 1;
+const MUXER_FORMAT_MPEG4: i32 = 0;
+
+#[link(name = "mediandk")]
+extern "C" {
+    fn AMediaFormat_new() -> *mut c_void;
+    fn AMediaFormat_delete(format: *mut c_void);
+    fn AMediaFormat_setString(format: *mut c_void, name: *const c_char, value: *const c_char);
+    fn AMediaFormat_setInt32(format: *mut c_void, name: *const c_char, value: i32);
+    fn AMediaCodec_createEncoderByType(mime: *const c_char) -> *mut c_void;
+    fn AMediaCodec_configure(
+        codec: *mut c_void,
+        format: *mut c_void,
+        surface: *mut c_void,
+        crypto: *mut c_void,
+        flags: u32,
+    ) -> i32;
+    fn AMediaCodec_createInputSurface(codec: *mut c_void, surface: *mut *mut c_void) -> i32;
+    fn AMediaCodec_start(codec: *mut c_void) -> i32;
+    fn AMediaCodec_stop(codec: *mut c_void) -> i32;
+    fn AMediaCodec_delete(codec: *mut c_void);
+    fn AMediaCodec_dequeueOutputBuffer(
+        codec: *mut c_void,
+        info: *mut BufferInfo,
+        timeout_us: i64,
+    ) -> isize;
+    fn AMediaCodec_getOutputBuffer(
+        codec: *mut c_void,
+        index: usize,
+        out_size: *mut usize,
+    ) -> *mut u8;
+    fn AMediaCodec_releaseOutputBuffer(codec: *mut c_void, index: usize, render: bool);
+    fn AMediaCodec_getOutputFormat(codec: *mut c_void) -> *mut c_void;
+    fn AMediaCodec_signalEndOfInputStream(codec: *mut c_void) -> i32;
+    fn AMediaMuxer_new(fd: i32, format: i32) -> *mut c_void;
+    fn AMediaMuxer_addTrack(muxer: *mut c_void, format: *mut c_void) -> isize;
+    fn AMediaMuxer_start(muxer: *mut c_void) -> i32;
+    fn AMediaMuxer_stop(muxer: *mut c_void) -> i32;
+    fn AMediaMuxer_delete(muxer: *mut c_void);
+    fn AMediaMuxer_writeSampleData(
+        muxer: *mut c_void,
+        track: usize,
+        data: *const u8,
+        info: *const BufferInfo,
+    ) -> i32;
+}
+
+pub struct ExportJob {
+    codec: *mut c_void,
+    format: *mut c_void,
+    muxer: *mut c_void,
+    pub window: *mut c_void,
+    pub surface: EGLSurface,
+    pub width: i32,
+    pub height: i32,
+    pub fps: i32,
+    pub frame: i32,
+    pub total: i32,
+    track: i32,
+    muxer_started: bool,
+    file: Option<File>,
+    pub path: String,
+}
+
+impl ExportJob {
+    pub fn new(
+        width: i32,
+        height: i32,
+        fps: i32,
+        frames: i32,
+        path: String,
+        file: File,
+    ) -> Option<ExportJob> {
+        unsafe {
+            let format = AMediaFormat_new();
+            if format.is_null() {
+                return None;
+            }
+            let key_mime = CString::new("mime").ok()?;
+            let val_mime = CString::new("video/avc").ok()?;
+            AMediaFormat_setString(format, key_mime.as_ptr(), val_mime.as_ptr());
+            for (k, v) in [
+                ("width", width),
+                ("height", height),
+                ("bitrate", 12_000_000),
+                ("frame-rate", fps),
+                ("i-frame-interval", 1),
+            ] {
+                if let Ok(key) = CString::new(k) {
+                    AMediaFormat_setInt32(format, key.as_ptr(), v);
+                }
+            }
+            let codec = AMediaCodec_createEncoderByType(val_mime.as_ptr());
+            if codec.is_null() {
+                log::error!("no H.264 encoder on this device");
+                AMediaFormat_delete(format);
+                return None;
+            }
+            let status = AMediaCodec_configure(
+                codec,
+                format,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                CONFIGURE_FLAG_ENCODE,
+            );
+            if status != 0 {
+                log::error!("configure failed: {}", status);
+                AMediaCodec_delete(codec);
+                AMediaFormat_delete(format);
+                return None;
+            }
+            let mut window: *mut c_void = std::ptr::null_mut();
+            let status = AMediaCodec_createInputSurface(codec, &mut window);
+            if status != 0 || window.is_null() {
+                log::error!("input surface failed: {}", status);
+                AMediaCodec_delete(codec);
+                AMediaFormat_delete(format);
+                return None;
+            }
+            if AMediaCodec_start(codec) != 0 {
+                log::error!("encoder start failed");
+                AMediaCodec_delete(codec);
+                AMediaFormat_delete(format);
+                return None;
+            }
+            let muxer = AMediaMuxer_new(file.as_raw_fd(), MUXER_FORMAT_MPEG4);
+            if muxer.is_null() {
+                log::error!("muxer open failed");
+                AMediaCodec_stop(codec);
+                AMediaCodec_delete(codec);
+                AMediaFormat_delete(format);
+                return None;
+            }
+            log::info!(
+                "export {}x{} {}fps {} frames -> {}",
+                width,
+                height,
+                fps,
+                frames,
+                path
+            );
+            Some(ExportJob {
+                codec,
+                format,
+                muxer,
+                window,
+                surface: std::ptr::null_mut(),
+                width,
+                height,
+                fps,
+                frame: 0,
+                total: frames,
+                track: -1,
+                muxer_started: false,
+                file: Some(file),
+                path,
+            })
+        }
+    }
+
+    pub fn presentation_time_ns(&self) -> i64 {
+        (self.frame as i64) * 1_000_000_000 / self.fps.max(1) as i64
+    }
+
+    pub fn progress(&self) -> f32 {
+        if self.total <= 0 {
+            1.0
+        } else {
+            (self.frame as f32 / self.total as f32).clamp(0.0, 1.0)
+        }
+    }
+
+    fn start_muxer_if_needed(&mut self) {
+        if self.muxer_started {
+            return;
+        }
+        unsafe {
+            let out_format = AMediaCodec_getOutputFormat(self.codec);
+            if out_format.is_null() {
+                return;
+            }
+            let track = AMediaMuxer_addTrack(self.muxer, out_format);
+            AMediaFormat_delete(out_format);
+            if track < 0 {
+                log::error!("addTrack failed");
+                return;
+            }
+            self.track = track as i32;
+            if AMediaMuxer_start(self.muxer) != 0 {
+                log::error!("muxer start failed");
+                return;
+            }
+            self.muxer_started = true;
+        }
+    }
+
+    /// Drains whatever the encoder has ready. Returns true once end of stream
+    /// has been seen.
+    pub fn drain(&mut self, timeout_us: i64) -> bool {
+        unsafe {
+            loop {
+                let mut info = BufferInfo {
+                    offset: 0,
+                    size: 0,
+                    presentation_time_us: 0,
+                    flags: 0,
+                };
+                let index = AMediaCodec_dequeueOutputBuffer(self.codec, &mut info, timeout_us);
+                if index == INFO_OUTPUT_FORMAT_CHANGED {
+                    self.start_muxer_if_needed();
+                    continue;
+                }
+                if index < 0 {
+                    return false;
+                }
+                let index = index as usize;
+                if info.size > 0 {
+                    self.start_muxer_if_needed();
+                    if self.muxer_started && (info.flags & FLAG_CODEC_CONFIG) == 0 {
+                        let mut out_size = 0usize;
+                        let data = AMediaCodec_getOutputBuffer(self.codec, index, &mut out_size);
+                        if !data.is_null() {
+                            AMediaMuxer_writeSampleData(
+                                self.muxer,
+                                self.track.max(0) as usize,
+                                data,
+                                &info,
+                            );
+                        }
+                    }
+                }
+                let eos = (info.flags & FLAG_END_OF_STREAM) != 0;
+                AMediaCodec_releaseOutputBuffer(self.codec, index, false);
+                if eos {
+                    return true;
+                }
+            }
+        }
+    }
+
+    /// Ends the stream and closes everything. Returns the written path.
+    pub fn finish(mut self) -> String {
+        unsafe {
+            AMediaCodec_signalEndOfInputStream(self.codec);
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            while std::time::Instant::now() < deadline {
+                if self.drain(500_000) {
+                    break;
+                }
+            }
+            AMediaCodec_stop(self.codec);
+            AMediaCodec_delete(self.codec);
+            AMediaFormat_delete(self.format);
+            if self.muxer_started {
+                AMediaMuxer_stop(self.muxer);
+            }
+            AMediaMuxer_delete(self.muxer);
+            self.file.take();
+            self.codec = std::ptr::null_mut();
+            self.format = std::ptr::null_mut();
+            self.muxer = std::ptr::null_mut();
+            log::info!("export finished: {}", self.path);
+        }
+        self.path.clone()
+    }
+}
+
+impl Drop for ExportJob {
+    fn drop(&mut self) {
+        if self.codec.is_null() {
+            return;
+        }
+        unsafe {
+            AMediaCodec_stop(self.codec);
+            AMediaCodec_delete(self.codec);
+            AMediaFormat_delete(self.format);
+            AMediaMuxer_delete(self.muxer);
+            self.file.take();
+        }
+    }
+}

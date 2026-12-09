@@ -1,0 +1,107 @@
+name: Android APK
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: apk-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  apk:
+    name: Build signed APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi
+
+      - name: Set up Android SDK and NDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: "platforms;android-34 build-tools;34.0.0 ndk;27.0.12077973"
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Build native libraries
+        run: |
+          set -euo pipefail
+          NDK="${ANDROID_NDK_LATEST_HOME:-${ANDROID_NDK_HOME:-}}"
+          if [ -z "$NDK" ] || [ ! -d "$NDK" ]; then
+            echo "::error::Android NDK not found"
+            exit 1
+          fi
+          B="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          API=24
+          export CC_aarch64_linux_android="$B/aarch64-linux-android${API}-clang"
+          export AR_aarch64_linux_android="$B/llvm-ar"
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$B/aarch64-linux-android${API}-clang"
+          export CC_armv7_linux_androideabi="$B/armv7a-linux-androideabi${API}-clang"
+          export AR_armv7_linux_androideabi="$B/llvm-ar"
+          export CARGO_TARGET_ARMV7_LINUX_ANDROIDEABI_LINKER="$B/armv7a-linux-androideabi${API}-clang"
+          export CARGO_TARGET_ARMV7_LINUX_ANDROIDEABI_RUSTFLAGS="-C target-feature=+vfp3,+neon"
+          cargo build --release --target aarch64-linux-android
+          cargo build --release --target armv7-linux-androideabi
+          ls -l target/aarch64-linux-android/release/libscenestudio.so
+          ls -l target/armv7-linux-androideabi/release/libscenestudio.so
+
+      - name: Package APK
+        run: |
+          set -euo pipefail
+          BT="$ANDROID_HOME/build-tools/34.0.0"
+          rm -rf out && mkdir -p out/lib/arm64-v8a out/lib/armeabi-v7a
+          cp target/aarch64-linux-android/release/libscenestudio.so out/lib/arm64-v8a/
+          cp target/armv7-linux-androideabi/release/libscenestudio.so out/lib/armeabi-v7a/
+          "$BT/aapt2" link \
+            -o out/base.apk \
+            -I "$ANDROID_HOME/platforms/android-34/android.jar" \
+            --manifest android/AndroidManifest.xml \
+            --min-sdk-version 24 --target-sdk-version 34 \
+            --version-code "${{ github.run_number }}" \
+            --version-name "0.1.${{ github.run_number }}"
+          cd out && zip -qr base.apk lib && cd ..
+          "$BT/zipalign" -f 4 out/base.apk out/aligned.apk
+
+      - name: Sign APK
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          KS_PASS: ${{ secrets.ANDROID_KEYSTORE_PASS }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.ANDROID_KEY_PASS }}
+        run: |
+          set -euo pipefail
+          BT="$ANDROID_HOME/build-tools/34.0.0"
+          echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/ks.jks"
+          "$BT/apksigner" sign --ks "$RUNNER_TEMP/ks.jks" --ks-key-alias "$KEY_ALIAS" \
+            --ks-pass "env:KS_PASS" --key-pass "env:KEY_PASS" \
+            --out scenestudio.apk out/aligned.apk
+          "$BT/apksigner" verify --print-certs scenestudio.apk | head -6
+          sha256sum scenestudio.apk | tee SHA256.txt
+          ls -l scenestudio.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: scenestudio-apk
+          path: |
+            scenestudio.apk
+            SHA256.txt
+
+      - name: Publish to rust-latest release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          gh release view rust-latest >/dev/null 2>&1 || \
+            gh release create rust-latest --title "Scene Studio RS - latest build" --prerelease \
+              --notes "Automatic build of the Rust Scene Studio. 1080p MP4 export, primitives, orbit camera."
+          gh release upload rust-latest scenestudio.apk SHA256.txt --clobber
