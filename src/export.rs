@@ -105,7 +105,7 @@ impl ExportJob {
             for (k, v) in [
                 ("width", width),
                 ("height", height),
-                ("bitrate", 12_000_000),
+                ("bitrate", 16_000_000),
                 ("frame-rate", fps),
                 ("i-frame-interval", 1),
             ] {
