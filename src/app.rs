@@ -8,14 +8,42 @@ use std::time::{Duration, Instant};
 use android_activity::input::{InputEvent, MotionAction};
 use android_activity::{AndroidApp, InputStatus, MainEvent, PollEvent};
 use glam::Vec3;
+use glow::HasContext;
 
 use crate::egl::{self, Egl, EGLSurface};
 use crate::export::ExportJob;
-use crate::gfx::{Camera, Renderer};
+use crate::gfx::{self, Camera, Renderer};
+use crate::trace;
 
-/// Shown as that many pips in the top left corner, so a build can be told
-/// apart on a phone without any text rendering.
-const VERSION_MINOR: usize = 2;
+/// Failure classes. Each one paints the whole screen a single colour, so a
+/// screenshot is enough to say where the app stopped.
+const FAIL_NO_CONTEXT: [f32; 4] = [1.0, 0.05, 0.05, 1.0]; // red: no EGL
+const FAIL_SURFACE: [f32; 4] = [0.15, 0.40, 1.0, 1.0]; // blue: no window surface
+const FAIL_SHADER: [f32; 4] = [1.0, 0.90, 0.05, 1.0]; // yellow: shader/link
+const FAIL_RENDERER: [f32; 4] = [1.0, 0.45, 0.0, 1.0]; // orange: renderer setup
+const FAIL_PANIC: [f32; 4] = [1.0, 0.10, 0.85, 1.0]; // magenta: panic caught
+/// The probe colour: shown for the first couple of seconds, before any
+/// shader is compiled. If the screen goes green at all, the package, the
+/// activity and the GL context are fine and the fault is further in.
+const PROBE_COLOR: [f32; 4] = [0.05, 0.80, 0.30, 1.0];
+const PROBE_MILLIS: u64 = 2200;
+
+/// The version is drawn as seven segment digits in the top bar, so a
+/// screenshot names the build without anyone reading a log.
+const VERSION_DIGITS: [u8; 3] = [0, 3, 0];
+
+const SEGMENTS: [[u8; 7]; 10] = [
+    [1, 1, 1, 1, 1, 1, 0],
+    [0, 1, 1, 0, 0, 0, 0],
+    [1, 1, 0, 1, 1, 0, 1],
+    [1, 1, 1, 1, 0, 0, 1],
+    [0, 1, 1, 0, 0, 1, 1],
+    [1, 0, 1, 1, 0, 1, 1],
+    [1, 0, 1, 1, 1, 1, 1],
+    [1, 1, 1, 0, 0, 0, 0],
+    [1, 1, 1, 1, 1, 1, 1],
+    [1, 1, 1, 1, 0, 1, 1],
+];
 
 const EXPORT_W: i32 = 1920;
 const EXPORT_H: i32 = 1080;
@@ -90,45 +118,85 @@ enum ExportState {
 }
 
 fn build_buttons(width: f32, height: f32) -> Vec<Button> {
-    let size = (height * 0.082).clamp(84.0, 132.0);
-    let pad = size * 0.30;
-    let y = height - size - pad * 1.6;
-    let mut x = pad;
+    // Big controls with real hit targets: the toolbar is the thing he
+    // complained was too small, so it is sized from the shorter screen edge.
+    let pad = (width * 0.035).clamp(18.0, 46.0);
+    let size = (height * 0.13)
+        .min((width - 2.0 * pad) / 4.4)
+        .clamp(110.0, 230.0);
+    let wide = size * 1.7;
+    let gap = pad * 0.8;
+    let total = size * 2.0 + wide + gap * 2.0;
+    let x0 = (width - total) * 0.5;
+    let y = height - size - pad;
     let mut out = Vec::new();
     out.push(Button {
-        x,
+        x: x0,
         y,
         w: size,
         h: size,
         action: Action::AddCube,
         shape: 2.0,
-        tint: [0.12, 0.13, 0.16, 0.92],
-        icon: [0.90, 0.92, 0.96, 1.0],
+        tint: [0.13, 0.15, 0.19, 0.94],
+        icon: [0.92, 0.94, 0.98, 1.0],
     });
-    x += size + pad;
     out.push(Button {
-        x,
+        x: x0 + size + gap,
         y,
         w: size,
         h: size,
         action: Action::ResetCamera,
         shape: 5.0,
-        tint: [0.12, 0.13, 0.16, 0.92],
-        icon: [0.90, 0.92, 0.96, 1.0],
+        tint: [0.13, 0.15, 0.19, 0.94],
+        icon: [0.92, 0.94, 0.98, 1.0],
     });
-    x += size + pad;
     out.push(Button {
-        x,
+        x: x0 + size * 2.0 + gap * 2.0,
         y,
-        w: size,
+        w: wide,
         h: size,
         action: Action::Export,
         shape: 3.0,
-        tint: [0.86, 0.40, 0.16, 0.95],
+        tint: [0.90, 0.42, 0.16, 0.96],
         icon: [1.0, 0.97, 0.94, 1.0],
     });
-    let _ = width;
     out
+}
+
+/// One seven segment digit, returns the width it used.
+fn push_digit(verts: &mut Vec<f32>, digit: u8, x: f32, y: f32, h: f32, color: [f32; 4]) -> f32 {
+    let w = h * 0.60;
+    let t = (h * 0.17).max(3.0);
+    let h2 = h * 0.5;
+    let segs = SEGMENTS[(digit as usize) % 10];
+    let rects = [
+        (x + t, y, w - 2.0 * t, t),
+        (x + w - t, y + t, t, h2 - 1.5 * t),
+        (x + w - t, y + h2 + 0.5 * t, t, h2 - 1.5 * t),
+        (x + t, y + h - t, w - 2.0 * t, t),
+        (x, y + h2 + 0.5 * t, t, h2 - 1.5 * t),
+        (x, y + t, t, h2 - 1.5 * t),
+        (x + t, y + h2 - 0.5 * t, w - 2.0 * t, t),
+    ];
+    for (i, r) in rects.iter().enumerate() {
+        if segs[i] == 1 {
+            push_rect(verts, r.0, r.1, r.2, r.3, 0.0, color);
+        }
+    }
+    w
+}
+
+fn push_version(verts: &mut Vec<f32>, x: f32, y: f32, h: f32, color: [f32; 4]) {
+    let dot = (h * 0.16).max(3.0);
+    let gap = h * 0.22;
+    let mut cx = x;
+    for (i, digit) in VERSION_DIGITS.iter().enumerate() {
+        if i > 0 {
+            push_rect(verts, cx, y + h - dot, dot, dot, 0.0, color);
+            cx += dot + gap;
+        }
+        cx += push_digit(verts, *digit, cx, y, h, color) + gap;
+    }
 }
 
 fn push_rect(
@@ -301,14 +369,23 @@ fn start_export(app: &AndroidApp, egl: &Egl) -> Option<ExportJob> {
 }
 
 pub fn run(app: AndroidApp) {
+    // Nothing below is allowed to close the app. Every step that can fail
+    // records the failure, paints a colour that names it, and carries on.
+    let mut fail: Option<[f32; 4]> = None;
+
     let egl = match Egl::new() {
-        Some(e) => e,
+        Some(e) => {
+            trace::line(&format!("EGL ready on the GLES{} path", e.mode));
+            Some(e)
+        }
         None => {
-            log::error!("no EGL, giving up");
-            return;
+            trace::line("no EGL context: staying open on a red screen");
+            fail = Some(FAIL_NO_CONTEXT);
+            None
         }
     };
-    let gl = std::rc::Rc::new(egl::load_gl());
+    let gl = egl.as_ref().map(|_| std::rc::Rc::new(egl::load_gl()));
+
     let mut renderer: Option<Renderer> = None;
     let mut window_surface: EGLSurface = std::ptr::null_mut();
     let mut camera = Camera::new();
@@ -320,6 +397,11 @@ pub fn run(app: AndroidApp) {
     let mut pinch_distance: Option<f32> = None;
     let mut buttons: Vec<Button> = Vec::new();
     let mut quit = false;
+    let mut renderer_pending = false;
+    let mut probed = false;
+    let mut probe_deadline: Option<Instant> = None;
+
+    trace::line("entering the main loop");
 
     while !quit {
         let mut created = false;
@@ -336,28 +418,62 @@ pub fn run(app: AndroidApp) {
         });
 
         if created {
-            if let Some(window) = app.native_window() {
-                let s = egl.create_window_surface(window.ptr().as_ptr() as *mut c_void);
-                if !s.is_null() && egl.make_current(s) {
-                    window_surface = s;
-                    let (w, h) = egl.surface_size(s);
-                    match &mut renderer {
-                        Some(r) => r.resize(w, h),
-                        None => renderer = Some(Renderer::new(std::rc::Rc::clone(&gl), w, h)),
+            trace::line("window created");
+            if let Some(e) = &egl {
+                match app.native_window() {
+                    Some(window) => {
+                        let s = e.create_window_surface(window.ptr().as_ptr() as *mut c_void);
+                        if s.is_null() || !e.make_current(s) {
+                            trace::line("window surface or make-current failed: blue screen");
+                            fail = Some(FAIL_SURFACE);
+                        } else {
+                            window_surface = s;
+                            let (w, h) = e.surface_size(s);
+                            trace::line(&format!("surface ready {}x{}", w, h));
+                            if let Some(gl) = &gl {
+                                let info = unsafe {
+                                    format!(
+                                        "GL_VERSION {} | RENDERER {} | GLSL {}",
+                                        gl.get_parameter_string(glow::VERSION),
+                                        gl.get_parameter_string(glow::RENDERER),
+                                        gl.get_parameter_string(glow::SHADING_LANGUAGE_VERSION)
+                                    )
+                                };
+                                trace::line(&info);
+                            }
+                            match &mut renderer {
+                                Some(r) => r.resize(w, h),
+                                None => {
+                                    // The renderer is built after the probe
+                                    // colour has been on screen for a moment,
+                                    // so a screenshot taken straight after
+                                    // opening tells us whether the context is
+                                    // good even if the next step kills it.
+                                    renderer_pending = true;
+                                    probe_deadline =
+                                        Some(Instant::now() + Duration::from_millis(PROBE_MILLIS));
+                                }
+                            }
+                            buttons = build_buttons(w as f32, h as f32);
+                        }
                     }
-                    buttons = build_buttons(w as f32, h as f32);
-                } else {
-                    log::error!("window surface failed");
+                    None => {
+                        trace::line("native window was not available");
+                        fail = Some(FAIL_SURFACE);
+                    }
                 }
             }
         }
 
         if destroyed {
-            egl.release_current();
-            if !window_surface.is_null() {
-                egl.destroy_surface(window_surface);
-                window_surface = std::ptr::null_mut();
+            trace::line("window destroyed, releasing the surface");
+            if let Some(e) = &egl {
+                e.release_current();
+                if !window_surface.is_null() {
+                    e.destroy_surface(window_surface);
+                }
             }
+            window_surface = std::ptr::null_mut();
         }
 
         // ---- input
@@ -366,10 +482,12 @@ pub fn run(app: AndroidApp) {
                 if let InputEvent::MotionEvent(m) = event {
                     match m.action() {
                         MotionAction::Down => {
-                            let p = m.pointer_at_index(0);
-                            last_touch = (p.x(), p.y());
-                            active_button = hit(&buttons, last_touch.0, last_touch.1);
-                            dragging = active_button.is_none();
+                            if m.pointer_count() > 0 {
+                                let p = m.pointer_at_index(0);
+                                last_touch = (p.x(), p.y());
+                                active_button = hit(&buttons, last_touch.0, last_touch.1);
+                                dragging = active_button.is_none();
+                            }
                             pinch_distance = None;
                         }
                         MotionAction::PointerDown => {
@@ -385,37 +503,50 @@ pub fn run(app: AndroidApp) {
                                     }
                                 }
                                 pinch_distance = Some(d);
-                            } else if dragging {
+                            } else if dragging && m.pointer_count() > 0 {
                                 let p = m.pointer_at_index(0);
                                 let (x, y) = (p.x(), p.y());
                                 let dx = x - last_touch.0;
                                 let dy = y - last_touch.1;
                                 camera.yaw -= dx * 0.006;
-                                camera.pitch =
-                                    (camera.pitch + dy * 0.005).clamp(-0.35, 1.45);
+                                camera.pitch = (camera.pitch + dy * 0.005).clamp(-0.35, 1.45);
                                 last_touch = (x, y);
                             }
                         }
                         MotionAction::Up => {
                             if let Some(action) = active_button {
-                                let p = m.pointer_at_index(0);
-                                if hit(&buttons, p.x(), p.y()) == Some(action) {
-                                    match action {
-                                        Action::AddCube => {
-                                            scene.add_cube();
-                                            save_scene(&app, &scene);
-                                        }
-                                        Action::ResetCamera => camera = Camera::new(),
-                                        Action::Export => {
-                                            if matches!(export_state, ExportState::Idle) {
-                                                match start_export(&app, &egl) {
-                                                    Some(job) => {
-                                                        export_state = ExportState::Running(job)
+                                if m.pointer_count() > 0 {
+                                    let p = m.pointer_at_index(0);
+                                    if hit(&buttons, p.x(), p.y()) == Some(action) {
+                                        match action {
+                                            Action::AddCube => {
+                                                scene.add_cube();
+                                                save_scene(&app, &scene);
+                                                trace::line("primitive added");
+                                            }
+                                            Action::ResetCamera => camera = Camera::new(),
+                                            Action::Export => {
+                                                if matches!(export_state, ExportState::Idle) {
+                                                    match egl.as_ref() {
+                                                        Some(e) => {
+                                                            match start_export(&app, e) {
+                                                                Some(job) => {
+                                                                    export_state =
+                                                                        ExportState::Running(job);
+                                                                    trace::line("export started");
+                                                                }
+                                                                None => trace::line(
+                                                                    "export could not start",
+                                                                ),
+                                                            }
+                                                        }
+                                                        None => trace::line(
+                                                            "export needs a GL context",
+                                                        ),
                                                     }
-                                                    None => log::error!("export could not start"),
+                                                } else {
+                                                    trace::line("export already running");
                                                 }
-                                            } else {
-                                                log::info!("export already running");
                                             }
                                         }
                                     }
@@ -441,8 +572,8 @@ pub fn run(app: AndroidApp) {
         let mut finished = false;
         if let ExportState::Running(job) = &mut export_state {
             if job.frame < job.total {
-                if let Some(r) = &mut renderer {
-                    if egl.make_current(job.surface) {
+                if let (Some(r), Some(e)) = (&mut renderer, egl.as_ref()) {
+                    if e.make_current(job.surface) {
                         let t = job.frame as f32 / job.total.max(1) as f32;
                         let cam = Camera {
                             yaw: camera.yaw + t * std::f32::consts::TAU,
@@ -451,14 +582,16 @@ pub fn run(app: AndroidApp) {
                             target: camera.target,
                         };
                         r.draw(&cam, &scene.cubes, 0.18, job.width, job.height);
-                        egl.presentation_time(job.surface, job.presentation_time_ns());
-                        egl.swap(job.surface);
+                        e.presentation_time(job.surface, job.presentation_time_ns());
+                        e.swap(job.surface);
                         job.drain(0);
                         job.frame += 1;
                     } else {
-                        log::error!("cannot bind encoder surface");
+                        trace::line("cannot bind the encoder surface");
                         finished = true;
                     }
+                } else {
+                    finished = true;
                 }
             } else {
                 finished = true;
@@ -466,16 +599,20 @@ pub fn run(app: AndroidApp) {
         }
 
         if finished {
-            if let ExportState::Running(job) = std::mem::replace(&mut export_state, ExportState::Idle) {
+            if let ExportState::Running(job) = std::mem::replace(&mut export_state, ExportState::Idle)
+            {
                 let surface = job.surface;
-                egl.release_current();
-                egl.destroy_surface(surface);
+                if let Some(e) = &egl {
+                    e.release_current();
+                    e.destroy_surface(surface);
+                }
                 let path = job.finish();
                 crate::mediastore::stop_export_service();
+                trace::line(&format!("export finished: {}", path));
                 export_state = ExportState::Finished(Instant::now(), path);
             }
-            if !window_surface.is_null() {
-                egl.make_current(window_surface);
+            if let (Some(e), false) = (&egl, window_surface.is_null()) {
+                e.make_current(window_surface);
             }
         }
 
@@ -490,50 +627,121 @@ pub fn run(app: AndroidApp) {
             // Backgrounded: no window to draw into. Sleep instead of
             // spinning so the app is not burning a core behind his back.
             std::thread::sleep(Duration::from_millis(16));
-        }
-        if let Some(r) = &mut renderer {
-            if !window_surface.is_null() && egl.make_current(window_surface) {
-                r.draw(&camera, &scene.cubes, 0.35, r.width, r.height);
-                let mut verts = Vec::new();
-                for b in &buttons {
-                    push_quad(&mut verts, b, 0.0, b.tint, 0.0);
-                    let mut icon = b.icon;
-                    let mut shape = b.shape;
-                    if b.action == Action::Export {
-                        if let ExportState::Running(job) = &export_state {
-                            shape = 4.0;
-                            icon = [1.0, 0.85, 0.55, 1.0];
-                            let _ = job.progress();
-                        } else if let ExportState::Finished(..) = &export_state {
-                            shape = 4.0;
-                            icon = [0.55, 0.95, 0.60, 1.0];
+        } else if let Some(e) = &egl {
+            if e.make_current(window_surface) {
+                let probing = probe_deadline.map(|d| Instant::now() < d).unwrap_or(false);
+                if probing {
+                    if let Some(gl) = &gl {
+                        gfx::clear(gl, PROBE_COLOR);
+                    }
+                    if !probed {
+                        probed = true;
+                        trace::line("probe: solid colour on screen, context is good");
+                    }
+                    e.swap(window_surface);
+                } else {
+                    if renderer_pending && renderer.is_none() {
+                        renderer_pending = false;
+                        let (w, h) = e.surface_size(window_surface);
+                        if let Some(gl) = &gl {
+                            trace::line("building the renderer");
+                            let built = std::panic::catch_unwind(
+                                std::panic::AssertUnwindSafe(|| {
+                                    Renderer::new(std::rc::Rc::clone(gl), w, h)
+                                }),
+                            );
+                            match built {
+                                Ok(Some(r)) => {
+                                    renderer = Some(r);
+                                    fail = None;
+                                    trace::line("renderer ready, scene up");
+                                }
+                                Ok(None) => {
+                                    fail = Some(FAIL_SHADER);
+                                    trace::line("a shader or program failed: yellow screen");
+                                }
+                                Err(_) => {
+                                    fail = Some(FAIL_PANIC);
+                                    trace::line("renderer setup panicked: magenta screen");
+                                }
+                            }
                         }
                     }
-                    push_quad(&mut verts, b, shape, icon, 0.34);
+                    match &mut renderer {
+                    Some(r) => {
+                        r.draw(&camera, &scene.cubes, 0.35, r.width, r.height);
+                        let (w, h) = (r.width as f32, r.height as f32);
+                        let mut verts = Vec::new();
+                        let bar_h = (h * 0.075).max(72.0);
+                        push_rect(
+                            &mut verts,
+                            0.0,
+                            0.0,
+                            w,
+                            bar_h,
+                            0.0,
+                            [0.05, 0.06, 0.08, 0.72],
+                        );
+                        let vh = (h * 0.030).clamp(26.0, 54.0);
+                        push_version(
+                            &mut verts,
+                            30.0,
+                            (bar_h - vh) * 0.5,
+                            vh,
+                            [0.94, 0.95, 1.0, 0.96],
+                        );
+                        if let Some(first) = buttons.first() {
+                            let tray = first.h + (h * 0.055).max(34.0);
+                            push_rect(
+                                &mut verts,
+                                0.0,
+                                h - tray,
+                                w,
+                                tray,
+                                0.0,
+                                [0.05, 0.06, 0.08, 0.58],
+                            );
+                        }
+                        for b in &buttons {
+                            push_quad(&mut verts, b, 0.0, b.tint, 0.0);
+                            let mut icon = b.icon;
+                            let mut shape = b.shape;
+                            if b.action == Action::Export {
+                                if let ExportState::Running(job) = &export_state {
+                                    shape = 4.0;
+                                    icon = [1.0, 0.85, 0.55, 1.0];
+                                    let _ = job.progress();
+                                } else if let ExportState::Finished(..) = &export_state {
+                                    shape = 4.0;
+                                    icon = [0.55, 0.95, 0.60, 1.0];
+                                }
+                            }
+                            push_quad(&mut verts, b, shape, icon, 0.34);
+                        }
+                        let progress = match &export_state {
+                            ExportState::Running(job) => job.progress(),
+                            ExportState::Finished(..) => 1.0,
+                            ExportState::Idle => 0.0,
+                        };
+                        r.draw_ui(&verts, progress);
+                    }
+                        None => {
+                            // No renderer: one flat colour names the failure
+                            // class and the app stays up, so a screenshot is
+                            // a diagnosis.
+                            if let Some(gl) = &gl {
+                                gfx::clear(gl, fail.unwrap_or(FAIL_RENDERER));
+                            }
+                        }
+                    }
                 }
-                // version pips, top left: one small square per minor version
-                let pip = 16.0;
-                for i in 0..VERSION_MINOR {
-                    push_rect(
-                        &mut verts,
-                        24.0 + i as f32 * (pip + 8.0),
-                        48.0,
-                        pip,
-                        pip,
-                        0.0,
-                        [0.85, 0.88, 0.95, 0.85],
-                    );
-                }
-                let progress = match &export_state {
-                    ExportState::Running(job) => job.progress(),
-                    ExportState::Finished(..) => 1.0,
-                    ExportState::Idle => 0.0,
-                };
-                r.draw_ui(&verts, progress);
-                egl.swap(window_surface);
+                e.swap(window_surface);
             }
         }
     }
 
-    egl.teardown();
+    trace::line("activity destroyed, leaving the loop");
+    if let Some(e) = &egl {
+        e.teardown();
+    }
 }

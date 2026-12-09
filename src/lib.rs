@@ -1,14 +1,17 @@
 //! Scene Studio RS: a 3D scene editor for Android, written in Rust.
 //!
 //! The whole app is a single `cdylib` loaded by `android.app.NativeActivity`.
-//! There is no Java layer and no dex: the manifest declares the native
-//! activity and the library name, and everything from here down is Rust.
+//! There is no Java layer for the app itself: the manifest declares the
+//! native activity and the library name, and everything from here down is
+//! Rust. Nothing in here is allowed to take the process down: a panic is
+//! caught, written to a file and shown on screen, and the activity stays up.
 
 mod app;
 mod egl;
 mod export;
 mod gfx;
 mod mediastore;
+mod trace;
 
 #[no_mangle]
 pub fn android_main(app: android_activity::AndroidApp) {
@@ -18,6 +21,29 @@ pub fn android_main(app: android_activity::AndroidApp) {
             .with_tag("SceneStudioRS"),
     );
     log::info!("Scene Studio RS starting");
-    app::run(app);
-    log::info!("Scene Studio RS main loop returned");
+    if let Some(dir) = app.internal_data_path() {
+        trace::start(&dir);
+    }
+    trace::line("android_main entered, library loaded");
+
+    std::panic::set_hook(Box::new(|info| {
+        let where_ = info
+            .location()
+            .map(|l| format!("{}:{}", l.file(), l.line()))
+            .unwrap_or_else(|| "unknown".to_string());
+        let what = if let Some(s) = info.payload().downcast_ref::<&str>() {
+            (*s).to_string()
+        } else if let Some(s) = info.payload().downcast_ref::<String>() {
+            s.clone()
+        } else {
+            "unknown panic".to_string()
+        };
+        trace::dump(&format!("PANIC at {}: {}", where_, what));
+    }));
+
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| app::run(app)));
+    match result {
+        Ok(()) => trace::line("main loop returned"),
+        Err(_) => trace::line("main loop caught a panic and stayed up"),
+    }
 }

@@ -299,29 +299,64 @@ pub struct Renderer {
     pub height: i32,
 }
 
-fn compile(gl: &glow::Context, vs: &str, fs: &str, name: &str) -> glow::Program {
+fn compile(gl: &glow::Context, vs: &str, fs: &str, name: &str) -> Option<glow::Program> {
     unsafe {
-        let prog = gl.create_program().expect("program");
+        let prog = match gl.create_program() {
+            Ok(p) => p,
+            Err(e) => {
+                log::error!("{}: cannot create program: {}", name, e);
+                return None;
+            }
+        };
         let mut shaders = Vec::new();
+        let mut ok = true;
         for (kind, src) in [(glow::VERTEX_SHADER, vs), (glow::FRAGMENT_SHADER, fs)] {
-            let sh = gl.create_shader(kind).expect("shader");
+            let sh = match gl.create_shader(kind) {
+                Ok(s) => s,
+                Err(e) => {
+                    log::error!("{}: cannot create shader: {}", name, e);
+                    ok = false;
+                    continue;
+                }
+            };
             gl.shader_source(sh, src);
             gl.compile_shader(sh);
             if !gl.get_shader_compile_status(sh) {
                 log::error!("{} shader: {}", name, gl.get_shader_info_log(sh));
+                ok = false;
             }
             gl.attach_shader(prog, sh);
             shaders.push(sh);
         }
-        gl.link_program(prog);
-        if !gl.get_program_link_status(prog) {
-            log::error!("{} link: {}", name, gl.get_program_info_log(prog));
+        if ok {
+            gl.link_program(prog);
+            if !gl.get_program_link_status(prog) {
+                log::error!("{} link: {}", name, gl.get_program_info_log(prog));
+                ok = false;
+            }
         }
         for sh in shaders {
             gl.detach_shader(prog, sh);
             gl.delete_shader(sh);
         }
-        prog
+        if !ok {
+            gl.delete_program(prog);
+            log::warn!("{} program not usable", name);
+            return None;
+        }
+        Some(prog)
+    }
+}
+
+/// Paints the whole surface one flat colour. Needs no shaders and no
+/// buffers, so it works even when nothing else does: it is how the app
+/// stays visible and says which failure class it hit.
+pub fn clear(gl: &glow::Context, c: [f32; 4]) {
+    unsafe {
+        gl.disable(glow::SCISSOR_TEST);
+        gl.disable(glow::DEPTH_TEST);
+        gl.clear_color(c[0], c[1], c[2], c[3]);
+        gl.clear(glow::COLOR_BUFFER_BIT | glow::DEPTH_BUFFER_BIT);
     }
 }
 
@@ -392,11 +427,11 @@ fn ground_geometry() -> (Vec<f32>, Vec<u16>) {
 }
 
 impl Renderer {
-    pub fn new(gl: Rc<glow::Context>, width: i32, height: i32) -> Renderer {
-        let scene_prog = compile(&gl, SCENE_VS, SCENE_FS, "scene");
-        let post_prog = compile(&gl, POST_VS, POST_FS, "post");
-        let ui_prog = compile(&gl, UI_VS, UI_FS, "ui");
-        let shadow_prog = compile(&gl, SHADOW_VS, SHADOW_FS, "shadow");
+    pub fn new(gl: Rc<glow::Context>, width: i32, height: i32) -> Option<Renderer> {
+        let scene_prog = compile(&gl, SCENE_VS, SCENE_FS, "scene")?;
+        let post_prog = compile(&gl, POST_VS, POST_FS, "post")?;
+        let ui_prog = compile(&gl, UI_VS, UI_FS, "ui")?;
+        let shadow_prog = compile(&gl, SHADOW_VS, SHADOW_FS, "shadow")?;
         let shadow = create_shadow(&gl, 1024);
         let (cv, ci) = cube_geometry();
         let (gv, gi) = ground_geometry();
@@ -428,7 +463,7 @@ impl Renderer {
             gl.clear_color(0.0, 0.0, 0.0, 1.0);
         }
         log::info!("renderer ready {}x{}", width, height);
-        Renderer {
+        Some(Renderer {
             gl,
             scene_prog,
             post_prog,
@@ -443,7 +478,7 @@ impl Renderer {
             targets,
             width,
             height,
-        }
+        })
     }
 
     pub fn resize(&mut self, width: i32, height: i32) {

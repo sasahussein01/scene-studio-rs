@@ -3,6 +3,8 @@
 
 use std::ffi::{c_char, c_void, CString};
 
+use crate::trace;
+
 pub type EGLint = i32;
 pub type EGLDisplay = *mut c_void;
 pub type EGLConfig = *mut c_void;
@@ -12,6 +14,7 @@ pub type EGLContext = *mut c_void;
 pub const EGL_NONE: EGLint = 0x3038;
 const EGL_RENDERABLE_TYPE: EGLint = 0x3040;
 const EGL_OPENGL_ES3_BIT: EGLint = 0x0040;
+const EGL_OPENGL_ES2_BIT: EGLint = 0x0004;
 const EGL_SURFACE_TYPE: EGLint = 0x3033;
 const EGL_WINDOW_BIT: EGLint = 0x0004;
 const EGL_RED_SIZE: EGLint = 0x3024;
@@ -60,6 +63,8 @@ pub struct Egl {
     pub display: EGLDisplay,
     pub config: EGLConfig,
     pub context: EGLContext,
+    /// 3 when the context is GLES3, 2 when we had to fall back.
+    pub mode: u32,
 }
 
 impl Egl {
@@ -67,46 +72,64 @@ impl Egl {
         unsafe {
             let display = eglGetDisplay(std::ptr::null_mut());
             if display.is_null() {
-                log::error!("eglGetDisplay failed");
+                trace::line("eglGetDisplay failed");
                 return None;
             }
             let (mut major, mut minor) = (0, 0);
             if eglInitialize(display, &mut major, &mut minor) == 0 {
-                log::error!("eglInitialize failed");
+                trace::line("eglInitialize failed");
                 return None;
             }
-            let attribs = [
-                EGL_RENDERABLE_TYPE,
-                EGL_OPENGL_ES3_BIT,
-                EGL_SURFACE_TYPE,
-                EGL_WINDOW_BIT,
-                EGL_RED_SIZE,
-                8,
-                EGL_GREEN_SIZE,
-                8,
-                EGL_BLUE_SIZE,
-                8,
-                EGL_ALPHA_SIZE,
-                8,
-                EGL_DEPTH_SIZE,
-                24,
-                EGL_NONE,
-            ];
-            let mut config: EGLConfig = std::ptr::null_mut();
-            let mut count: EGLint = 0;
-            if eglChooseConfig(display, attribs.as_ptr(), &mut config, 1, &mut count) == 0 || count == 0
-            {
-                log::error!("no EGL config for GLES3");
-                return None;
+            trace::line(&format!("EGL {}.{} initialised", major, minor));
+
+            // Ask for GLES3 first. If the driver will not give a config or a
+            // context, drop to GLES2 and let the renderer decide what it can
+            // do, rather than closing the app.
+            for (label, renderable, version) in [
+                ("GLES3", EGL_OPENGL_ES3_BIT, 3),
+                ("GLES2", EGL_OPENGL_ES2_BIT, 2),
+            ] {
+                let attribs = [
+                    EGL_RENDERABLE_TYPE,
+                    renderable,
+                    EGL_SURFACE_TYPE,
+                    EGL_WINDOW_BIT,
+                    EGL_RED_SIZE,
+                    8,
+                    EGL_GREEN_SIZE,
+                    8,
+                    EGL_BLUE_SIZE,
+                    8,
+                    EGL_ALPHA_SIZE,
+                    8,
+                    EGL_DEPTH_SIZE,
+                    24,
+                    EGL_NONE,
+                ];
+                let mut config: EGLConfig = std::ptr::null_mut();
+                let mut count: EGLint = 0;
+                let ok = eglChooseConfig(display, attribs.as_ptr(), &mut config, 1, &mut count);
+                if ok == 0 || count == 0 {
+                    trace::line(&format!("no EGL config for {}", label));
+                    continue;
+                }
+                let ctx_attribs = [EGL_CONTEXT_CLIENT_VERSION, version, EGL_NONE];
+                let context =
+                    eglCreateContext(display, config, std::ptr::null_mut(), ctx_attribs.as_ptr());
+                if context.is_null() {
+                    trace::line(&format!("eglCreateContext failed for {}", label));
+                    continue;
+                }
+                trace::line(&format!("EGL context created on the {} path", label));
+                return Some(Egl {
+                    display,
+                    config,
+                    context,
+                    mode: version as u32,
+                });
             }
-            let ctx_attribs = [EGL_CONTEXT_CLIENT_VERSION, 3, EGL_NONE];
-            let context = eglCreateContext(display, config, std::ptr::null_mut(), ctx_attribs.as_ptr());
-            if context.is_null() {
-                log::error!("eglCreateContext failed");
-                return None;
-            }
-            log::info!("EGL {}.{} ready", major, minor);
-            Some(Egl { display, config, context })
+            trace::line("no usable EGL context");
+            None
         }
     }
 
