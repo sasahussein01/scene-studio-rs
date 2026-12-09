@@ -122,7 +122,7 @@ jobs:
           set -euo pipefail
           SHA=$(cut -d' ' -f1 SHA256.txt)
           cp scenestudio.apk "scenestudio-$VERSION.apk"
-          NOTES=$(printf 'Scene Studio RS %s, versionCode %s, commit %s\nsha256 %s\n\nFour primitive shapes: cube, sphere, pyramid and cylinder, generated as real geometry with normals so they light and shadow properly on both renderer paths. SHAPE in the second toolbar row cycles the shape for the next primitive, or changes the shape of whatever is selected. The scene file stores the shape per primitive and older files still load as cubes. The fresh-launch scene shows one of each.' "$VERSION" "${{ github.run_number }}" "${{ github.sha }}" "$SHA")
+          NOTES=$(printf 'Scene Studio RS %s, versionCode %s, commit %s\nsha256 %s\n\nCamera keys are saved with the scene. KEY A and KEY B write their pose into the scene file as their own lines, so a move survives closing the app, and a file from an earlier build still loads with the cubes and no keys.' "$VERSION" "${{ github.run_number }}" "${{ github.sha }}" "$SHA")
           gh release view "v$VERSION" >/dev/null 2>&1 || \
             gh release create "v$VERSION" --title "Scene Studio RS $VERSION" --prerelease --notes "$NOTES"
           gh release upload "v$VERSION" "scenestudio-$VERSION.apk" SHA256.txt --clobber

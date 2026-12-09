@@ -29,7 +29,7 @@ const PROBE_COLOR: [f32; 4] = [0.05, 0.80, 0.30, 1.0];
 const PROBE_MILLIS: u64 = 2200;
 
 /// Drawn in the top bar, so a screenshot names the build.
-const VERSION_TEXT: &str = "0.10.0";
+const VERSION_TEXT: &str = "0.11.0";
 
 const EXPORT_W: i32 = 1920;
 const EXPORT_H: i32 = 1080;
@@ -48,6 +48,10 @@ const PALETTE: [[f32; 3]; 6] = [
 struct Scene {
     cubes: Vec<(Vec3, Vec3, u8)>,
     next_color: usize,
+    /// Camera poses the export flies between, saved with the scene so a
+    /// move survives closing the app.
+    key_a: Option<Pose>,
+    key_b: Option<Pose>,
 }
 
 impl Scene {
@@ -55,6 +59,8 @@ impl Scene {
         Scene {
             cubes: Vec::new(),
             next_color: 0,
+            key_a: None,
+            key_b: None,
         }
     }
 
@@ -371,6 +377,18 @@ fn save_scene(app: &AndroidApp, scene: &Scene) {
             pos.x, pos.y, pos.z, color.x, color.y, color.z, shape
         ));
     }
+    if let Some(k) = scene.key_a {
+        text.push_str(&format!(
+            "key a {:.4} {:.4} {:.4} {:.4} {:.4} {:.4}\n",
+            k.yaw, k.pitch, k.distance, k.target.x, k.target.y, k.target.z
+        ));
+    }
+    if let Some(k) = scene.key_b {
+        text.push_str(&format!(
+            "key b {:.4} {:.4} {:.4} {:.4} {:.4} {:.4}\n",
+            k.yaw, k.pitch, k.distance, k.target.x, k.target.y, k.target.z
+        ));
+    }
     match std::fs::write(&path, text) {
         Ok(_) => log::info!("scene saved: {} primitives", scene.cubes.len()),
         Err(e) => log::error!("scene save failed: {}", e),
@@ -387,6 +405,24 @@ fn load_scene(app: &AndroidApp) -> Option<Scene> {
     }
     let mut scene = Scene::empty();
     for line in lines {
+        let mut words = line.split_whitespace();
+        if let (Some("key"), Some(which)) = (words.next(), words.next()) {
+            let nums: Vec<f32> = words.filter_map(|t| t.parse().ok()).collect();
+            if nums.len() == 6 {
+                let pose = Pose {
+                    yaw: nums[0],
+                    pitch: nums[1],
+                    distance: nums[2],
+                    target: Vec3::new(nums[3], nums[4], nums[5]),
+                };
+                if which == "a" {
+                    scene.key_a = Some(pose);
+                } else {
+                    scene.key_b = Some(pose);
+                }
+            }
+            continue;
+        }
         let nums: Vec<f32> = line
             .split_whitespace()
             .filter_map(|token| token.parse().ok())
@@ -570,8 +606,6 @@ pub fn run(app: AndroidApp) {
     let mut tap_start: Option<(f32, f32)> = None;
     let mut tap_moved = 0.0f32;
     let mut next_shape: u8 = crate::shapes::SHAPE_CUBE;
-    let mut key_a: Option<Pose> = None;
-    let mut key_b: Option<Pose> = None;
     let mut probe_deadline: Option<Instant> = None;
 
     trace::line("entering the main loop");
@@ -747,21 +781,23 @@ pub fn run(app: AndroidApp) {
                                                 }
                                             }
                                             Action::KeyA => {
-                                                key_a = Some(Pose {
+                                                scene.key_a = Some(Pose {
                                                     yaw: camera.yaw,
                                                     pitch: camera.pitch,
                                                     distance: camera.distance,
                                                     target: camera.target,
                                                 });
+                                                save_scene(&app, &scene);
                                                 trace::line("camera key A set");
                                             }
                                             Action::KeyB => {
-                                                key_b = Some(Pose {
+                                                scene.key_b = Some(Pose {
                                                     yaw: camera.yaw,
                                                     pitch: camera.pitch,
                                                     distance: camera.distance,
                                                     target: camera.target,
                                                 });
+                                                save_scene(&app, &scene);
                                                 trace::line("camera key B set");
                                             }
                                             Action::ResetCamera => camera = Camera::new(),
@@ -830,7 +866,7 @@ pub fn run(app: AndroidApp) {
                         let t = job.frame as f32 / job.total.max(1) as f32;
                         // A gentle ease in and out of the move.
                         let ease = t * t * (3.0 - 2.0 * t);
-                        let cam = match (key_a, key_b) {
+                        let cam = match (scene.key_a, scene.key_b) {
                             (Some(a), Some(b)) => Camera {
                                 yaw: a.yaw + (b.yaw - a.yaw) * ease,
                                 pitch: a.pitch + (b.pitch - a.pitch) * ease,
