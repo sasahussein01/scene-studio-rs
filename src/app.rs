@@ -33,7 +33,7 @@ const PROBE_COLOR: [f32; 4] = [0.05, 0.80, 0.30, 1.0];
 const PROBE_MILLIS: u64 = 900;
 
 /// Drawn in the top bar, so a screenshot names the build.
-const VERSION_TEXT: &str = "0.46.1";
+const VERSION_TEXT: &str = "0.47.0";
 
 const EXPORT_W: i32 = 1920;
 const EXPORT_H: i32 = 1080;
@@ -54,7 +54,7 @@ const EXPORT_SECONDS: i32 = 10;
 /// how the scene ended up looking like plastic.
 const PALETTE: [[f32; 3]; 7] = [
     [0.072, 0.090, 0.082], // painted dark green: one flat colour on every face, warm-neutral grey
-    [0.152, 0.126, 0.106], // walnut: darker, so the bright side stays brown: value does the work, not saturation: the timber everything wooden is made of
+    [0.151, 0.133, 0.096], // walnut: darker, so the bright side stays brown: value does the work, not saturation: the timber everything wooden is made of
     [0.585, 0.582, 0.570], // off-white linen: neutral, not cream, for the lamp shade
     [0.430, 0.205, 0.130], // terracotta, the one warm accent
     [0.470, 0.452, 0.420], // pale stone top, warm rather than blue
@@ -64,11 +64,12 @@ const PALETTE: [[f32; 3]; 7] = [
 
 /// The opening composition: slot, x, z, turn, size, palette index. Kept as
 /// data so the harness renders the same room the app opens with.
-const ROOM: [(usize, f32, f32, f32, f32, usize); 4] = [
+const ROOM: [(usize, f32, f32, f32, f32, usize); 5] = [
     (0, 0.00, 0.05, 0.16, 1.00, 1),   // table, walnut, centre
     (1, -1.02, 0.50, 1.25, 0.95, 0),  // chair, plaster-painted, facing the table
     (1, 1.02, 0.54, -1.25, 0.95, 0),  // chair, plaster-painted, facing the table
-    (2, 1.15, -0.95, 0.00, 1.00, 5),  // lamp, blackened steel: one colour until per-part colour lands
+    (2, 1.15, -0.95, 0.00, 1.00, 2),  // linen shade, base and stem tinted blackened steel
+    (7, -2.90, -0.34, 0.00, 1.00, 2), // terracotta and leaf tones over a neutral base
 ];
 
 struct Scene {
@@ -116,6 +117,8 @@ impl Scene {
         for (slot, x, z, yaw, scale, colour) in ROOM {
             let (half, _) = crate::shapes::library_metrics(slot);
             let c = PALETTE[colour % PALETTE.len()];
+            // Plant uses the renderer's 1.2 model factor to meet y=0 exactly.
+            let floor_y = if slot == 7 { half * 1.2 * scale } else { half * scale };
             scene.next_color = colour + 1;
             let shape = crate::shapes::pack_slot(
                 crate::shapes::SHAPE_LIBRARY,
@@ -123,7 +126,7 @@ impl Scene {
                 slot as u8,
             );
             scene.cubes.push((
-                Vec3::new(x, half * scale, z),
+                Vec3::new(x, floor_y, z),
                 Vec3::new(c[0], c[1], c[2]),
                 shape,
                 yaw,
@@ -150,8 +153,11 @@ impl Scene {
     /// Puts one of the built-in objects in the scene, standing on the floor,
     /// with the same stepping round a ring the primitives get.
     fn add_library(&mut self, slot: usize, color: usize) {
-        let c = PALETTE[color % PALETTE.len()];
-        self.next_color = color + 1;
+        // Use a neutral starting base for meshes with factory tints; the
+        // colour button can still tint the whole object afterwards.
+        let base = if matches!(slot, 2 | 7) { 2 } else { color };
+        let c = PALETTE[base % PALETTE.len()];
+        self.next_color = base + 1;
         let (half, _) = crate::shapes::library_metrics(slot);
         let n = self.cubes.len() as f32;
         let angle = n * 1.1;

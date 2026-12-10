@@ -17,16 +17,19 @@ use crate::shapes;
 const SCENE_VS: &str = r#"#version 100
 attribute vec3 a_pos;
 attribute vec3 a_normal;
+attribute vec3 a_col;
 uniform mat4 u_viewproj;
 uniform mat4 u_model;
 varying vec3 v_normal;
 varying vec3 v_world;
+varying vec3 v_col;
 void main() {
     vec4 w = u_model * vec4(a_pos, 1.0);
     v_world = w.xyz;
     // The normal turns with the object: without this a turned cube is lit as
     // if it were still square to the sun.
     v_normal = mat3(u_model[0].xyz, u_model[1].xyz, u_model[2].xyz) * a_normal;
+    v_col = a_col;
     gl_Position = u_viewproj * w;
 }
 "#;
@@ -35,6 +38,7 @@ const SCENE_FS: &str = r#"#version 100
 precision mediump float;
 varying vec3 v_normal;
 varying vec3 v_world;
+varying vec3 v_col;
 uniform vec3 u_color;
 uniform vec3 u_light_dir;
 uniform vec3 u_eye;
@@ -45,13 +49,16 @@ uniform float u_sel;
 void main() {
     vec3 n = normalize(v_normal);
     vec3 v = normalize(u_eye - v_world);
+    // Per-part tint: the object colour times the colour this part was built
+    // with, so one mesh can carry a pale shade and a dark stem.
+    vec3 u_color_tinted = u_color * v_col;
     float sun = max(dot(n, u_light_dir), 0.0);
     float ambient = 0.30 + 0.20 * n.y;
-    vec3 lit = u_color * (ambient + 0.95 * sun) * u_key;
+    vec3 lit = u_color_tinted * (ambient + 0.95 * sun) * u_key;
     // Fill from the opposite side, so the face turned away from the sun is
     // still readable instead of black.
     vec3 fl = normalize(vec3(-0.62, 0.28, -0.72));
-    lit += u_color * vec3(0.42, 0.56, 0.88) * 0.22 * max(dot(n, fl), 0.0);
+    lit += u_color_tinted * vec3(0.42, 0.56, 0.88) * 0.22 * max(dot(n, fl), 0.0);
     // A metal preset needs a highlight or every preset reads as the same
     // flat colour on this path.
     vec3 h = normalize(u_light_dir + v);
@@ -126,6 +133,13 @@ fn compile(gl: &glow::Context, vs: &str, fs: &str, name: &str) -> Option<glow::P
             shaders.push(sh);
         }
         if ok {
+            gl.bind_attrib_location(prog, 0, "a_pos");
+            if name == "scene" {
+                gl.bind_attrib_location(prog, 1, "a_normal");
+                gl.bind_attrib_location(prog, 2, "a_col");
+            } else {
+                gl.bind_attrib_location(prog, 1, "a_color");
+            }
             gl.link_program(prog);
             if !gl.get_program_link_status(prog) {
                 log::error!("es2 {} link: {}", name, gl.get_program_info_log(prog));
@@ -220,6 +234,7 @@ impl SimpleRenderer {
         let scene_prog = compile(&gl, SCENE_VS, SCENE_FS, "scene")?;
         let ui_prog = compile(&gl, UI_VS, UI_FS, "ui")?;
         let (gv, gi) = ground_geometry();
+        let gv = shapes::widen(&gv);
         unsafe {
             let ground = upload(&gl, &gv, &gi)?;
             let mut meshes = Vec::new();
@@ -257,7 +272,7 @@ impl SimpleRenderer {
 
     /// Upload a model read from a file into a slot.
     pub fn set_imported(&mut self, slot: usize, verts: &[f32], idx: &[u16]) {
-        if let Some(m) = upload(&self.gl, verts, idx) {
+        if let Some(m) = upload(&self.gl, &shapes::widen(verts), idx) {
             while self.imported.len() <= slot {
                 self.imported.push(None);
             }
@@ -287,11 +302,13 @@ impl SimpleRenderer {
         unsafe {
             gl.bind_buffer(glow::ARRAY_BUFFER, Some(mesh.0));
             gl.bind_buffer(glow::ELEMENT_ARRAY_BUFFER, Some(mesh.1));
-            let stride = 6 * 4;
+            let stride = 9 * 4;
             gl.enable_vertex_attrib_array(0);
             gl.vertex_attrib_pointer_f32(0, 3, glow::FLOAT, false, stride, 0);
             gl.enable_vertex_attrib_array(1);
             gl.vertex_attrib_pointer_f32(1, 3, glow::FLOAT, false, stride, 3 * 4);
+            gl.enable_vertex_attrib_array(2);
+            gl.vertex_attrib_pointer_f32(2, 3, glow::FLOAT, false, stride, 6 * 4);
             gl.draw_elements(glow::TRIANGLES, mesh.2, glow::UNSIGNED_SHORT, 0);
         }
     }

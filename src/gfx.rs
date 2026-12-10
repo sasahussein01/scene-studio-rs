@@ -22,14 +22,17 @@ pub fn prim_model(pos: Vec3, yaw: f32, scale: f32) -> Mat4 {
 const SCENE_VS: &str = r#"#version 300 es
 layout(location=0) in vec3 a_pos;
 layout(location=1) in vec3 a_nrm;
+layout(location=2) in vec3 a_col;
 uniform mat4 u_viewproj;
 uniform mat4 u_model;
 out vec3 v_world;
 out vec3 v_nrm;
+out vec3 v_col;
 void main() {
     vec4 w = u_model * vec4(a_pos, 1.0);
     v_world = w.xyz;
     v_nrm = mat3(u_model) * a_nrm;
+    v_col = a_col;
     gl_Position = u_viewproj * w;
 }
 "#;
@@ -39,6 +42,7 @@ precision highp float;
 precision lowp sampler2DShadow;
 in vec3 v_world;
 in vec3 v_nrm;
+in vec3 v_col;
 uniform vec3 u_cam;
 uniform vec3 u_base;
 uniform float u_rough;
@@ -94,7 +98,9 @@ float sun_visibility(vec3 world, vec3 n) {
 void main() {
     vec3 n = normalize(v_nrm);
     vec3 v = normalize(u_cam - v_world);
-    vec3 base = u_base;
+    // The object's colour is the object colour times the colour this part was
+    // built with, so one mesh can be a pale shade over a dark stem.
+    vec3 base = u_base * v_col;
     float rough = u_rough;
     float metal = u_metal;
     float ground_fog = 0.0;
@@ -628,11 +634,13 @@ fn mesh(gl: &glow::Context, verts: &[f32], indices: &[u16]) -> Mesh {
             bytemuck::cast_slice(indices),
             glow::STATIC_DRAW,
         );
-        let stride = 6 * 4;
+        let stride = 9 * 4;
         gl.enable_vertex_attrib_array(0);
         gl.vertex_attrib_pointer_f32(0, 3, glow::FLOAT, false, stride, 0);
         gl.enable_vertex_attrib_array(1);
         gl.vertex_attrib_pointer_f32(1, 3, glow::FLOAT, false, stride, 3 * 4);
+        gl.enable_vertex_attrib_array(2);
+        gl.vertex_attrib_pointer_f32(2, 3, glow::FLOAT, false, stride, 6 * 4);
         gl.bind_vertex_array(None);
         Mesh {
             vao,
@@ -684,6 +692,7 @@ impl Renderer {
         let shadow_prog = compile(&gl, SHADOW_VS, SHADOW_FS, "shadow")?;
         let shadow = create_shadow(&gl, 2048);
         let (gv, gi) = ground_geometry();
+        let gv = shapes::widen(&gv);
         let ground = mesh(&gl, &gv, &gi);
         let meshes: Vec<Mesh> = (0..shapes::SHAPE_COUNT)
             .map(|i| {
@@ -746,7 +755,7 @@ impl Renderer {
 
     /// Upload a model read from a file into a slot.
     pub fn set_imported(&mut self, slot: usize, verts: &[f32], idx: &[u16]) {
-        let m = mesh(&self.gl, verts, idx);
+        let m = mesh(&self.gl, &shapes::widen(verts), idx);
         while self.imported.len() <= slot {
             self.imported.push(None);
         }

@@ -67,6 +67,11 @@ pub fn material(m: u8) -> (f32, f32) {
 }
 
 pub fn geometry(shape: u8) -> (Vec<f32>, Vec<u16>) {
+    let (v, i) = bare_geometry(shape);
+    (widen(&v), i)
+}
+
+fn bare_geometry(shape: u8) -> (Vec<f32>, Vec<u16>) {
     match shape {
         SHAPE_SPHERE => sphere(0.5, 24, 16),
         SHAPE_PYRAMID => pyramid(0.5),
@@ -348,13 +353,11 @@ pub fn library_name(slot: usize) -> &'static str {
     }
 }
 
-/// The surface each object arrives with. Wood, stone and leaves are matte,
-/// the lamp and the car are metal, the plant's pot is plastic.
 /// Which material slot each built-in object is made of.
 ///
 /// 0 wood, 1 satin, 2 metal, 3 polished. A table and a bench are timber, a
 /// chair is painted, a lamp is a shade over a metal stem, a plant is leaves in
-/// a glazed pot, a house is painted walls with a tiled roof, a car is metal.
+/// a terracotta pot, a house is painted walls with a tiled roof, a car is metal.
 pub fn library_material(slot: usize) -> u8 {
     match slot {
         0 => 0, // table: timber
@@ -364,7 +367,7 @@ pub fn library_material(slot: usize) -> u8 {
         4 => 1, // house: painted walls
         5 => 2, // car: metal
         6 => 0, // bench: timber
-        7 => 3, // plant: glazed pot
+        7 => 1, // plant: satin leaves and terracotta
         _ => 0,
     }
 }
@@ -375,14 +378,34 @@ struct Part {
     /// Turn about Y, then about X, applied to the part before it is placed.
     ry: f32,
     rx: f32,
+    /// The colour this part multiplies the object colour by. White leaves the
+    /// part at the object colour; other values give distinct part colours.
+    col: [f32; 3],
 }
 
 fn part(geo: (Vec<f32>, Vec<u16>), at: [f32; 3]) -> Part {
-    Part { geo, at, ry: 0.0, rx: 0.0 }
+    Part { geo, at, ry: 0.0, rx: 0.0, col: [1.0, 1.0, 1.0] }
 }
 
 fn turned(geo: (Vec<f32>, Vec<u16>), at: [f32; 3], rx: f32) -> Part {
-    Part { geo, at, ry: 0.0, rx }
+    Part { geo, at, ry: 0.0, rx, col: [1.0, 1.0, 1.0] }
+}
+
+/// A part with its own colour, given as a factor of the object colour.
+fn tinted(geo: (Vec<f32>, Vec<u16>), at: [f32; 3], col: [f32; 3]) -> Part {
+    Part { geo, at, ry: 0.0, rx: 0.0, col }
+}
+
+/// Widens a bare position+normal mesh to the vertex layout the renderer
+/// uploads: position, normal, colour. Primitive shapes and imported models
+/// have no parts of their own, so they take white and show the object colour.
+pub fn widen(verts: &[f32]) -> Vec<f32> {
+    let mut out = Vec::with_capacity(verts.len() / 6 * 9);
+    for v in verts.chunks(6) {
+        out.extend_from_slice(v);
+        out.extend_from_slice(&[1.0, 1.0, 1.0]);
+    }
+    out
 }
 
 /// Merges the parts into one mesh, centres it on its own height, and reports
@@ -395,7 +418,7 @@ fn merge(parts: &[Part]) -> (Vec<f32>, Vec<u16>, f32, f32) {
     let mut wide = 0.0f32;
     for p in parts {
         let (v, i) = &p.geo;
-        let base = (verts.len() / 6) as u16;
+        let base = (verts.len() / 9) as u16;
         let (sx, cx) = p.rx.sin_cos();
         let (sy, cy) = p.ry.sin_cos();
         for vv in v.chunks(6) {
@@ -420,7 +443,7 @@ fn merge(parts: &[Part]) -> (Vec<f32>, Vec<u16>, f32, f32) {
             x += p.at[0];
             y += p.at[1];
             z += p.at[2];
-            verts.extend_from_slice(&[x, y, z, nx, ny, nz]);
+            verts.extend_from_slice(&[x, y, z, nx, ny, nz, p.col[0], p.col[1], p.col[2]]);
             top = top.max(y);
             wide = wide.max(x.abs()).max(z.abs());
         }
@@ -429,7 +452,7 @@ fn merge(parts: &[Part]) -> (Vec<f32>, Vec<u16>, f32, f32) {
         }
     }
     let half = top * 0.5;
-    for v in verts.chunks_mut(6) {
+    for v in verts.chunks_mut(9) {
         v[1] -= half;
     }
     (verts, idx, half, wide.max(half))
@@ -511,6 +534,42 @@ fn roof(hx: f32, hy: f32, hz: f32) -> (Vec<f32>, Vec<u16>) {
     (verts, idx)
 }
 
+/// A broad pointed leaf. Its midrib rises in an arc and the blade curves
+/// down from the rib. The curved surface carries smooth normals.
+fn leaf(length: f32, width: f32, rise: f32) -> (Vec<f32>, Vec<u16>) {
+    const ALONG: usize = 12;
+    const ACROSS: usize = 6;
+    let mut verts = Vec::new();
+    let mut idx = Vec::new();
+    for j in 0..=ALONG {
+        let t = j as f32 / ALONG as f32;
+        let theta = std::f32::consts::PI * t;
+        let (env, denv) = (theta.sin().max(0.0), std::f32::consts::PI * theta.cos());
+        let bow = 0.13 * length;
+        let curl = 0.36 * width;
+        for i in 0..=ACROSS {
+            let u = 2.0 * i as f32 / ACROSS as f32 - 1.0;
+            let z = length * t;
+            let x = width * env * u;
+            let y = rise * t + (bow - curl * u * u) * env;
+            let dy_dx = -2.0 * curl * u / width;
+            let dy_dz = (rise + (bow + curl * u * u) * denv) / length;
+            let norm = (1.0 + dy_dx * dy_dx + dy_dz * dy_dz).sqrt();
+            verts.extend_from_slice(&[x, y, z, -dy_dx / norm, 1.0 / norm, -dy_dz / norm]);
+        }
+    }
+    for j in 0..ALONG as u16 {
+        for i in 0..ACROSS as u16 {
+            let a = j * (ACROSS as u16 + 1) + i;
+            let b = a + 1;
+            let c = a + ACROSS as u16 + 1;
+            let d = c + 1;
+            idx.extend_from_slice(&[a, c, b, b, c, d]);
+        }
+    }
+    (verts, idx)
+}
+
 /// The parts of one object, in its own frame with the floor at y = 0.
 fn library_parts(slot: usize) -> Vec<Part> {
     match slot {
@@ -533,9 +592,9 @@ fn library_parts(slot: usize) -> Vec<Part> {
         ],
         2 => vec![
             // LAMP: a weighted base, a thin stem, a shade.
-            part(cylinder(0.15, 0.02, 20), [0.0, 0.02, 0.0]),
-            part(cylinder(0.026, 0.60, 12), [0.0, 0.62, 0.0]),
-            part(frustum(0.20, 0.12, 0.13, 20), [0.0, 1.28, 0.0]),
+            tinted(cylinder(0.15, 0.02, 20), [0.0, 0.02, 0.0], [0.145, 0.155, 0.175]),
+            tinted(cylinder(0.026, 0.60, 12), [0.0, 0.62, 0.0], [0.145, 0.155, 0.175]),
+            tinted(frustum(0.20, 0.12, 0.13, 20), [0.0, 1.28, 0.0], [0.77, 0.93, 0.87]),
         ],
         3 => vec![
             // TREE: a trunk and a canopy in three clumps.
@@ -565,13 +624,30 @@ fn library_parts(slot: usize) -> Vec<Part> {
             part(box3(0.035, 0.21, 0.16), [-0.52, 0.21, 0.0]),
             part(box3(0.035, 0.21, 0.16), [0.52, 0.21, 0.0]),
         ],
-        _ => vec![
-            // PLANT: a pot and three clumps of leaves.
-            part(cylinder(0.16, 0.14, 16), [0.0, 0.14, 0.0]),
-            part(sphere(0.26, 14, 10), [0.0, 0.52, 0.0]),
-            part(sphere(0.17, 12, 8), [0.13, 0.74, 0.05]),
-            part(sphere(0.15, 12, 8), [-0.10, 0.68, -0.09]),
-        ],
+        _ => {
+            // Terracotta from the floor to y=.31; soil and stem support the
+            // leaf roots. All leaf blades start above the rim.
+            let clay = [0.61, 0.32, 0.22];
+            let mut parts = vec![
+                tinted(frustum(0.115, 0.178, 0.142, 24), [0.0, 0.142, 0.0], clay),
+                tinted(frustum(0.183, 0.190, 0.016, 24), [0.0, 0.291, 0.0], clay),
+                tinted(cylinder(0.160, 0.006, 24), [0.0, 0.305, 0.0], [0.19, 0.12, 0.06]),
+                tinted(cylinder(0.012, 0.193, 10), [0.0, 0.501, 0.0], [0.10, 0.20, 0.08]),
+            ];
+            for (angle, y, length, width, rise, green) in [
+                (0.10, 0.46, 0.32, 0.065, 0.13, 0.76),
+                (1.24, 0.49, 0.37, 0.080, 0.21, 0.83),
+                (2.38, 0.53, 0.36, 0.078, 0.19, 0.68),
+                (3.55, 0.58, 0.31, 0.071, 0.25, 0.86),
+                (4.71, 0.61, 0.31, 0.075, 0.20, 0.71),
+                (5.66, 0.68, 0.21, 0.055, 0.26, 0.91),
+            ] {
+                let mut blade = tinted(leaf(length, width, rise), [0.0, y, 0.0], [0.14, green * 0.40, 0.10]);
+                blade.ry = angle;
+                parts.push(blade);
+            }
+            parts
+        }
     }
 }
 
