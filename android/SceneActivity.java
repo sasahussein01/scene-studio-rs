@@ -1,0 +1,195 @@
+package com.mostafa.scenestudiorust;
+
+import android.app.NativeActivity;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.util.TypedValue;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+
+/**
+ * The native activity, plus a plain view that exists before any of the Rust
+ * code runs and says how far startup got.
+ *
+ * The system splash only goes away when the app draws its first frame, so a
+ * startup that hangs shows nothing at all and there is no logcat to read on
+ * the phone. This panel is the answer to that: seven lines, one per step, each
+ * turning green as it is reached. If the app stops, the last green line names
+ * the step. If the native library never loads, the panel is still on screen to
+ * say so.
+ *
+ * It is added before the native entry point is called and re-added on top of
+ * the native view afterwards, so it survives whatever the framework does with
+ * the content view.
+ */
+public class SceneActivity extends NativeActivity {
+    private static final String[] STEPS = {
+        "activity up",
+        "library loaded",
+        "window taken",
+        "context made",
+        "surface made",
+        "renderer built",
+        "scene ready",
+    };
+
+    private static final int BG = 0xF00B0D12;
+    private static final int GREY = 0xFF6B7385;
+    private static final int WHITE = 0xFFEDF0F7;
+    private static final int GREEN = 0xFF35C46A;
+    private static final int RED = 0xFFFF5555;
+
+    private LinearLayout panel;
+    private TextView[] rows;
+    private TextView note;
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private long startedAt;
+    private boolean stopped;
+
+    private native int nativeStage();
+
+    @Override
+    protected void onCreate(Bundle state) {
+        panel = buildPanel();
+        setContentView(panel);
+        startedAt = System.currentTimeMillis();
+        try {
+            super.onCreate(state);
+        } catch (Throwable t) {
+            // The library did not load, or the native entry point threw on the
+            // way in. Put the panel back and say which.
+            setContentView(panel);
+            fail("native startup failed", t);
+            return;
+        }
+        addContentView(panel, new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT));
+        handler.postDelayed(new Runnable() {
+            public void run() {
+                poll();
+            }
+        }, 80);
+    }
+
+    private int px(float dp) {
+        return (int) TypedValue.applyDimension(
+                TypedValue.COMPLEX_UNIT_DIP, dp, getResources().getDisplayMetrics());
+    }
+
+    private LinearLayout buildPanel() {
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundColor(BG);
+        root.setPadding(px(22), px(34), px(22), px(22));
+        root.setGravity(Gravity.TOP);
+
+        TextView title = new TextView(this);
+        title.setText("SCENE STUDIO  " + versionName());
+        title.setTextColor(WHITE);
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        title.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        title.setLetterSpacing(0.12f);
+        root.addView(title);
+
+        TextView sub = new TextView(this);
+        sub.setText("startup");
+        sub.setTextColor(GREY);
+        sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        sub.setTypeface(Typeface.MONOSPACE);
+        sub.setPadding(0, px(2), 0, px(18));
+        root.addView(sub);
+
+        rows = new TextView[STEPS.length];
+        for (int i = 0; i < STEPS.length; i++) {
+            TextView row = new TextView(this);
+            row.setText((i + 1) + "   " + STEPS[i]);
+            row.setTextColor(GREY);
+            row.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+            row.setTypeface(Typeface.MONOSPACE);
+            row.setPadding(0, px(5), 0, px(5));
+            rows[i] = row;
+            root.addView(row);
+        }
+
+        note = new TextView(this);
+        note.setText("");
+        note.setTextColor(GREY);
+        note.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        note.setTypeface(Typeface.MONOSPACE);
+        note.setPadding(0, px(20), 0, 0);
+        root.addView(note);
+
+        return root;
+    }
+
+    private String versionName() {
+        try {
+            return getPackageManager()
+                    .getPackageInfo(getPackageName(), 0)
+                    .versionName;
+        } catch (Throwable t) {
+            return "";
+        }
+    }
+
+    private void poll() {
+        if (stopped) {
+            return;
+        }
+        int stage;
+        try {
+            stage = nativeStage();
+        } catch (Throwable t) {
+            fail("step call failed", t);
+            return;
+        }
+        for (int i = 0; i < rows.length; i++) {
+            int n = i + 1;
+            rows[i].setTextColor(n < stage ? GREEN : (n == stage ? WHITE : GREY));
+        }
+        if (stage >= STEPS.length) {
+            rows[STEPS.length - 1].setTextColor(GREEN);
+            note.setTextColor(GREEN);
+            note.setText("ready");
+            handler.postDelayed(new Runnable() {
+                public void run() {
+                    stopped = true;
+                    panel.setVisibility(View.GONE);
+                }
+            }, 400);
+            return;
+        }
+        long waited = System.currentTimeMillis() - startedAt;
+        if (waited > 12000L) {
+            // Stop asking and leave the screen up: the last line is the
+            // evidence, and a screen that keeps changing is not.
+            stopped = true;
+            note.setTextColor(RED);
+            note.setText("stopped at step " + stage + " of " + STEPS.length
+                    + " after " + (waited / 1000) + "s. Photograph this screen.");
+            return;
+        }
+        handler.postDelayed(new Runnable() {
+            public void run() {
+                poll();
+            }
+        }, 120);
+    }
+
+    private void fail(String what, Throwable t) {
+        stopped = true;
+        for (TextView row : rows) {
+            row.setTextColor(GREY);
+        }
+        String detail = t == null ? "" : (t.getClass().getSimpleName() + ": " + t.getMessage());
+        note.setTextColor(RED);
+        note.setText(what + "\n" + detail + "\nPhotograph this screen.");
+    }
+}

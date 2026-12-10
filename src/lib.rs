@@ -17,6 +17,7 @@ mod obj;
 mod paint;
 mod png;
 mod shapes;
+mod stage;
 mod trace;
 
 #[no_mangle]
@@ -31,6 +32,7 @@ pub fn android_main(app: android_activity::AndroidApp) {
         trace::start(&dir);
     }
     trace::line("android_main entered, library loaded");
+    stage::set(stage::LIBRARY);
 
     std::panic::set_hook(Box::new(|info| {
         let where_ = info

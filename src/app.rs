@@ -33,7 +33,7 @@ const PROBE_COLOR: [f32; 4] = [0.05, 0.80, 0.30, 1.0];
 const PROBE_MILLIS: u64 = 900;
 
 /// Drawn in the top bar, so a screenshot names the build.
-const VERSION_TEXT: &str = "0.43.0";
+const VERSION_TEXT: &str = "0.44.0";
 
 const EXPORT_W: i32 = 1920;
 const EXPORT_H: i32 = 1080;
@@ -1323,6 +1323,7 @@ fn first_light(app: &AndroidApp) {
                 "first light: window taken, colour posted: {}",
                 posted
             ));
+            crate::stage::set(crate::stage::WINDOW);
             return;
         }
         if Instant::now() >= deadline {
@@ -1348,6 +1349,7 @@ pub fn run(app: AndroidApp) {
     }) {
         Ok(Some((e, gl))) => {
             trace::line(&format!("EGL ready on the GLES{} path", e.mode));
+            crate::stage::set(crate::stage::CONTEXT);
             (Some(e), Some(gl))
         }
         Ok(None) => {
@@ -1477,6 +1479,7 @@ pub fn run(app: AndroidApp) {
                             window_surface = s;
                             let (w, h) = e.surface_size(s);
                             trace::line(&format!("surface ready {}x{}", w, h));
+                            crate::stage::set(crate::stage::SURFACE);
                             if let Some(gl) = &gl {
                                 let info = unsafe {
                                     format!(
@@ -2202,11 +2205,20 @@ pub fn run(app: AndroidApp) {
             if let Some(window) = app.native_window() {
                 if Instant::now() >= next_paint_try {
                     next_paint_try = Instant::now() + Duration::from_millis(250);
-                    let c = fail.unwrap_or(STAGE_WINDOW);
-                    let posted = crate::paint::fill(
-                        window.ptr().as_ptr() as *mut c_void,
-                        [c[0], c[1], c[2]],
-                    );
+                    let ptr = window.ptr().as_ptr() as *mut c_void;
+                    let posted = match fail {
+                        // A failure keeps its colour, because the colour is
+                        // the diagnostic he already has a key for.
+                        Some(c) => crate::paint::fill(ptr, [c[0], c[1], c[2]]),
+                        // Nothing wrong yet: show how far startup got, as
+                        // blocks. This is drawn from our own thread, so it
+                        // still lands when the UI thread is parked.
+                        None => crate::paint::bar(
+                            ptr,
+                            crate::stage::get(),
+                            crate::stage::TOTAL,
+                        ),
+                    };
                     if !posted {
                         trace::line("could not post a colour into the window");
                     }
@@ -2245,6 +2257,7 @@ pub fn run(app: AndroidApp) {
                                     models_uploaded = false;
                                     fail = None;
                                     trace::line("renderer ready, scene up");
+                                    crate::stage::set(crate::stage::RENDERER);
                                 }
                                 Ok(None) => {
                                     fail = Some(FAIL_SHADER);
@@ -2925,6 +2938,11 @@ pub fn run(app: AndroidApp) {
                     }
                 }
                 e.swap(window_surface);
+                // A frame of the real scene is on screen: that is the last
+                // step, and the Java layer takes its lines away.
+                if renderer.is_some() && fail.is_none() {
+                    crate::stage::set(crate::stage::SCENE);
+                }
             }
         }
         }));
