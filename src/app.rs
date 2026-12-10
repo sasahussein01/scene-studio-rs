@@ -900,6 +900,27 @@ fn hit(buttons: &[Button], x: f32, y: f32) -> Option<Action> {
 }
 
 
+/// Takes the marker the home screen leaves when he taps New Project.
+///
+/// A file rather than an intent extra: the editor is android.app.NativeActivity
+/// itself, so there is no Java activity of ours in the process to read an
+/// intent and pass it on. The marker is removed the first time it is seen, so
+/// it can only ever affect one launch, and a launch that never reaches here
+/// leaves it for the next one rather than losing the tap.
+fn take_new_project(app: &AndroidApp) -> bool {
+    let dir = match app.internal_data_path() {
+        Some(dir) => dir,
+        None => return false,
+    };
+    let marker = dir.join("new_project");
+    if !marker.exists() {
+        return false;
+    }
+    let _ = std::fs::remove_file(&marker);
+    trace::line("home screen: new project");
+    true
+}
+
 /// The scene lives in the app's own files directory: no permission, and it
 /// survives the app being closed.
 fn scene_path(app: &AndroidApp) -> Option<std::path::PathBuf> {
@@ -1694,6 +1715,27 @@ pub fn run(app: AndroidApp) {
                 (Scene::new(), Vec::new(), false, None, Vec::new())
             }
         };
+    // New Project from the home screen. Nothing here writes over what the last
+    // session had: a working scene that was never given a name is copied to one
+    // of its own first, because the new project's first save would otherwise
+    // replace the only copy of it. The new project itself is not written to
+    // disk at all until he changes something, so opening one and backing out of
+    // it leaves the editor exactly as it was.
+    if take_new_project(&app) {
+        if !scene.cubes.is_empty() && current.is_none() {
+            let kept = next_scene_name(&app, &scene_list);
+            save_named(&app, &scene, &kept);
+            scene_list = scene_files(&app);
+            trace::line(&format!("previous scene kept as {}", kept));
+        }
+        scene = Scene::new();
+        current = Some(next_scene_name(&app, &scene_files(&app)));
+        if let Some(name) = &current {
+            set_current_name(&app, name);
+            trace::line(&format!("new project: starting empty as {}", name));
+        }
+    }
+
     let mut export_state = ExportState::Idle;
     let mut dragging = false;
     let mut last_touch = (0.0f32, 0.0f32);

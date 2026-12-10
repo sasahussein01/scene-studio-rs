@@ -19,17 +19,29 @@
         android:allowBackup="false"
         android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen">
 
+        <!-- The home screen is what the launcher opens. It is drawn by Android
+             itself, so it is on screen whether or not the GL surface can be
+             made, and it is the way into the editor. -->
         <activity
-            android:name="android.app.NativeActivity"
+            android:name=".HomeActivity"
             android:exported="true"
             android:configChanges="orientation|keyboardHidden|screenSize|screenLayout|uiMode|density"
-            android:screenOrientation="sensorLandscape"
-            android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen">
-            <meta-data android:name="android.app.lib_name" android:value="scenestudio" />
+            android:theme="@android:style/Theme.Black.NoTitleBar">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+        </activity>
+
+        <!-- The editor: still android.app.NativeActivity, still all Rust. Only
+             the home screen starts it, so it is not exported. -->
+        <activity
+            android:name="android.app.NativeActivity"
+            android:exported="false"
+            android:configChanges="orientation|keyboardHidden|screenSize|screenLayout|uiMode|density"
+            android:screenOrientation="sensorLandscape"
+            android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen">
+            <meta-data android:name="android.app.lib_name" android:value="scenestudio" />
         </activity>
 
         <service
