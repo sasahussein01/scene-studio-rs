@@ -359,7 +359,7 @@ pub fn library_material(slot: usize) -> u8 {
     match slot {
         0 => 0, // table: timber
         1 => 1, // chair: painted
-        2 => 2, // lamp: metal stem, satin shade
+        2 => 1, // lamp: satin, so the shade is cloth and not a mirror
         3 => 1, // tree: leaves and bark
         4 => 1, // house: painted walls
         5 => 2, // car: metal
