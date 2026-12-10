@@ -39,8 +39,21 @@ struct Rect {
 // activity window is 32 bits a pixel.
 const FORMAT_RGB_565: i32 = 4;
 
+/// The two formats an activity window is handed to us in, as the platform
+/// numbers them. These are also the numbers a config reports as its native
+/// visual id, so a config's format can be compared with a window's directly.
+pub const WINDOW_RGBA_8888: i32 = 1;
+pub const WINDOW_RGB_565: i32 = 4;
+
 #[link(name = "android")]
 extern "C" {
+    fn ANativeWindow_getFormat(window: *mut c_void) -> i32;
+    fn ANativeWindow_setBuffersGeometry(
+        window: *mut c_void,
+        width: i32,
+        height: i32,
+        format: i32,
+    ) -> i32;
     fn ANativeWindow_acquire(window: *mut c_void);
     fn ANativeWindow_release(window: *mut c_void);
     fn ANativeWindow_lock(window: *mut c_void, out: *mut Buffer, dirty: *mut Rect) -> i32;
@@ -347,10 +360,41 @@ unsafe fn put(buf: &Buffer, x: i32, y: i32, r: u32, g: u32, b: u32) {
     }
 }
 
+/// The pixel format the window is in right now.
+pub fn window_format(window: *mut c_void) -> i32 {
+    if window.is_null() {
+        return 0;
+    }
+    unsafe { ANativeWindow_getFormat(window) }
+}
+
+/// Asks the window for a pixel format, and returns what the window said: 0
+/// when it accepted, non-zero when it refused. A surface only attaches to a
+/// window whose format its config presents to, so this is the lever when a
+/// surface will not attach, and its answer is worth reading rather than
+/// assuming.
+pub fn set_window_format(window: *mut c_void, format: i32) -> i32 {
+    if window.is_null() {
+        return -1;
+    }
+    unsafe { ANativeWindow_setBuffersGeometry(window, 0, 0, format) }
+}
+
 /// Draws the startup screen straight into the window buffer and posts it, with
 /// no OpenGL. Written from our own thread, so it still lands when the UI
 /// thread is parked, which is the case that has been taking the app down.
 pub fn report(window: *mut c_void, stage: i32, total: i32, fail: Option<&Failure>) -> bool {
+    paint(window, |w, h| plan(w, h, stage, total, fail))
+}
+
+/// Draws whatever `layout` makes of the window's size, straight into the
+/// window buffer, and posts it. One lock and one post: the layout is decided
+/// from the buffer the window actually hands us, so what is drawn cannot be a
+/// different size from the window.
+pub fn paint<F>(window: *mut c_void, layout: F) -> bool
+where
+    F: Fn(i32, i32) -> ((u32, u32, u32), Vec<Block>),
+{
     if window.is_null() {
         return false;
     }
@@ -375,7 +419,7 @@ pub fn report(window: *mut c_void, stage: i32, total: i32, fail: Option<&Failure
             ANativeWindow_release(window);
             return false;
         }
-        let (bg, blocks) = plan(buf.stride, buf.height, stage, total, fail);
+        let (bg, blocks) = layout(buf.stride, buf.height);
         for y in 0..buf.height {
             for x in 0..buf.stride {
                 put(&buf, x, y, bg.0, bg.1, bg.2);

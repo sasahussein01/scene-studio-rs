@@ -25,6 +25,10 @@ const EGL_DEPTH_SIZE: EGLint = 0x3025;
 const EGL_CONTEXT_CLIENT_VERSION: EGLint = 0x3098;
 const EGL_WIDTH: EGLint = 0x3057;
 const EGL_HEIGHT: EGLint = 0x3056;
+/// The pixel format a config can present to, as the driver names it. The value
+/// is the platform's own pixel format constant, which is the same number
+/// `ANativeWindow_setBuffersGeometry` takes.
+const EGL_NATIVE_VISUAL_ID: EGLint = 0x302E;
 
 #[link(name = "EGL")]
 extern "C" {
@@ -52,11 +56,61 @@ extern "C" {
     fn eglMakeCurrent(dpy: EGLDisplay, draw: EGLSurface, read: EGLSurface, ctx: EGLContext) -> u32;
     fn eglSwapBuffers(dpy: EGLDisplay, surface: EGLSurface) -> u32;
     fn eglGetProcAddress(name: *const c_char) -> *const c_void;
+    fn eglGetConfigAttrib(
+        dpy: EGLDisplay,
+        config: EGLConfig,
+        attribute: EGLint,
+        value: *mut EGLint,
+    ) -> u32;
     fn eglDestroySurface(dpy: EGLDisplay, surface: EGLSurface) -> u32;
     fn eglDestroyContext(dpy: EGLDisplay, ctx: EGLContext) -> u32;
     fn eglTerminate(dpy: EGLDisplay) -> u32;
     fn eglQuerySurface(dpy: EGLDisplay, surface: EGLSurface, attr: EGLint, value: *mut EGLint) -> u32;
     fn eglPresentationTimeANDROID(dpy: EGLDisplay, surface: EGLSurface, time: i64) -> u32;
+    fn eglGetError() -> EGLint;
+}
+
+/// Reads and clears every pending EGL error. `eglGetError` reports the oldest
+/// error not yet read, so an error left behind by earlier setup work would be
+/// blamed on whatever call is read next. Call this immediately before the call
+/// whose error matters.
+pub fn drain_errors() {
+    unsafe {
+        for _ in 0..8 {
+            if eglGetError() == 0x3000 {
+                break;
+            }
+        }
+    }
+}
+
+/// The EGL error the last call left, as a number. Read it immediately after
+/// that call: a null surface on its own says nothing about which of the
+/// several ways the call failed.
+pub fn last_error() -> EGLint {
+    unsafe { eglGetError() }
+}
+
+/// The name of an EGL error, spaced so the app's own font can draw it.
+pub fn error_name(code: EGLint) -> &'static str {
+    match code {
+        0x3000 => "NO ERROR",
+        0x3001 => "NOT INITIALISED",
+        0x3002 => "BAD ACCESS",
+        0x3003 => "BAD ALLOC",
+        0x3004 => "BAD ATTRIBUTE",
+        0x3005 => "BAD CONFIG",
+        0x3006 => "BAD CONTEXT",
+        0x3007 => "BAD CURRENT SURFACE",
+        0x3008 => "BAD DISPLAY",
+        0x3009 => "BAD MATCH",
+        0x300A => "BAD NATIVE PIXMAP",
+        0x300B => "BAD NATIVE WINDOW",
+        0x300C => "BAD PARAMETER",
+        0x300D => "BAD SURFACE",
+        0x300E => "CONTEXT LOST",
+        _ => "UNKNOWN ERROR",
+    }
 }
 
 pub struct Egl {
@@ -65,10 +119,27 @@ pub struct Egl {
     pub context: EGLContext,
     /// 3 when the context is GLES3, 2 when we had to fall back.
     pub mode: u32,
+    /// The pixel format this config presents to, as the driver reports it.
+    /// Zero when the driver would not say.
+    pub visual_id: EGLint,
 }
 
 impl Egl {
+    /// A context on a config that presents to the 32-bit format: the normal
+    /// case.
     pub fn new() -> Option<Egl> {
+        Egl::matching(8, 8, 8, 8, 24)
+    }
+
+    /// A context on a config that presents to the 16-bit format, for a window
+    /// that is in it. Some phones hand the activity a 565 window, and a config
+    /// that only presents to 8888 cannot attach a surface to it; the surface
+    /// creation then fails with a bare null.
+    pub fn new_565() -> Option<Egl> {
+        Egl::matching(5, 6, 5, 0, 16)
+    }
+
+    fn matching(rb: EGLint, gb: EGLint, bb: EGLint, ab: EGLint, db: EGLint) -> Option<Egl> {
         unsafe {
             let display = eglGetDisplay(std::ptr::null_mut());
             if display.is_null() {
@@ -95,15 +166,15 @@ impl Egl {
                     EGL_SURFACE_TYPE,
                     EGL_WINDOW_BIT,
                     EGL_RED_SIZE,
-                    8,
+                    rb,
                     EGL_GREEN_SIZE,
-                    8,
+                    gb,
                     EGL_BLUE_SIZE,
-                    8,
+                    bb,
                     EGL_ALPHA_SIZE,
-                    8,
+                    ab,
                     EGL_DEPTH_SIZE,
-                    24,
+                    db,
                     EGL_NONE,
                 ];
                 let mut config: EGLConfig = std::ptr::null_mut();
@@ -113,6 +184,18 @@ impl Egl {
                     trace::line(&format!("no EGL config for {}", label));
                     continue;
                 }
+                // The format this config can present to. A surface only
+                // attaches to a window in this format, so it is read from the
+                // config rather than guessed from the bit sizes asked for.
+                let mut visual_id: EGLint = 0;
+                if eglGetConfigAttrib(display, config, EGL_NATIVE_VISUAL_ID, &mut visual_id) == 0 {
+                    visual_id = 0;
+                    trace::line("EGL config would not report a native visual id");
+                }
+                trace::line(&format!(
+                    "EGL config for {} presents to native visual id {}",
+                    label, visual_id
+                ));
                 let ctx_attribs = [EGL_CONTEXT_CLIENT_VERSION, version, EGL_NONE];
                 let context =
                     eglCreateContext(display, config, std::ptr::null_mut(), ctx_attribs.as_ptr());
@@ -126,11 +209,17 @@ impl Egl {
                     config,
                     context,
                     mode: version as u32,
+                    visual_id,
                 });
             }
             trace::line("no usable EGL context");
             None
         }
+    }
+
+    /// The pixel format this context's config presents to.
+    pub fn visual_id(&self) -> EGLint {
+        self.visual_id
     }
 
     pub fn create_window_surface(&self, window: *mut c_void) -> EGLSurface {

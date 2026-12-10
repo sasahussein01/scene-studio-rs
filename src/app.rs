@@ -39,10 +39,11 @@ fn panic_note(_payload: &(dyn std::any::Any + Send)) -> String {
         None => "NO PLACE RECORDED".to_string(),
     }
 }
-/// The stage colour: posted the moment the window is ours, with no OpenGL
-/// involved. If he sees green and nothing else, the package, the activity and
-/// the window are fine and the fault is in the context or the renderer.
-const STAGE_WINDOW: [f32; 4] = [0.05, 0.80, 0.30, 1.0];
+/// How long a screen painted straight into the window keeps EGL from trying
+/// the surface again. Long enough that the attach is never asked to follow a
+/// paint closely; short enough that a window that becomes ready is picked up
+/// about a second later.
+const PAINT_HOLD: Duration = Duration::from_millis(700);
 /// The probe colour: shown for a moment after the context is up, before any
 /// shader is compiled, so a screenshot taken straight after opening says
 /// whether GL works even if the next step kills the app.
@@ -1478,36 +1479,155 @@ fn import_model(
     Some(format!("MODEL ADDED {}/{}", slot + 1, models.len()))
 }
 
-/// Takes the window and puts a colour on screen before anything that can fail.
+/// Takes the window, and does nothing else with it.
 ///
 /// This is not politeness, it is the order the framework needs. The Java main
 /// thread hands us the window inside its own callback and then waits there
 /// until this thread's event loop picks the window up. Anything that runs
 /// before the first poll therefore runs with the system's main thread parked
 /// inside the window callback, and if it blocks or panics the splash never
-/// goes away and the screen never shows anything at all: exactly the state the
-/// phone was found in. So the first thing the app does is poll, take the
-/// window, and post one flat colour into it. After that, a failure anywhere
-/// else has something visible to land on.
-fn first_light(app: &AndroidApp) {
+/// goes away: exactly the state the phone was found in. So the first thing the
+/// app does is poll and take the window.
+///
+/// It deliberately does not post a colour. Drawing into the window buffer
+/// before EGL has a surface on it is one more thing that could be in the way
+/// of a surface attaching, and it is not needed to get the splash down: the
+/// main loop posts the startup screen itself as soon as it has the window and
+/// no surface, a few milliseconds later, and only in the case where the
+/// surface has not arrived. On a phone where EGL works, the only thing drawn
+/// into the window is GL frames.
+fn take_window(app: &AndroidApp) {
     let deadline = Instant::now() + Duration::from_secs(4);
     loop {
         app.poll_events(Some(Duration::from_millis(16)), |_| {});
-        if let Some(window) = app.native_window() {
-            let ptr = window.ptr().as_ptr() as *mut c_void;
-            let posted = crate::paint::fill(ptr, [STAGE_WINDOW[0], STAGE_WINDOW[1], STAGE_WINDOW[2]]);
-            trace::line(&format!(
-                "first light: window taken, colour posted: {}",
-                posted
-            ));
+        if app.native_window().is_some() {
+            trace::line("window taken");
             crate::stage::set(crate::stage::WINDOW);
             return;
         }
         if Instant::now() >= deadline {
-            trace::line("first light: no window after four seconds");
+            trace::line("no window after four seconds");
             return;
         }
     }
+}
+
+/// Puts an EGL surface on the window, and says exactly which call failed and
+/// how when it will not go on.
+///
+/// A surface only attaches to a window whose format the chosen config can
+/// present to, so the window is asked for the format that config reports
+/// (`EGL_NATIVE_VISUAL_ID`) rather than for a format guessed from a bit depth.
+/// The return of that call is checked and traced: a window that refuses the
+/// format is a different fault from a surface that will not attach on it.
+///
+/// If the surface will not attach, one fallback is tried: a context on the
+/// other bit depth, with the window put in the format that context reports,
+/// and the attach tried once more. When both fail the failure screen carries
+/// the EGL error from the call that failed and the format it was tried on,
+/// which is the fact that says which of the several ways it failed.
+/// A pixel format as a screenshot can read it.
+fn format_words(format: i32) -> String {
+    match format {
+        crate::paint::WINDOW_RGBA_8888 => String::from("32 BIT"),
+        crate::paint::WINDOW_RGB_565 => String::from("16 BIT"),
+        other => format!("FORMAT {}", other),
+    }
+}
+
+fn attach_surface(
+    egl: &mut Option<Egl>,
+    window: *mut c_void,
+    tried_565: &mut bool,
+) -> Result<EGLSurface, Failure> {
+    let mut note = String::from("NO EGL ERROR WAS LEFT BY EITHER CALL");
+    for _ in 0..2 {
+        let (visual, mode) = match egl.as_ref() {
+            Some(e) => (e.visual_id(), e.mode),
+            None => {
+                return Err(Failure::new(
+                    FAIL_NO_CONTEXT,
+                    "NO EGL",
+                    "no context to attach a surface to",
+                ))
+            }
+        };
+        // A driver that would not name the config's format leaves the window
+        // alone: asking for format zero would be refused, and the surface is
+        // still worth trying on whatever the window already is.
+        let before = crate::paint::window_format(window);
+        let set = if visual == 0 {
+            0
+        } else {
+            crate::paint::set_window_format(window, visual)
+        };
+        let after = crate::paint::window_format(window);
+        trace::line(&format!(
+            "surface: GLES{} config presents to {}; window format {} -> {}; setBuffersGeometry returned {}",
+            mode, visual, before, after, set
+        ));
+        // Short enough to read on a phone: the note has to fit a screen
+        // beside the code and the step row.
+        let what = if visual == 0 {
+            format!("WINDOW {}", format_words(after))
+        } else if set != 0 {
+            format!("WINDOW {}, CONFIG {}, SET REFUSED", format_words(after), format_words(visual))
+        } else {
+            format!("WINDOW {}, CONFIG {}", format_words(after), format_words(visual))
+        };
+        let e = match egl.as_ref() {
+            Some(e) => e,
+            None => {
+                return Err(Failure::new(
+                    FAIL_NO_CONTEXT,
+                    "NO EGL",
+                    "the context went away before the surface was tried",
+                ))
+            }
+        };
+        // Nothing left over from the context work is allowed to be the error
+        // read below: the error has to belong to the call that failed.
+        crate::egl::drain_errors();
+        let s = e.create_window_surface(window);
+        if !s.is_null() {
+            crate::egl::drain_errors();
+            if e.make_current(s) {
+                trace::line("surface attached");
+                return Ok(s);
+            }
+            let err = crate::egl::last_error();
+            note = format!(
+                "EGL {} MAKING IT CURRENT, {}",
+                crate::egl::error_name(err),
+                what
+            );
+            trace::line(&format!("surface: {}", note));
+            e.destroy_surface(s);
+        } else {
+            let err = crate::egl::last_error();
+            note = format!(
+                "EGL {} CREATING THE SURFACE, {}",
+                crate::egl::error_name(err),
+                what
+            );
+            trace::line(&format!("surface: {}", note));
+        }
+        if *tried_565 {
+            break;
+        }
+        // One fallback, on the other bit depth.
+        *tried_565 = true;
+        let was_565 = visual == crate::paint::WINDOW_RGB_565;
+        *egl = if was_565 { Egl::new() } else { Egl::new_565() };
+        if egl.is_none() {
+            return Err(Failure::new(
+                FAIL_NO_CONTEXT,
+                "NO EGL",
+                "no context on the other bit depth to fall back to",
+            ));
+        }
+    }
+    Err(Failure::new(FAIL_SURFACE, "NO SURFACE", &note))
 }
 
 pub fn run(app: AndroidApp) {
@@ -1516,7 +1636,7 @@ pub fn run(app: AndroidApp) {
     let mut fail: Option<Failure> = None;
 
     // Before the context, before the scene, before anything that can fail.
-    first_light(&app);
+    take_window(&app);
 
     // The context, and nothing that needs one. Reading the GL function table
     // asks the driver for GL_VERSION, and that call answers nothing until a
@@ -1526,7 +1646,7 @@ pub fn run(app: AndroidApp) {
     // and no scene. It is loaded below, the moment make-current first
     // succeeds, which is the earliest point it can be.
     let mut gl: Option<std::rc::Rc<glow::Context>> = None;
-    let egl = match std::panic::catch_unwind(Egl::new) {
+    let mut egl = match std::panic::catch_unwind(Egl::new) {
         Ok(Some(e)) => {
             trace::line(&format!("EGL ready on the GLES{} path", e.mode));
             crate::stage::set(crate::stage::CONTEXT);
@@ -1551,6 +1671,9 @@ pub fn run(app: AndroidApp) {
 
     let mut renderer: Option<Backend> = None;
     let mut window_surface: EGLSurface = std::ptr::null_mut();
+    // Whether the one fallback to the other bit depth has been used, so the
+    // two attempts cannot turn into a loop.
+    let mut surface_tried_565 = false;
     let mut camera = Camera::new();
     // A file, a folder or a saved scene can only be trusted so far: if reading
     // the startup state panics, the app opens on an empty scene instead of
@@ -1625,7 +1748,9 @@ pub fn run(app: AndroidApp) {
     // When to try the window surface again, and when to repaint a failure
     // colour with no GL. Both are rate limits, not deadlines.
     let mut next_surface_try = Instant::now();
-    let mut next_paint_try = Instant::now();
+    // The first startup paint waits a moment, so a surface that attaches
+    // straight away never has the buffer queue taken from under it.
+    let mut next_paint_try = Instant::now() + Duration::from_millis(300);
     // The failure screen is a still image, so it is painted a few times a
     // second rather than sixty, and the last one stays on screen in between.
     let mut next_failure_paint = Instant::now();
@@ -1652,24 +1777,62 @@ pub fn run(app: AndroidApp) {
         if created {
             trace::line("window created");
         }
-        if (created || (window_surface.is_null() && Instant::now() >= next_surface_try))
-            && !destroyed
-        {
-            if let Some(e) = &egl {
+
+        // Whether this pass is going to try the surface. Painting and
+        // attaching must not touch the window in the same pass, and a paint
+        // must not sit just before an attach either: the whole point of the
+        // change is that a surface is never asked to attach to a buffer queue
+        // the app has just been writing to. So a paint pushes the next attempt
+        // out by PAINT_HOLD, and an attempt in the pass means no paint in it.
+        let attaching = (created
+            || (window_surface.is_null() && Instant::now() >= next_surface_try))
+            && !destroyed;
+
+        // Keeps the screen alive while there is no GL surface: the system
+        // splash only comes down when the app posts a frame, so if EGL has not
+        // put a surface on the window, post the startup screen - or the
+        // failure screen - straight into the buffer ourselves. It runs only
+        // while `window_surface` is null, so it can never take the buffer
+        // queue away from a surface, and on a phone where EGL works the
+        // surface is attached long before this is due.
+        if window_surface.is_null() && !attaching && Instant::now() >= next_paint_try {
+            if let Some(window) = app.native_window() {
+                let now = Instant::now();
+                next_paint_try = now + Duration::from_millis(250);
+                next_surface_try = now + PAINT_HOLD;
+                let posted = crate::paint::report(
+                    window.ptr().as_ptr() as *mut c_void,
+                    crate::stage::get(),
+                    crate::stage::TOTAL,
+                    fail.as_ref(),
+                );
+                if !posted {
+                    trace::line("could not post a screen into the window");
+                }
+            }
+        }
+        if attaching {
+            if egl.is_some() {
                 next_surface_try = Instant::now() + Duration::from_millis(300);
                 match app.native_window() {
                     Some(window) => {
-                        let s = e.create_window_surface(window.ptr().as_ptr() as *mut c_void);
-                        if s.is_null() || !e.make_current(s) {
-                            trace::line("window surface or make-current failed: blue screen");
-                            fail = Some(Failure::new(
-                                FAIL_SURFACE,
-                                "NO SURFACE",
-                                "eglCreateWindowSurface or eglMakeCurrent failed",
-                            ));
+                        let ptr = window.ptr().as_ptr() as *mut c_void;
+                        let (s, why) = match attach_surface(&mut egl, ptr, &mut surface_tried_565) {
+                            Ok(s) => (s, None),
+                            Err(f) => (std::ptr::null_mut(), Some(f)),
+                        };
+                        if s.is_null() {
+                            let why = why.unwrap_or_else(|| {
+                                Failure::new(FAIL_SURFACE, "NO SURFACE", "no surface and no error")
+                            });
+                            trace::line(&format!("surface: {} - {}", why.code, why.note));
+                            fail = Some(why);
                         } else {
                             window_surface = s;
-                            let (w, h) = e.surface_size(s);
+                            let (w, h) = match egl.as_ref() {
+                                Some(e) => e.surface_size(s),
+                                None => (1, 1),
+                            };
                             trace::line(&format!("surface ready {}x{}", w, h));
                             // A context is current for the first time here, so
                             // this is the first moment the GL function table
@@ -1750,6 +1913,7 @@ pub fn run(app: AndroidApp) {
                 }
             }
             window_surface = std::ptr::null_mut();
+            surface_tried_565 = false;
         }
 
         let frame = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -2424,27 +2588,10 @@ pub fn run(app: AndroidApp) {
 
         // ---- draw the window frame
         if window_surface.is_null() {
-            // No GL surface to draw into. That used to mean nothing at all was
-            // drawn, which is why a failure here left the system splash up for
-            // ever. Post a flat colour straight into the window instead: green
-            // once the window is ours, then the colour that names the failure.
-            if let Some(window) = app.native_window() {
-                if Instant::now() >= next_paint_try {
-                    next_paint_try = Instant::now() + Duration::from_millis(250);
-                    let ptr = window.ptr().as_ptr() as *mut c_void;
-                    let posted = crate::paint::report(
-                        ptr,
-                        crate::stage::get(),
-                        crate::stage::TOTAL,
-                        fail.as_ref(),
-                    );
-                    if !posted {
-                        trace::line("could not post a colour into the window");
-                    }
-                }
-            }
-            // Backgrounded: no window to draw into. Sleep instead of
-            // spinning so the app is not burning a core behind his back.
+            // Nothing to swap. The watchdog at the top of the loop keeps the
+            // startup or failure screen on the window; backgrounded there is
+            // no window at all, so sleep instead of spinning and burning a
+            // core behind his back.
             std::thread::sleep(Duration::from_millis(16));
         } else if let Some(e) = &egl {
             if e.make_current(window_surface) {
