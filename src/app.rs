@@ -53,9 +53,9 @@ const EXPORT_SECONDS: i32 = 10;
 /// and why nothing in the list is pastel. A pastel albedo under a warm key is
 /// how the scene ended up looking like plastic.
 const PALETTE: [[f32; 3]; 7] = [
-    [0.215, 0.212, 0.205], // plaster wall, warm-neutral grey
+    [0.132, 0.134, 0.130], // painted grey, dark enough to stay one colour, warm-neutral grey
     [0.200, 0.150, 0.112], // walnut: the timber everything wooden is made of
-    [0.640, 0.615, 0.570], // off-white linen, for the lamp shade
+    [0.620, 0.600, 0.560], // off-white linen, for the lamp shade
     [0.430, 0.205, 0.130], // terracotta, the one warm accent
     [0.470, 0.452, 0.420], // pale stone top, warm rather than blue
     [0.085, 0.090, 0.100], // blackened steel, for stems and frames

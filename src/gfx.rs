@@ -198,7 +198,12 @@ void main() {
     // Metal reflects at every angle, not only at a grazing one: the old term
     // gave it 5% of the sky head on, which is why the metal preset read as
     // flat grey plastic. A dielectric keeps the narrow Fresnel.
-    float f_refl = mix(0.05 + 0.95 * fres, 0.52 + 0.48 * fres, metal);
+    // A rough dielectric does not mirror the sky at a grazing angle; it
+    // scatters it. Without this the Fresnel term goes to nearly one on every
+    // surface seen edge-on, and a brown table top takes on the whole blue sky
+    // and turns pink. That is what made the room look like plastic.
+    float refl_edge = mix(1.0, 0.12, smoothstep(0.15, 0.85, rough));
+    float f_refl = mix(0.05 + 0.95 * fres * refl_edge, 0.52 + 0.48 * fres, metal);
     col += env * mix(vec3(1.0), base * 1.85, metal) * f_refl * mix(1.0, 0.34, rough);
     // Brushed metal: a vertical band of light across the surface. There is no
     // probe to reflect, so without this a metal preset is a silhouette.
@@ -214,7 +219,12 @@ void main() {
     // Rim: a bright edge where the surface turns away, so shapes separate
     // from the sky instead of melting into it.
     float rim = pow(1.0 - max(dot(n, v), 0.0), 4.0);
-    col += vec3(0.34, 0.46, 0.72) * rim * 0.42;
+    // The rim is light from the sky behind the object, so it is tinted by the
+    // surface it lands on: adding a fixed blue glow made every edge-on face
+    // read blue-pink whatever it was made of, which is half of why the room
+    // looked like plastic.
+    float rim_tint = clamp(dot(base, vec3(0.2126, 0.7152, 0.0722)), 0.0, 1.0);
+    col += vec3(0.34, 0.46, 0.72) * rim * 0.30 * (0.18 + 0.82 * rim_tint);
     // Far ground fades out rather than to a fog colour: the post pass draws
     // the backdrop through it, so the plane meets the sky with no seam and
     // no second colour to keep in sync.
