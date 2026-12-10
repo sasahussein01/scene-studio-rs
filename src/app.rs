@@ -51,7 +51,7 @@ const PROBE_COLOR: [f32; 4] = [0.05, 0.80, 0.30, 1.0];
 const PROBE_MILLIS: u64 = 900;
 
 /// Drawn in the top bar, so a screenshot names the build.
-const VERSION_TEXT: &str = "0.47.1";
+const VERSION_TEXT: &str = "0.47.2";
 
 const EXPORT_W: i32 = 1920;
 const EXPORT_H: i32 = 1080;
