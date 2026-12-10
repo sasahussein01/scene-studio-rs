@@ -29,7 +29,7 @@ const PROBE_COLOR: [f32; 4] = [0.05, 0.80, 0.30, 1.0];
 const PROBE_MILLIS: u64 = 2200;
 
 /// Drawn in the top bar, so a screenshot names the build.
-const VERSION_TEXT: &str = "0.24.0";
+const VERSION_TEXT: &str = "0.25.0";
 
 const EXPORT_W: i32 = 1920;
 const EXPORT_H: i32 = 1080;
@@ -1700,6 +1700,81 @@ pub fn run(app: AndroidApp) {
                                 lpx,
                                 [0.92, 0.93, 0.97, 0.90],
                             );
+                        }
+                        // What the selected object is doing, in numbers. A
+                        // drag only shows the shape moving, so the readout is
+                        // what makes a move feel exact: where it sits, how far
+                        // it was turned, how big it is.
+                        if let Some(i) = selected {
+                            if let Some((pos, _, _, yaw, scale)) = scene.cubes.get(i) {
+                                let px = (h * 0.0030).clamp(3.0, 8.0);
+                                let line = 7.0 * px;
+                                let lead = px * 2.4;
+                                let padx = px * 3.6;
+                                let pady = px * 2.8;
+                                let dim = [0.58, 0.64, 0.76, 0.95];
+                                let bright = [0.96, 0.97, 1.0, 0.98];
+                                let num = |v: f32| {
+                                    let t = format!("{:.2}", v);
+                                    if t == "-0.00" {
+                                        "0.00".to_string()
+                                    } else {
+                                        t
+                                    }
+                                };
+                                let turn = format!("{:.0}", yaw.to_degrees());
+                                let rows: [Vec<(String, [f32; 4])>; 2] = [
+                                    vec![
+                                        ("X ".to_string(), dim),
+                                        (num(pos[0]), bright),
+                                        ("   Y ".to_string(), dim),
+                                        (num(pos[1]), bright),
+                                        ("   Z ".to_string(), dim),
+                                        (num(pos[2]), bright),
+                                    ],
+                                    vec![
+                                        ("TURN ".to_string(), dim),
+                                        (turn, bright),
+                                        ("   SIZE ".to_string(), dim),
+                                        (num(*scale), bright),
+                                    ],
+                                ];
+                                let mut widest = 0.0f32;
+                                for row in rows.iter() {
+                                    let chars: usize =
+                                        row.iter().map(|r| r.0.chars().count()).sum();
+                                    let rw = chars as f32 * 6.0 * px - px;
+                                    widest = widest.max(rw);
+                                }
+                                let panel_w = widest + padx * 2.0;
+                                let panel_h = line * 2.0 + lead + pady * 2.0;
+                                // Just above the toolbar, so it never covers
+                                // the controls and never leaves the screen.
+                                let top = buttons
+                                    .iter()
+                                    .filter(|b| b.y > h * 0.5)
+                                    .map(|b| b.y)
+                                    .fold(h, f32::min);
+                                let px0 = (w * 0.030).clamp(14.0, 40.0);
+                                let py0 = (top - lead * 2.0 - panel_h).max(h * 0.30);
+                                push_rect(
+                                    &mut verts,
+                                    px0,
+                                    py0,
+                                    panel_w,
+                                    panel_h,
+                                    0.0,
+                                    [0.05, 0.06, 0.08, 0.62],
+                                );
+                                for (row, runs) in rows.iter().enumerate() {
+                                    let mut cx = px0 + padx;
+                                    let cy = py0 + pady + row as f32 * (line + lead);
+                                    for (text, colour) in runs.iter() {
+                                        push_text(&mut verts, text.as_str(), cx, cy, px, *colour);
+                                        cx += text.chars().count() as f32 * 6.0 * px;
+                                    }
+                                }
+                            }
                         }
                         if let Some(first) = buttons.first() {
                             let tray = first.h + (h * 0.055).max(34.0);
