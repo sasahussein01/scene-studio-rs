@@ -17,14 +17,17 @@ use crate::shapes;
 const SCENE_VS: &str = r#"#version 100
 attribute vec3 a_pos;
 attribute vec3 a_normal;
-uniform mat4 u_mvp;
-uniform vec3 u_offset;
+uniform mat4 u_viewproj;
+uniform mat4 u_model;
 varying vec3 v_normal;
 varying vec3 v_world;
 void main() {
-    v_normal = a_normal;
-    v_world = a_pos + u_offset;
-    gl_Position = u_mvp * vec4(v_world, 1.0);
+    vec4 w = u_model * vec4(a_pos, 1.0);
+    v_world = w.xyz;
+    // The normal turns with the object: without this a turned cube is lit as
+    // if it were still square to the sun.
+    v_normal = mat3(u_model[0].xyz, u_model[1].xyz, u_model[2].xyz) * a_normal;
+    gl_Position = u_viewproj * w;
 }
 "#;
 
@@ -35,12 +38,33 @@ varying vec3 v_world;
 uniform vec3 u_color;
 uniform vec3 u_light_dir;
 uniform vec3 u_eye;
+uniform vec3 u_key;
 uniform float u_grid;
+uniform float u_metal;
+uniform float u_sel;
 void main() {
     vec3 n = normalize(v_normal);
+    vec3 v = normalize(u_eye - v_world);
     float sun = max(dot(n, u_light_dir), 0.0);
-    float ambient = 0.34 + 0.22 * n.y;
-    vec3 lit = u_color * (ambient + 0.90 * sun);
+    float ambient = 0.30 + 0.20 * n.y;
+    vec3 lit = u_color * (ambient + 0.95 * sun) * u_key;
+    // Fill from the opposite side, so the face turned away from the sun is
+    // still readable instead of black.
+    vec3 fl = normalize(vec3(-0.62, 0.28, -0.72));
+    lit += u_color * vec3(0.42, 0.56, 0.88) * 0.22 * max(dot(n, fl), 0.0);
+    // A metal preset needs a highlight or every preset reads as the same
+    // flat colour on this path.
+    vec3 h = normalize(u_light_dir + v);
+    lit += mix(vec3(0.0), vec3(0.90, 0.92, 1.0), u_metal)
+         * pow(max(dot(n, h), 0.0), 28.0) * 0.55;
+    // Rim, so a shape separates from the background.
+    lit += vec3(0.30, 0.40, 0.62) * pow(1.0 - max(dot(n, v), 0.0), 4.0) * 0.45;
+    // The selected primitive warms and gains an edge, so a tap has a visible
+    // answer here too.
+    if (u_sel > 0.5) {
+        lit = mix(lit, vec3(1.0, 0.72, 0.28), 0.10);
+        lit += vec3(1.0, 0.80, 0.40) * pow(1.0 - max(dot(n, v), 0.0), 2.0) * 0.80;
+    }
     if (u_grid > 0.5) {
         vec2 c = abs(fract(v_world.xz * 0.5) - 0.5);
         float line = smoothstep(0.045, 0.0, min(c.x, c.y));
@@ -236,18 +260,28 @@ impl SimpleRenderer {
         &mut self,
         camera: &Camera,
         cubes: &[crate::gfx::Prim],
-        _selected: Option<usize>,
+        selected: Option<usize>,
         _exposure: f32,
         w: i32,
         h: i32,
-        _sun_dir: Vec3,
-        _warm: f32,
+        sun_dir: Vec3,
+        warm: f32,
     ) {
         self.width = w.max(1);
         self.height = h.max(1);
         let aspect = self.width as f32 / self.height as f32;
         let view_proj = camera.view_proj(aspect);
-        let light = Vec3::new(0.35, 0.9, 0.25).normalize();
+        // The same key colour the full path mixes, so the warmth slider moves
+        // this screen too instead of being dead here.
+        let cool = Vec3::new(0.80, 0.88, 1.10);
+        let amber = Vec3::new(1.18, 1.02, 0.80);
+        let key = cool.lerp(amber, warm.clamp(0.0, 1.0)) * 1.20;
+        let light = sun_dir.normalize_or_zero();
+        let light = if light.length_squared() < 0.5 {
+            Vec3::new(0.35, 0.9, 0.25).normalize()
+        } else {
+            light
+        };
         let eye = camera.eye();
         let gl = &self.gl;
         unsafe {
@@ -261,38 +295,46 @@ impl SimpleRenderer {
                 light.x, light.y, light.z);
             gl.uniform_3_f32(gl.get_uniform_location(self.scene_prog, "u_eye").as_ref(),
                 eye.x, eye.y, eye.z);
-            // ground
-            let mvp = view_proj * Mat4::IDENTITY;
+            gl.uniform_3_f32(gl.get_uniform_location(self.scene_prog, "u_key").as_ref(),
+                key.x, key.y, key.z);
+            gl.uniform_1_f32(gl.get_uniform_location(self.scene_prog, "u_sel").as_ref(), 0.0);
+            gl.uniform_1_f32(gl.get_uniform_location(self.scene_prog, "u_metal").as_ref(), 0.0);
             gl.uniform_matrix_4_f32_slice(
-                gl.get_uniform_location(self.scene_prog, "u_mvp").as_ref(),
+                gl.get_uniform_location(self.scene_prog, "u_viewproj").as_ref(),
                 false,
-                &mvp.to_cols_array(),
+                &view_proj.to_cols_array(),
             );
-            gl.uniform_3_f32(gl.get_uniform_location(self.scene_prog, "u_offset").as_ref(),
-                0.0, 0.0, 0.0);
+            // ground
+            gl.uniform_matrix_4_f32_slice(
+                gl.get_uniform_location(self.scene_prog, "u_model").as_ref(),
+                false,
+                &Mat4::IDENTITY.to_cols_array(),
+            );
             gl.uniform_3_f32(gl.get_uniform_location(self.scene_prog, "u_color").as_ref(),
                 0.13, 0.14, 0.16);
             gl.uniform_1_f32(gl.get_uniform_location(self.scene_prog, "u_grid").as_ref(), 1.0);
             self.draw_mesh(&self.ground);
             gl.uniform_1_f32(gl.get_uniform_location(self.scene_prog, "u_grid").as_ref(), 0.0);
-            for (pos, color, packed, yaw, scale) in cubes {
-                let mvp = view_proj * crate::gfx::prim_model(*pos, *yaw, *scale);
+            for (i, (pos, color, packed, yaw, scale)) in cubes.iter().enumerate() {
+                let model = crate::gfx::prim_model(*pos, *yaw, *scale);
                 gl.uniform_matrix_4_f32_slice(
-                    gl.get_uniform_location(self.scene_prog, "u_mvp").as_ref(),
+                    gl.get_uniform_location(self.scene_prog, "u_model").as_ref(),
                     false,
-                    &mvp.to_cols_array(),
-                );
-                gl.uniform_3_f32(
-                    gl.get_uniform_location(self.scene_prog, "u_offset").as_ref(),
-                    pos.x,
-                    pos.y,
-                    pos.z,
+                    &model.to_cols_array(),
                 );
                 gl.uniform_3_f32(
                     gl.get_uniform_location(self.scene_prog, "u_color").as_ref(),
                     color.x,
                     color.y,
                     color.z,
+                );
+                gl.uniform_1_f32(
+                    gl.get_uniform_location(self.scene_prog, "u_metal").as_ref(),
+                    shapes::material(shapes::material_of(*packed)).1,
+                );
+                gl.uniform_1_f32(
+                    gl.get_uniform_location(self.scene_prog, "u_sel").as_ref(),
+                    if selected == Some(i) { 1.0 } else { 0.0 },
                 );
                 let m = &self.meshes
                     [(shapes::shape_of(*packed) as usize).min(self.meshes.len() - 1)];
