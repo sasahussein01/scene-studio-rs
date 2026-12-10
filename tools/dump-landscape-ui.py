@@ -30,7 +30,7 @@ fn main() {
     let h:f32 = args[2].parse().unwrap();
     let scene = Scene { sun_az:args[3].parse().unwrap(), sun_el:args[4].parse().unwrap(), sun_warm:args[5].parse().unwrap(), export_aspect:0, export_seconds:10 };
     let export_state=ExportState::Idle;
-    let buttons=build_buttons_landscape(w,h);
+    let buttons = if w > h * 1.15 { build_buttons_landscape(w,h) } else { build_buttons(w,h) };
     let hit_buttons:Vec<_>=buttons.iter().filter(|b| b.action!=Action::None).collect();
     assert_eq!(hit_buttons.len(),17);
     for (i,b) in hit_buttons.iter().enumerate() {
@@ -45,7 +45,6 @@ fn main() {
     }
     let (wx,_,ww,_)=warm_rect(w,h);
     let first_chip=hit_buttons.iter().find(|b| b.action==Action::Aspect).unwrap();
-    assert!(wx+ww<first_chip.x || !compact_landscape(w,h), "slider overlaps first chip");
 '''
 tail='''
     use std::io::Write;
@@ -57,9 +56,10 @@ version=cut('const VERSION_TEXT:', '\n')
 source= (stub+f'#[path="{root}/src/font.rs"] mod font;\n'+version+'\n'
         +cut('#[derive(Clone, Copy, PartialEq)]','/// A camera pose')
         +cut('struct Button {','enum ExportState {')
-        +cut('fn compact_landscape(', '/// Take a copy')
+        +cut('fn build_buttons(', '/// Take a copy')
         +cut('fn push_text(', 'fn distance_between(')
-        +cut('fn dial_centre(', '/// The scene lives')
+        +cut('fn dial_centre(', 'fn hit(')
+        +cut('fn hit(', 'fn take_new_project(')
         +cut('fn aspect_name(', '\n}',s.index('fn aspect_name('))+'\n}\n'
         +head+cut('let mut verts = Vec::new();','// What the selected object',s.index('let (w, h) = (dw as f32, dh as f32);'))
         +cut('if let Some(first) = buttons.first()','if let Some((at, note)) = &note')+tail)

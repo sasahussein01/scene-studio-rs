@@ -543,7 +543,7 @@ fn build_buttons(width: f32, height: f32) -> Vec<Button> {
 
 /// The rail width: the one number both the buttons and the dial agree on.
 fn rail_width(width: f32) -> f32 {
-    (width * 0.058).clamp(110.0, 190.0)
+    (width * 0.045).clamp(96.0, 148.0)
 }
 
 /// Landscape: a tool rail down the left, one row of keys along the bottom, the
@@ -603,8 +603,14 @@ fn build_buttons_landscape(width: f32, height: f32) -> Vec<Button> {
         });
     }
 
-    // The rail: four squares down the left, EXPORT at the foot.
-    let size = (rail - 16.0).min((height * 0.24).clamp(96.0, 168.0));
+    // The rail: four squares down the left, EXPORT at the foot. The squares
+    // are sized to the rail and to the height left between the title bar and
+    // the export key, so a short landscape screen cannot make them collide.
+    let top = (height * 0.075).max(72.0) + pad;
+    let size = (rail - 16.0)
+        .min((height * 0.24).clamp(96.0, 168.0))
+        .min(((height - top - pad - gap * 4.0) / 5.35).max(24.0));
+    let export_h = size * 1.35;
     let slpx = ((size * 0.80) / 29.0).clamp(2.4, 7.0);
     let squares = [
         (Action::AddCube, "ADD", 2.0, [0.105, 0.111, 0.128, 0.98], [0.86, 0.89, 0.94, 1.0]),
@@ -612,7 +618,7 @@ fn build_buttons_landscape(width: f32, height: f32) -> Vec<Button> {
         (Action::Delete, "DEL", 5.0, [0.105, 0.111, 0.128, 0.98], [0.85, 0.52, 0.48, 1.0]),
         (Action::ResetCamera, "RESET", 5.0, [0.105, 0.111, 0.128, 0.98], [0.86, 0.89, 0.94, 1.0]),
     ];
-    let mut y = (height * 0.075).max(72.0) + pad;
+    let mut y = top;
     for (action, label, shape, tint, icon) in squares {
         out.push(Button {
             x: 8.0,
@@ -632,9 +638,9 @@ fn build_buttons_landscape(width: f32, height: f32) -> Vec<Button> {
     }
     out.push(Button {
         x: 8.0,
-        y: height - size * 1.35 - pad,
+        y: height - export_h - pad,
         w: size,
-        h: size * 1.35,
+        h: export_h,
         action: Action::Export,
         label: "EXPORT",
         shape: 3.0,
@@ -642,12 +648,13 @@ fn build_buttons_landscape(width: f32, height: f32) -> Vec<Button> {
         icon: [1.0, 0.97, 0.97, 1.0],
         bg: 6.0,
         lpx: slpx,
-        mid: false,
+        mid: true,
     });
 
     // The chips, in one row across the top right: the shape of the frame, how
     // long the video runs, the scene list and the object library.
-    let chip_w = (width * 0.105).clamp(150.0, 240.0);
+    let chip_w = ((width - rail - pad * 3.0 - gap * 3.0) / 4.0)
+        .min((width * 0.105).clamp(150.0, 240.0));
     let chip_h = (height * 0.105).clamp(56.0, 96.0);
     // Under the title bar, not on it, so the version stays readable.
     let chip_y = (height * 0.075).max(72.0) + pad;
