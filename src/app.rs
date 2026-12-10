@@ -29,20 +29,23 @@ const PROBE_COLOR: [f32; 4] = [0.05, 0.80, 0.30, 1.0];
 const PROBE_MILLIS: u64 = 2200;
 
 /// Drawn in the top bar, so a screenshot names the build.
-const VERSION_TEXT: &str = "0.14.0";
+const VERSION_TEXT: &str = "0.15.0";
 
 const EXPORT_W: i32 = 1920;
 const EXPORT_H: i32 = 1080;
 const EXPORT_FPS: i32 = 30;
 const EXPORT_SECONDS: i32 = 10;
 
+// Deeper than the first pass: the tone map compresses the top of the range
+// and pulls pale colours toward white, so an already-light red arrived on
+// screen as pink. These stay saturated through the curve.
 const PALETTE: [[f32; 3]; 6] = [
-    [0.85, 0.30, 0.22],
-    [0.20, 0.55, 0.85],
-    [0.30, 0.75, 0.45],
-    [0.90, 0.70, 0.20],
-    [0.65, 0.35, 0.80],
-    [0.85, 0.85, 0.88],
+    [0.62, 0.14, 0.10],
+    [0.12, 0.32, 0.62],
+    [0.16, 0.48, 0.24],
+    [0.72, 0.50, 0.10],
+    [0.42, 0.18, 0.62],
+    [0.80, 0.80, 0.82],
 ];
 
 struct Scene {
@@ -69,12 +72,17 @@ impl Scene {
         // primitives at different heights, so the default frame has depth
         // instead of two cubes on an empty grid.
         let mut scene = Scene::empty();
+        // Tighter than a wide arc: a 9:16 phone frame is narrow, so a
+        // spread-out scene either clips or shrinks. This fits with margin.
+        // Clustered in depth rather than spread across the width: a 9:16
+        // phone frame is narrow, and five primitives side by side either
+        // clip or shrink to nothing. Overlapping them reads as a group.
         let layout = [
-            (-2.6, 0.6, 0.4),
-            (-0.6, 0.9, -1.9),
-            (1.6, 0.7, 0.9),
-            (3.1, 1.1, -1.1),
-            (0.2, 1.5, 2.2),
+            (-0.85, 0.55, 0.55),
+            (0.05, 0.95, -0.35),
+            (0.95, 0.72, -0.15),
+            (-0.35, 0.50, 1.15),
+            (0.80, 1.40, -1.15),
         ];
         for (x, y, z) in layout {
             let c = PALETTE[scene.next_color % PALETTE.len()];

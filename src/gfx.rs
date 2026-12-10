@@ -24,6 +24,7 @@ void main() {
 
 const SCENE_FS: &str = r#"#version 300 es
 precision highp float;
+precision lowp sampler2DShadow;
 in vec3 v_world;
 in vec3 v_nrm;
 uniform vec3 u_cam;
@@ -37,6 +38,10 @@ uniform sampler2DShadow u_shadow;
 out vec4 frag;
 const vec2 SHADOW_TEXEL = vec2(1.0 / 1024.0);
 
+vec3 l_dir() {
+    // Must equal gfx::SUN_DIR: the shadow matrix and the sky glow use it too.
+    return normalize(vec3(-0.55, 0.62, 0.55));
+}
 float sun_visibility(vec3 world, vec3 n) {
     if (u_shadow_on < 0.5) {
         return 1.0;
@@ -46,11 +51,11 @@ float sun_visibility(vec3 world, vec3 n) {
     if (p.x < 0.0 || p.x > 1.0 || p.y < 0.0 || p.y > 1.0 || p.z > 1.0) {
         return 1.0;
     }
-    float bias = 0.0016;
+    float bias = 0.0011 + 0.0075 * (1.0 - clamp(dot(n, l_dir()), 0.0, 1.0));
     float sum = 0.0;
     for (int y = -1; y <= 1; ++y) {
         for (int x = -1; x <= 1; ++x) {
-            vec2 offset = vec2(float(x), float(y)) * SHADOW_TEXEL * 1.4;
+            vec2 offset = vec2(float(x), float(y)) * SHADOW_TEXEL * 2.2;
             sum += texture(u_shadow, vec3(p.xy + offset, p.z - bias));
         }
     }
@@ -63,6 +68,7 @@ void main() {
     vec3 base = u_base;
     float rough = u_rough;
     float metal = u_metal;
+    float ground_fog = 0.0;
     if (u_kind > 0.5) {
         vec2 g = v_world.xz;
         vec2 w1 = fwidth(g);
@@ -73,25 +79,64 @@ void main() {
         vec2 d5 = abs(fract(g5) - 0.5) / max(w5, vec2(1e-5));
         float major = 1.0 - min(min(d5.x, d5.y), 1.0);
         float dist = length(v_world.xz - u_cam.xz);
-        float fade = 1.0 - smoothstep(8.0, 42.0, dist);
-        base = vec3(0.026, 0.029, 0.035);
-        base = mix(base, vec3(0.10, 0.11, 0.13), minor * 0.30 * fade);
-        base = mix(base, vec3(0.24, 0.26, 0.30), major * 0.65 * fade);
+        float fade = 1.0 - smoothstep(5.0, 26.0, dist);
+        base = vec3(0.016, 0.018, 0.023);
+        base = mix(base, vec3(0.055, 0.061, 0.074), minor * 0.34 * fade);
+        base = mix(base, vec3(0.105, 0.115, 0.140), major * 0.70 * fade);
+        ground_fog = smoothstep(7.0, 46.0, dist);
         rough = 0.7;
         metal = 0.0;
     }
+    // Key: warm, hard shadow, so every surface has a lit side and a dark one.
     vec3 l = normalize(vec3(0.35, 0.9, 0.25));
+    vec3 key_col = vec3(1.00, 0.96, 0.89) * 1.15;
+    // Fill: cool, from the opposite side, no shadow, low.
+    vec3 fl = normalize(vec3(-0.62, 0.28, -0.72));
+    vec3 fill_col = vec3(0.42, 0.56, 0.88) * 0.26;
     float ndl = max(dot(n, l), 0.0);
+    float ndf = max(dot(n, fl), 0.0);
     float vis = sun_visibility(v_world, n);
-    vec3 h = normalize(l + v);
-    float spec = pow(max(dot(n, h), 0.0), mix(6.0, 220.0, 1.0 - rough));
-    vec3 f0 = mix(vec3(0.04), base, metal);
-    vec3 col = base * (1.0 - metal) * ndl * 2.6 * vis;
-    col += f0 * spec * 2.2 * vis;
+    vec3 albedo = base * (1.0 - metal);
+    vec3 col = albedo * (key_col * ndl * vis + fill_col * ndf);
+    // Just enough sky to keep the shadow side readable, not enough to flatten it.
     float up = n.y * 0.5 + 0.5;
-    col += base * mix(vec3(0.030, 0.035, 0.045), vec3(0.26, 0.31, 0.42), up);
-    float rim = pow(1.0 - max(dot(n, v), 0.0), 3.5);
-    col += vec3(0.20, 0.30, 0.55) * rim * 0.55;
+    col += albedo * mix(vec3(0.007, 0.009, 0.013), vec3(0.048, 0.062, 0.092), up);
+    vec3 f0 = mix(vec3(0.05), base, metal);
+    vec3 h = normalize(l + v);
+    float spec = pow(max(dot(n, h), 0.0), mix(6.0, 280.0, 1.0 - rough));
+    col += f0 * spec * 4.6 * vis * ndl;
+    vec3 hf = normalize(fl + v);
+    col += f0 * pow(max(dot(n, hf), 0.0), 48.0) * 0.30 * ndf;
+    // Kicker: a point light close to the scene. A directional light alone
+    // gives every face of a cube one flat tone, which is what made the
+    // primitives read as coloured paper; falloff across a face gives form.
+    vec3 kp = vec3(3.2, 3.6, 2.6);
+    vec3 kd = kp - v_world;
+    float kd2 = dot(kd, kd);
+    vec3 kl = kd * inversesqrt(max(kd2, 1e-4));
+    float kndl = max(dot(n, kl), 0.0);
+    col += albedo * vec3(1.00, 0.92, 0.82) * kndl * 5.2 / (1.0 + kd2 * 0.55);
+    // Sky reflection: edges pick up the sky, so shapes separate from the
+    // background and glossy presets get a highlight without a probe.
+    vec3 R = reflect(-v, n);
+    float fy = clamp(R.y * 0.5 + 0.5, 0.0, 1.0);
+    vec3 env = mix(vec3(0.040, 0.050, 0.070), vec3(0.230, 0.270, 0.350), fy);
+    float fres = pow(1.0 - max(dot(n, v), 0.0), 4.0);
+    col += env * (0.05 + 0.95 * fres) * mix(1.0, 0.30, rough);
+    // Rim: a bright edge where the surface turns away, so shapes separate
+    // from the sky instead of melting into it.
+    float rim = pow(1.0 - max(dot(n, v), 0.0), 4.0);
+    col += vec3(0.34, 0.46, 0.72) * rim * 0.42;
+    if (ground_fog > 0.0) {
+        // Far ground fades into the horizon colour, so the plane reads as
+        // distance instead of a flat grey field. Warmer toward the sun, so
+        // the haze has a direction instead of being one flat tone.
+        vec2 hz = normalize(vec2(-v.x, -v.z) + vec2(1e-5));
+        float toward_sun = dot(hz, normalize(vec2(-0.55, 0.55))) * 0.5 + 0.5;
+        vec3 fog_col = mix(vec3(0.100, 0.115, 0.150), vec3(0.195, 0.185, 0.175),
+                           toward_sun);
+        col = mix(col, fog_col, ground_fog);
+    }
     frag = vec4(col, 1.0);
 }
 "#;
@@ -147,24 +192,40 @@ vec3 world_at(vec2 uv) {
 }
 // Eight points in a hemisphere around the surface; a point counts as blocked
 // when something is closer along that direction than the sample itself.
-float occlusion(vec3 P, vec3 N) {
+float hash12(vec2 p) {
+    return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453);
+}
+// Twelve golden-angle samples, rotated per pixel so the pattern reads as
+// grain instead of diagonal streaks, and a radius that grows with distance
+// so a far surface does not get a hemisphere bigger than itself.
+float occlusion(vec3 P, vec3 N, float jitter) {
+    float rad = clamp(length(P - u_cam) * 0.030, 0.07, 0.45);
     float occ = 0.0;
-    for (int i = 0; i < 8; ++i) {
-        float a = (float(i) + 0.5) * 0.7853982;
-        float r = 0.30 + 0.70 * fract(float(i) * 0.618034);
-        vec3 dir = normalize(N + vec3(cos(a), 0.0, sin(a)) * 0.9 + vec3(0.0, 0.45, 0.0));
-        vec3 S = P + dir * (0.85 * r);
+    for (int i = 0; i < 12; ++i) {
+        float a = (float(i) + jitter) * 2.39996323;
+        float r = sqrt((float(i) + 0.5) / 12.0);
+        vec3 dir = normalize(N + vec3(cos(a), 0.0, sin(a)) * 0.85 + vec3(0.0, 0.32, 0.0));
+        vec3 S = P + dir * (rad * r);
         vec4 cp = u_vp * vec4(S, 1.0);
         vec2 suv = cp.xy / cp.w * 0.5 + 0.5;
         if (suv.x < 0.002 || suv.x > 0.998 || suv.y < 0.002 || suv.y > 0.998) {
             continue;
         }
         vec3 W = world_at(suv);
-        if (length(P - W) < length(S - P) - 0.05) {
-            occ += 1.0;
+        // Judge the sample against the surface plane instead of raw distance:
+        // a flat face then reads as unoccluded no matter how the depth
+        // reconstruction rounds, which is what turned every surface to grain.
+        vec3 d = P - W;
+        // Two tests: the sample has to be nearer than the point we cast
+        // toward, and it has to sit behind this surface's plane. The plane
+        // test alone darkens the middle of a sphere, because the surface
+        // curves away from its own tangent plane.
+        if (length(d) < length(S - P) * 0.92) {
+            float sink = dot(d, N) / rad;
+            occ += clamp((sink - 0.30) * 1.6, 0.0, 1.0);
         }
     }
-    return clamp(1.0 - occ / 8.0 * u_ao, 0.0, 1.0);
+    return clamp(1.0 - occ / 12.0 * u_ao * 1.75, 0.0, 1.0);
 }
 vec3 to2020(vec3 v) {
     return vec3(
@@ -186,9 +247,13 @@ void main() {
     vec4 far = u_inv_vp * vec4(v_uv * 2.0 - 1.0, 1.0, 1.0);
     vec3 dir = normalize(far.xyz / far.w - u_cam);
     float up = clamp(dir.y * 0.5 + 0.5, 0.0, 1.0);
-    vec3 sky = mix(vec3(0.075, 0.095, 0.125), vec3(0.014, 0.022, 0.048),
-                   smoothstep(0.5, 0.95, up));
-    sky = mix(sky, vec3(0.20, 0.22, 0.26), 1.0 - smoothstep(0.455, 0.50, up));
+    vec3 sky = mix(vec3(0.085, 0.105, 0.140), vec3(0.016, 0.024, 0.052),
+                   smoothstep(0.52, 0.98, up));
+    // Warm haze band right above the horizon, so the ground meets the sky
+    // through a lit edge instead of a grey wall.
+    // Haze reaches full strength exactly at the horizon and fades upward, so
+    // the sky and the fogged ground meet without a visible seam.
+    sky = mix(sky, vec3(0.195, 0.185, 0.175), 1.0 - smoothstep(0.500, 0.640, up));
     float sd = max(dot(dir, u_sun), 0.0);
     sky += vec3(1.5, 1.3, 0.95) * pow(sd, 420.0) * 3.0;
     sky += vec3(0.60, 0.50, 0.38) * pow(sd, 10.0) * 0.09;
@@ -208,12 +273,13 @@ void main() {
             N = -N;
         }
         float fade = clamp(1.0 - length(P - u_cam) / 45.0, 0.0, 1.0);
-        c = mix(c, s.rgb * occlusion(P, N), fade);
+        float ao = occlusion(P, N, hash12(gl_FragCoord.xy));
+        c *= mix(1.0, ao, fade);
     }
     c *= u_exposure;
     float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
     c = mix(vec3(l), c, 1.0 + 0.35 * u_punch * u_sat);
-    c *= 1.0 + 0.15 * u_punch;
+    c *= 1.0 + 0.06 * u_punch;
     c = max(c, 0.0);
     c = to2020(c);
     c = clamp(log2(max(c, vec3(1e-10))), vec3(-12.47393), vec3(4.026069));
@@ -224,6 +290,13 @@ void main() {
         + 0.4298 * x2 + 0.1191 * c - 0.00232;
     c = from2020(c);
     c = max(c, 0.0);
+    // The AgX shoulder pulls colour toward white, which is what turned the
+    // red cube pink. Put the chroma back after the curve, in display values,
+    // where it survives, and keep a touch of contrast.
+    float lum = dot(c, vec3(0.2126, 0.7152, 0.0722));
+    c = mix(vec3(lum), c, 1.60);
+    c = clamp(c, 0.0, 1.0);
+    c = c * c * (3.0 - 2.0 * c) * 0.26 + c * 0.74;
     vec2 d = v_uv - 0.5;
     c *= clamp(1.0 - u_vignette * dot(d, d) * 2.2, 0.0, 1.0);
     // The AgX sigmoid already lands in display values: the shipped Unity
@@ -327,10 +400,10 @@ pub struct Camera {
 impl Camera {
     pub fn new() -> Camera {
         Camera {
-            yaw: 0.7,
-            pitch: 0.42,
-            distance: 9.0,
-            target: Vec3::new(0.0, 0.6, 0.0),
+            yaw: 0.52,
+            pitch: 0.38,
+            distance: 8.2,
+            target: Vec3::new(0.0, 0.80, 0.0),
         }
     }
 
@@ -806,7 +879,7 @@ impl Renderer {
                 eye.y,
                 eye.z,
             );
-            let sun = Vec3::new(0.35, 0.9, 0.25).normalize();
+            let sun = Vec3::new(SUN_DIR[0], SUN_DIR[1], SUN_DIR[2]).normalize();
             gl.uniform_3_f32(
                 gl.get_uniform_location(self.post_prog, "u_sun").as_ref(),
                 sun.x,
@@ -980,8 +1053,13 @@ fn create_target(gl: &glow::Context, width: i32, height: i32) -> Target {
     }
 }
 
+/// Direction toward the sun. Low enough that shadows fall across the ground
+/// instead of hiding under the object that casts them. SCENE_FS carries the
+/// same vector in l_dir(); the two must stay equal.
+pub const SUN_DIR: [f32; 3] = [-0.55, 0.62, 0.55];
+
 fn light_view_proj() -> Mat4 {
-    let dir = Vec3::new(0.35, 0.9, 0.25).normalize();
+    let dir = Vec3::new(SUN_DIR[0], SUN_DIR[1], SUN_DIR[2]).normalize();
     let eye = dir * 30.0;
     Mat4::orthographic_rh_gl(-18.0, 18.0, -18.0, 18.0, 1.0, 70.0)
         * Mat4::look_at_rh(eye, Vec3::ZERO, Vec3::Y)

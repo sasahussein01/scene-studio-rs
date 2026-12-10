@@ -109,10 +109,13 @@ fn pyramid(h: f32) -> (Vec<f32>, Vec<u16>) {
     let mut push = |a: [f32; 3], b: [f32; 3], c: [f32; 3]| {
         let ab = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
         let ac = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+        // ac x ab, not ab x ac: with the base wound this way the other order
+        // points the normal into the solid, and the pyramid then reads as a
+        // flat blue-grey shape lit from inside.
         let mut n = [
-            ab[1] * ac[2] - ab[2] * ac[1],
-            ab[2] * ac[0] - ab[0] * ac[2],
-            ab[0] * ac[1] - ab[1] * ac[0],
+            ac[1] * ab[2] - ac[2] * ab[1],
+            ac[2] * ab[0] - ac[0] * ab[2],
+            ac[0] * ab[1] - ac[1] * ab[0],
         ];
         let len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt().max(1e-6);
         n = [n[0] / len, n[1] / len, n[2] / len];
