@@ -29,7 +29,7 @@ const PROBE_COLOR: [f32; 4] = [0.05, 0.80, 0.30, 1.0];
 const PROBE_MILLIS: u64 = 2200;
 
 /// Drawn in the top bar, so a screenshot names the build.
-const VERSION_TEXT: &str = "0.35.0";
+const VERSION_TEXT: &str = "0.36.0";
 
 const EXPORT_W: i32 = 1920;
 const EXPORT_H: i32 = 1080;
@@ -869,18 +869,39 @@ fn model_hint(app: &AndroidApp) -> String {
         Some(p) => p.display().to_string(),
         None => "/storage/emulated/0/Android/data/com.mostafa.scenestudiorust/files".to_string(),
     };
-    let short = full.replace("/storage/emulated/0/", "");
-    // Split at the last slash so the package name gets a line of its own and
-    // neither line has to shrink to nothing.
-    let (head, tail) = match short.rfind('/') {
-        Some(at) => (short[..at + 1].to_string(), short[at + 1..].to_string()),
-        None => (String::new(), short.clone()),
-    };
-    format!(
-        "NO .OBJ MODELS FOUND\nPUT .OBJ FILES IN\n{}\n{}",
-        head.to_uppercase(),
-        tail.to_uppercase()
-    )
+    let short = full.replace("/storage/emulated/0/", "").to_uppercase();
+    // Three short lines is what fits a phone and what a person actually reads:
+    // what happened, then the folder, wrapped at a slash or a dot so no line
+    // has to shrink to nothing.
+    let mut out = String::from("NO MODELS FOUND");
+    for line in wrap_path(&short, 25) {
+        out.push('\n');
+        out.push_str(&line);
+    }
+    // The folder is not reachable from a phone's file manager, so the way in
+    // has to be said here too, not only in the notes.
+    out.push_str("\nCOPY THEM BY USB CABLE");
+    out
+}
+
+/// Break a path into lines of about `width` characters, at a slash or a dot so
+/// the break never falls in the middle of a name.
+fn wrap_path(text: &str, width: usize) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut line = String::new();
+    let mut since = 0usize;
+    for ch in text.chars() {
+        line.push(ch);
+        since += 1;
+        if since >= width && (ch == '/' || ch == '.') {
+            out.push(std::mem::take(&mut line));
+            since = 0;
+        }
+    }
+    if !line.is_empty() {
+        out.push(line);
+    }
+    out
 }
 
 fn load_scene(app: &AndroidApp) -> Option<Scene> {
@@ -2326,7 +2347,7 @@ pub fn run(app: AndroidApp) {
                                     .iter()
                                     .map(|l| crate::font::width(l, 1.0))
                                     .fold(1.0f32, f32::max);
-                                let tpx = ((w * 0.82) / widest)
+                                let tpx = ((w * 0.76) / widest)
                                     .min((h * 0.020).clamp(3.0, 7.0));
                                 let line_h = 9.0 * tpx;
                                 // A card of its own, above the readout panel:
@@ -2338,9 +2359,9 @@ pub fn run(app: AndroidApp) {
                                 );
                                 push_rect(
                                     &mut verts,
-                                    w * 0.05,
+                                    w * 0.07,
                                     card_y - 14.0,
-                                    w * 0.90,
+                                    w * 0.86,
                                     block + 28.0,
                                     6.0,
                                     [0.03, 0.04, 0.06, 0.90],
