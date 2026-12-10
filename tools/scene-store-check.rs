@@ -127,7 +127,7 @@ fn main() {
         check("no name yet", store.current().is_none(), "a name was recorded on open");
 
         match store.save(NEW, true) {
-            Saved::Done(Some(name)) => check(
+            Saved::Done { name: Some(name), listed: true } => check(
                 "new project named past the kept scene",
                 name == "SCENE 2",
                 &format!("got {}", name),
@@ -180,7 +180,7 @@ fn main() {
         );
 
         match store.save(OLD_EDITED, false) {
-            Saved::Done(Some(name)) => check(
+            Saved::Done { name: Some(name), listed: true } => check(
                 "the old scene is edited under its own name",
                 name == "SCENE 1",
                 &format!("got {}", name),
@@ -212,7 +212,7 @@ fn main() {
         store.take_new_project();
 
         match store.save(NEW, true) {
-            Saved::Done(Some(name)) => check(
+            Saved::Done { name: Some(name), listed: true } => check(
                 "new project takes the next free name",
                 name == "SCENE 2",
                 &format!("got {}", name),
@@ -291,7 +291,7 @@ fn main() {
 
         fs::remove_file(d.join("scenes")).unwrap();
         match store.save(NEW, true) {
-            Saved::Done(Some(name)) => check(
+            Saved::Done { name: Some(name), listed: true } => check(
                 "the retry saves",
                 name == "SCENE 2",
                 &format!("got {}", name),
@@ -327,30 +327,41 @@ fn main() {
         );
     }
 
-    // 7. The home screen side of the same promise: a marker left by a launch
-    //    whose editor never started must not be honoured later.
+    // 7. The home screen side of the same promise. The marker rules themselves
+    //    are run on a JVM by tools/NewProjectMarkerCheck.java, against the
+    //    class the app ships; this checks the wiring that reaches them.
     {
-        println!("\n7. home screen clears a stale marker");
-        let clears = HOME.matches("clearMarker();").count();
+        println!("\n7. home screen wiring for the marker");
+        let created = HOME.matches("new NewProjectMarker(getFilesDir())").count();
         check(
-            "a non-new-project launch clears it",
-            HOME.contains("if (!newProject) {") && HOME.contains("clearMarker();"),
-            "openEditor does not clear the marker",
+            "the marker is created once, on the home screen",
+            created == 1,
+            &format!("{}", created),
         );
         check(
-            "a returning home screen clears it",
-            HOME.contains("protected void onResume()"),
-            "no onResume",
+            "a fresh home screen clears a stale one",
+            HOME.contains("marker.clearStale();"),
+            "onCreate does not clear it",
         );
         check(
-            "and a fresh home screen clears it",
-            HOME.contains("protected void onCreate(Bundle state)"),
-            "no onCreate",
+            "a returning home screen clears one",
+            HOME.matches("marker.clearStale();").count() >= 2,
+            "onResume does not clear it",
         );
         check(
-            "one helper, three callers",
-            clears >= 3,
-            &format!("{} clearMarker() calls", clears),
+            "a pause marks the launch as possibly over",
+            HOME.contains("marker.paused();"),
+            "onPause does not mark it",
+        );
+        check(
+            "new project leaves it, any other launch throws it away",
+            HOME.contains("marker.leave();") && HOME.contains("marker.discard();"),
+            "openEditor does not distinguish the two launches",
+        );
+        check(
+            "a launch that never started takes it back",
+            HOME.matches("marker.discard();").count() >= 2,
+            "the failure path does not take it back",
         );
     }
 
@@ -418,6 +429,45 @@ fn main() {
             "a later save does not copy it again",
             store.keep().is_none(),
             "keep made a copy of content already saved",
+        );
+    }
+
+    // 11. The named copy fails after the working scene was written. The change
+    //     is safe, the list is one save behind, and the next save puts the name
+    //     there once - not a second copy of the scene.
+    {
+        println!("\n11. named copy fails, then catches up");
+        let d = dir("unlisted");
+        put(&d.join("scene.txt"), OLD);
+        put(&d.join("current.txt"), "SCENE 1");
+        put(&d.join("scenes"), "not a directory");
+        let store = Store::new(&d);
+
+        match store.save(OLD_EDITED, false) {
+            Saved::Done { name: Some(name), listed } => {
+                check("the save names the scene", name == "SCENE 1", &format!("got {}", name));
+                check("and says the list is behind", !listed, "listed as written");
+            }
+            other => check("the save is not lost", false, &format!("{:?}", other)),
+        }
+        check(
+            "the change is in the working scene",
+            get(&d.join("scene.txt")) == OLD_EDITED,
+            &format!("{:?}", get(&d.join("scene.txt"))),
+        );
+
+        fs::remove_file(d.join("scenes")).unwrap();
+        match store.save(OLD_EDITED, false) {
+            Saved::Done { name: Some(name), listed: true } => {
+                check("the next save writes the same name", name == "SCENE 1", &format!("got {}", name))
+            }
+            other => check("the next save lists it", false, &format!("{:?}", other)),
+        }
+        check(
+            "the list catches up once, with the newest content",
+            store.files() == vec![String::from("SCENE 1")]
+                && store.read_named("SCENE 1").as_deref() == Some(OLD_EDITED),
+            &format!("{:?} {:?}", store.files(), store.read_named("SCENE 1")),
         );
     }
 

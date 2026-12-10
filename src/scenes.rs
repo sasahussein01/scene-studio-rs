@@ -32,8 +32,11 @@ pub const MARKER: &str = "new_project";
 /// What a save did.
 #[derive(Debug, PartialEq)]
 pub enum Saved {
-    /// Written. `name` is the scene name it belongs to, when there is one.
-    Done(Option<String>),
+    /// Written. `name` is the scene it belongs to, when it has one, and
+    /// `listed` says whether the named copy is on disk - the file the scene
+    /// list is drawn from. A save can land in the working scene and not in the
+    /// list, and then the next save puts the name there.
+    Done { name: Option<String>, listed: bool },
     /// A new project's first save could not make room for itself: the scene
     /// it would have replaced is not safely kept yet, so nothing was written.
     /// Nothing is lost, and the next save tries again.
@@ -148,12 +151,14 @@ impl Store {
         if write_atomic(&self.working_path(), text).is_err() {
             return Saved::Failed;
         }
-        if let Some(name) = &name {
-            // A named copy that fails to write is not a lost scene: the
-            // working scene is already written, and the next save tries again.
-            let _ = self.write_named(name, text);
-        }
-        Saved::Done(name)
+        // A named copy that fails to write is not a lost scene: the working
+        // scene is already written, and the next save writes the same name
+        // again, so the list catches up without a second copy.
+        let listed = match &name {
+            Some(name) => self.write_named(name, text),
+            None => true,
+        };
+        Saved::Done { name, listed }
     }
 
     /// Keeps what the new project is about to replace, then gives the new one

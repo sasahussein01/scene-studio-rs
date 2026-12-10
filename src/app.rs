@@ -988,6 +988,12 @@ static SAVED_AS: Mutex<Option<String>> = Mutex::new(None);
 /// Set when a save was held back because the scene it would replace could not
 /// be kept, so the loop can say so instead of losing it quietly.
 static SAVE_HELD: AtomicBool = AtomicBool::new(false);
+/// Set when a save reached the working scene but not its named copy, so the
+/// scene list is one save behind until the next one puts the name there.
+static SAVE_UNLISTED: AtomicBool = AtomicBool::new(false);
+/// Whether the scene list is behind for that reason, so the next save that
+/// lands in the list can say so to the loop.
+static LIST_STALE: AtomicBool = AtomicBool::new(false);
 
 fn save_scene(app: &AndroidApp, scene: &Scene) {
     let dir = match app.internal_data_path() {
@@ -996,9 +1002,17 @@ fn save_scene(app: &AndroidApp, scene: &Scene) {
     };
     let pending = NEW_PROJECT_PENDING.load(Ordering::SeqCst);
     match scenes::Store::new(dir).save(&scene_text(scene), pending) {
-        scenes::Saved::Done(name) => {
+        scenes::Saved::Done { name, listed } => {
             if pending {
                 NEW_PROJECT_PENDING.store(false, Ordering::SeqCst);
+            }
+            if !listed {
+                // The change is in the working scene, so nothing is lost; only
+                // the named copy is behind, and the next save writes the same
+                // name again.
+                LIST_STALE.store(true, Ordering::SeqCst);
+                SAVE_UNLISTED.store(true, Ordering::SeqCst);
+            } else if pending || LIST_STALE.swap(false, Ordering::SeqCst) {
                 if let Some(name) = name {
                     if let Ok(mut slot) = SAVED_AS.lock() {
                         *slot = Some(name);
@@ -1819,6 +1833,12 @@ pub fn run(app: AndroidApp) {
                 current = Some(name);
                 scene_list = scene_files(&app);
             }
+        }
+        if SAVE_UNLISTED.swap(false, Ordering::SeqCst) {
+            note = Some((
+                Instant::now(),
+                String::from("SAVED, BUT THE SCENE LIST IS ONE STEP BEHIND\nIT CATCHES UP ON THE NEXT CHANGE"),
+            ));
         }
         if SAVE_HELD.swap(false, Ordering::SeqCst) {
             note = Some((

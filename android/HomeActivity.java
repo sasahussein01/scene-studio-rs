@@ -57,27 +57,20 @@ public class HomeActivity extends Activity {
      */
     private static final String SCENE_FILE = "scene.txt";
 
-    /**
-     * Dropped in the app's own directory before the editor is started, so the
-     * editor opens empty. A file rather than an intent extra because the editor
-     * is android.app.NativeActivity: there is no Java activity of ours in the
-     * process to read an intent.
-     */
-    private static final String NEW_PROJECT = "new_project";
-
     private LinearLayout column;
     private View open;
     private float dp;
+    private NewProjectMarker marker;
 
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
         dp = getResources().getDisplayMetrics().density;
-        // A marker that is still here was left by a launch that never reached
-        // the editor's own startup, so it is stale by definition: the tap it
-        // belongs to is long gone, and honouring it would start an empty
-        // project on a launch that did not ask for one.
-        clearMarker();
+        // A marker left by an earlier process is a tap whose editor never
+        // reached its startup: honouring it would start an empty project on a
+        // launch that did not ask for one.
+        marker = new NewProjectMarker(getFilesDir());
+        marker.clearStale();
         Window window = getWindow();
         window.setBackgroundDrawableResource(android.R.color.black);
         window.setStatusBarColor(BLACK);
@@ -93,12 +86,24 @@ public class HomeActivity extends Activity {
     }
 
     @Override
+    protected void onPause() {
+        super.onPause();
+        // The editor may be starting: from here a marker this screen left can
+        // be one the editor never read.
+        if (marker != null) {
+            marker.paused();
+        }
+    }
+
+    @Override
     protected void onResume() {
         super.onResume();
         // Coming back from the editor: a scene may exist now that did not. A
-        // marker still here means the editor finished without ever acting on
-        // the tap, so it is cleared before anything else can read it.
-        clearMarker();
+        // marker still here after that round trip is one the editor never
+        // acted on, so it goes before anything else can read it.
+        if (marker != null) {
+            marker.clearStale();
+        }
         if (open != null) {
             open.setVisibility(hasScene() ? View.VISIBLE : View.GONE);
         }
@@ -221,36 +226,23 @@ public class HomeActivity extends Activity {
     }
 
     /**
-     * Starts the editor. New Project leaves a marker behind and takes it away
-     * again if the editor will not start, so a launch that fails cannot change
-     * what the next launch does. Any other launch clears the marker first: the
-     * marker means "the tap that started this launch was New Project", and it
-     * must never be read by a launch that was not.
+     * Starts the editor. New Project leaves a marker for the launch that
+     * follows and takes it back if that launch never starts, so a launch that
+     * fails cannot change what the next launch does. Any other launch throws
+     * the marker away first: it means "the tap that started this launch was
+     * New Project", and a launch that was not must never read it.
      */
     private void openEditor(boolean newProject) {
-        File marker = new File(getFilesDir(), NEW_PROJECT);
-        boolean marked = false;
-        if (!newProject) {
-            clearMarker();
+        if (newProject) {
+            marker.leave();
+        } else {
+            marker.discard();
         }
         try {
-            if (newProject && !marker.exists()) {
-                marked = marker.createNewFile();
-            }
             startActivity(new Intent(this, NativeActivity.class));
         } catch (Throwable t) {
-            if (marked && !marker.delete()) {
-                Log.e(TAG, "could not clear the new project marker");
-            }
+            marker.discard();
             Log.e(TAG, "the editor would not start", t);
-        }
-    }
-
-    /** Takes the new project marker away, whoever left it. */
-    private void clearMarker() {
-        File marker = new File(getFilesDir(), NEW_PROJECT);
-        if (marker.exists() && !marker.delete()) {
-            Log.e(TAG, "could not clear the new project marker");
         }
     }
 
