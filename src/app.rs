@@ -29,7 +29,7 @@ const PROBE_COLOR: [f32; 4] = [0.05, 0.80, 0.30, 1.0];
 const PROBE_MILLIS: u64 = 2200;
 
 /// Drawn in the top bar, so a screenshot names the build.
-const VERSION_TEXT: &str = "0.37.0";
+const VERSION_TEXT: &str = "0.38.0";
 
 const EXPORT_W: i32 = 1920;
 const EXPORT_H: i32 = 1080;
@@ -191,6 +191,11 @@ struct Button {
     /// Shape used for the button's own background; negative means the button
     /// draws no background and only its icon and label show.
     bg: f32,
+    /// Pixel size of the label's glyphs; zero falls back to the height rule.
+    /// Set per group so words in the same row are the same size.
+    lpx: f32,
+    /// Centre the label in the button instead of sitting it under an icon.
+    mid: bool,
 }
 
 enum ExportState {
@@ -261,6 +266,9 @@ fn build_buttons(width: f32, height: f32) -> Vec<Button> {
     let total = size * 4.0 + wide + gap * 4.0;
     let x0 = (width - total) * 0.5;
     let y = height - size - pad;
+    // One caption size for the whole action row, so a five-letter word does
+    // not come out smaller than a three-letter one beside it.
+    let bar_lpx = ((size * 0.80) / 29.0).clamp(2.6, 8.0);
     let mut out = Vec::new();
     let squares = [
         (Action::AddCube, "ADD", 2.0, [0.13, 0.15, 0.19, 0.94], [0.92, 0.94, 0.98, 1.0]),
@@ -280,6 +288,8 @@ fn build_buttons(width: f32, height: f32) -> Vec<Button> {
             tint,
             icon,
             bg: 0.0,
+            lpx: bar_lpx,
+            mid: false,
         });
     }
     out.push(Button {
@@ -293,11 +303,12 @@ fn build_buttons(width: f32, height: f32) -> Vec<Button> {
         tint: [0.90, 0.42, 0.16, 0.96],
         icon: [1.0, 0.97, 1.0 - 0.03, 1.0],
         bg: 0.0,
+        lpx: bar_lpx,
+        mid: false,
     });
-    // Second row, above the toolbar: the two camera keys the export flies
-    // between. Smaller, but still a comfortable target.
+    // Above the toolbar: the keys that change what the scene is made of, plus
+    // the camera keys the export flies between. They share the toolbar's width.
     let key = size * 0.62;
-    let key_y = y - key - gap * 0.8;
     let keys = [
         (Action::Shape, "SHAPE"),
         (Action::Material, "MAT"),
@@ -308,37 +319,56 @@ fn build_buttons(width: f32, height: f32) -> Vec<Button> {
         (Action::KeyA, "KEY A"),
         (Action::KeyB, "KEY B"),
     ];
-    // One continuous bar behind them, so the row reads as a toolbar and not
-    // as five loose chips.
-    // The bar spans the same width as the bottom row and the five keys share
-    // it evenly, so the two rows line up as one toolbar.
+    // Two rows of four. Eight keys in one row left each label about a third of
+    // the width it needed, and a caption nobody can read is decoration: these
+    // are the words that explain the control above them, so they get the room.
+    let per_row = 4usize;
     let bar_w = total;
-    let kw = (bar_w - gap * (keys.len() as f32 - 1.0)) / keys.len() as f32;
-    out.push(Button {
-        x: x0,
-        y: key_y,
-        w: bar_w,
-        h: key,
-        action: Action::None,
-        label: "",
-        shape: 0.0,
-        tint: [0.09, 0.11, 0.15, 0.92],
-        icon: [0.0; 4],
-        bg: 0.0,
-    });
-    for (i, (action, label)) in keys.into_iter().enumerate() {
+    let kw = (bar_w - gap * (per_row as f32 - 1.0)) / per_row as f32;
+    // The caption sets the height: a key is as tall as a five-letter word
+    // across it plus the same air the action row gives its label, so the two
+    // rows cost only what the words need.
+    let key_lpx = ((kw * 0.74) / 29.0).clamp(3.0, 8.0);
+    // A card is drawn a little inside its rect, so the row has to be taller
+    // than the caption by more than it looks.
+    let krow = 12.0 * key_lpx;
+    let key_y = y - krow - gap * 0.8;
+    let row_gap = gap * 0.55;
+    for row in 0..2usize {
+        let row_y = key_y - row as f32 * (krow + row_gap);
+        // One continuous bar behind each row, so the pair reads as a toolbar
+        // and not as eight loose chips.
         out.push(Button {
-            x: x0 + (kw + gap) * i as f32,
-            y: key_y,
-            w: kw,
-            h: key,
-            action,
-            label,
-            shape: 4.0,
+            x: x0,
+            y: row_y,
+            w: bar_w,
+            h: krow,
+            action: Action::None,
+            label: "",
+            shape: 0.0,
             tint: [0.09, 0.11, 0.15, 0.92],
-            icon: [0.55, 0.80, 0.95, 1.0],
-            bg: -1.0,
+            icon: [0.0; 4],
+            bg: 0.0,
+            lpx: 0.0,
+            mid: false,
         });
+        for i in 0..per_row {
+            let (action, label) = keys[row * per_row + i];
+            out.push(Button {
+                x: x0 + (kw + gap) * i as f32,
+                y: row_y,
+                w: kw,
+                h: krow,
+                action,
+                label,
+                shape: 4.0,
+                tint: [0.20, 0.22, 0.29, 0.98],
+                icon: [0.55, 0.80, 0.95, 1.0],
+                bg: 0.0,
+                lpx: key_lpx,
+                mid: true,
+            });
+        }
     }
     // Export options, top right under the version: the shape of the frame and
     // how long the video runs.
@@ -359,6 +389,10 @@ fn build_buttons(width: f32, height: f32) -> Vec<Button> {
             tint: [0.09, 0.11, 0.15, 0.92],
             icon: [0.0; 4],
             bg: 0.0,
+            // A chip carries a value above its caption, so its caption stays
+            // under the value rather than growing into it.
+            lpx: (key * 0.030).clamp(2.4, 5.0),
+            mid: false,
         });
     }
     // The scene list: one chip under the export options.
@@ -373,6 +407,8 @@ fn build_buttons(width: f32, height: f32) -> Vec<Button> {
         tint: [0.09, 0.11, 0.15, 0.92],
         icon: [0.0; 4],
         bg: 0.0,
+        lpx: (key * 0.82 * 0.034).clamp(2.4, 6.0),
+        mid: false,
     });
     // Models read from files, under the scene list: one tap adds one to the
     // scene, and tapping again adds the next file.
@@ -387,23 +423,9 @@ fn build_buttons(width: f32, height: f32) -> Vec<Button> {
         tint: [0.09, 0.11, 0.15, 0.92],
         icon: [0.0; 4],
         bg: 0.0,
+        lpx: (key * 0.82 * 0.034).clamp(2.4, 6.0),
+        mid: false,
     });
-    // Hairlines between the keys, drawn after the bar.
-    let dw = (key * 0.035).max(2.0);
-    for i in 1..keys.len() {
-        out.push(Button {
-            x: x0 + (kw + gap) * i as f32 - gap * 0.5 - dw * 0.5,
-            y: key_y + key * 0.20,
-            w: dw,
-            h: key * 0.60,
-            action: Action::None,
-            label: "",
-            shape: 0.0,
-            tint: [1.0, 1.0, 1.0, 0.13],
-            icon: [0.0; 4],
-            bg: 6.0,
-        });
-    }
     out
 }
 
@@ -2323,17 +2345,27 @@ pub fn run(app: AndroidApp) {
                                 shape,
                                 icon,
                             );
-                            // Eight keys share the row, so the label is a
-                            // touch smaller and keeps air around it.
-                            let lpx = (b.h * 0.024).clamp(2.2, 6.0);
+                            // The label is the caption for its control, and
+                            // it is sized by its group so a row of words reads
+                            // as one row.
+                            let lpx = if b.lpx > 0.0 {
+                                b.lpx
+                            } else {
+                                (b.h * 0.024).clamp(2.2, 6.0)
+                            };
                             let lw = crate::font::width(b.label, lpx);
+                            let ly = if b.mid {
+                                b.y + (b.h - 7.0 * lpx) * 0.5
+                            } else {
+                                b.y + b.h - 7.0 * lpx - b.h * 0.10
+                            };
                             push_text(
                                 &mut verts,
                                 b.label,
                                 b.x + (b.w - lw) * 0.5,
-                                b.y + b.h - 7.0 * lpx - b.h * 0.10,
+                                ly,
                                 lpx,
-                                [0.90, 0.92, 0.97, 0.95],
+                                [0.97, 0.98, 1.0, 0.99],
                             );
                         }
                         if let Some((at, note)) = &still_note {
