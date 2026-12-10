@@ -122,7 +122,11 @@ jobs:
           set -euo pipefail
           SHA=$(cut -d' ' -f1 SHA256.txt)
           cp scenestudio.apk "scenestudio-$VERSION.apk"
-          NOTES=$(printf 'Scene Studio RS %s, versionCode %s, commit %s\nsha256 %s\n\nUndo. Every edit (add, colour, shape, material, delete) snapshots the scene first and UNDO in the second toolbar row steps back, up to twenty-four steps, saving as it goes. So a mistake costs one tap instead of the whole scene.' "$VERSION" "${{ github.run_number }}" "${{ github.sha }}" "$SHA")
+          {
+            printf 'Scene Studio RS %s, versionCode %s, commit %s\nsha256 %s\n\n' "$VERSION" "${{ github.run_number }}" "${{ github.sha }}" "$SHA"
+            cat .github/release-notes.md
+          } > NOTES.txt
+          NOTES=$(cat NOTES.txt)
           gh release view "v$VERSION" >/dev/null 2>&1 || \
             gh release create "v$VERSION" --title "Scene Studio RS $VERSION" --prerelease --notes "$NOTES"
           gh release upload "v$VERSION" "scenestudio-$VERSION.apk" SHA256.txt --clobber

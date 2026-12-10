@@ -83,13 +83,13 @@ void main() {
         base = vec3(0.016, 0.018, 0.023);
         base = mix(base, vec3(0.055, 0.061, 0.074), minor * 0.34 * fade);
         base = mix(base, vec3(0.105, 0.115, 0.140), major * 0.70 * fade);
-        ground_fog = smoothstep(7.0, 46.0, dist);
+        ground_fog = smoothstep(6.0, 38.0, dist);
         rough = 0.7;
         metal = 0.0;
     }
     // Key: warm, hard shadow, so every surface has a lit side and a dark one.
     vec3 l = normalize(vec3(0.35, 0.9, 0.25));
-    vec3 key_col = vec3(1.00, 0.96, 0.89) * 1.15;
+    vec3 key_col = vec3(1.00, 0.99, 0.96) * 1.15;
     // Fill: cool, from the opposite side, no shadow, low.
     vec3 fl = normalize(vec3(-0.62, 0.28, -0.72));
     vec3 fill_col = vec3(0.42, 0.56, 0.88) * 0.26;
@@ -115,29 +115,25 @@ void main() {
     float kd2 = dot(kd, kd);
     vec3 kl = kd * inversesqrt(max(kd2, 1e-4));
     float kndl = max(dot(n, kl), 0.0);
-    col += albedo * vec3(1.00, 0.92, 0.82) * kndl * 5.2 / (1.0 + kd2 * 0.55);
+    col += albedo * vec3(1.00, 0.97, 0.92) * kndl * 5.2 / (1.0 + kd2 * 0.55);
     // Sky reflection: edges pick up the sky, so shapes separate from the
     // background and glossy presets get a highlight without a probe.
     vec3 R = reflect(-v, n);
     float fy = clamp(R.y * 0.5 + 0.5, 0.0, 1.0);
     vec3 env = mix(vec3(0.040, 0.050, 0.070), vec3(0.230, 0.270, 0.350), fy);
     float fres = pow(1.0 - max(dot(n, v), 0.0), 4.0);
-    col += env * (0.05 + 0.95 * fres) * mix(1.0, 0.30, rough);
+    // Metals take their colour from what they reflect, so the sky term is
+    // tinted by the base colour: without this a metal preset reads as a
+    // black hole in the frame.
+    col += env * mix(vec3(1.0), base * 2.6, metal) * (0.05 + 0.95 * fres) * mix(1.0, 0.30, rough);
     // Rim: a bright edge where the surface turns away, so shapes separate
     // from the sky instead of melting into it.
     float rim = pow(1.0 - max(dot(n, v), 0.0), 4.0);
     col += vec3(0.34, 0.46, 0.72) * rim * 0.42;
-    if (ground_fog > 0.0) {
-        // Far ground fades into the horizon colour, so the plane reads as
-        // distance instead of a flat grey field. Warmer toward the sun, so
-        // the haze has a direction instead of being one flat tone.
-        vec2 hz = normalize(vec2(-v.x, -v.z) + vec2(1e-5));
-        float toward_sun = dot(hz, normalize(vec2(-0.55, 0.55))) * 0.5 + 0.5;
-        vec3 fog_col = mix(vec3(0.100, 0.115, 0.150), vec3(0.195, 0.185, 0.175),
-                           toward_sun);
-        col = mix(col, fog_col, ground_fog);
-    }
-    frag = vec4(col, 1.0);
+    // Far ground fades out rather than to a fog colour: the post pass draws
+    // the backdrop through it, so the plane meets the sky with no seam and
+    // no second colour to keep in sync.
+    frag = vec4(col, 1.0 - ground_fog);
 }
 "#;
 
@@ -199,7 +195,7 @@ float hash12(vec2 p) {
 // grain instead of diagonal streaks, and a radius that grows with distance
 // so a far surface does not get a hemisphere bigger than itself.
 float occlusion(vec3 P, vec3 N, float jitter) {
-    float rad = clamp(length(P - u_cam) * 0.030, 0.07, 0.45);
+    float rad = clamp(length(P - u_cam) * 0.042, 0.09, 0.60);
     float occ = 0.0;
     for (int i = 0; i < 12; ++i) {
         float a = (float(i) + jitter) * 2.39996323;
@@ -225,7 +221,7 @@ float occlusion(vec3 P, vec3 N, float jitter) {
             occ += clamp((sink - 0.30) * 1.6, 0.0, 1.0);
         }
     }
-    return clamp(1.0 - occ / 12.0 * u_ao * 1.75, 0.0, 1.0);
+    return clamp(1.0 - occ / 12.0 * u_ao * 2.1, 0.0, 1.0);
 }
 vec3 to2020(vec3 v) {
     return vec3(
@@ -241,23 +237,10 @@ vec3 from2020(vec3 v) {
 }
 void main() {
     vec4 s = texture(u_scene, v_uv);
-    // Sky behind everything: a view-ray gradient with a sun and a horizon
-    // band, so the scene sits in a world instead of a black void. The scene
-    // pass clears alpha to zero, so its alpha is a coverage mask.
-    vec4 far = u_inv_vp * vec4(v_uv * 2.0 - 1.0, 1.0, 1.0);
-    vec3 dir = normalize(far.xyz / far.w - u_cam);
-    float up = clamp(dir.y * 0.5 + 0.5, 0.0, 1.0);
-    vec3 sky = mix(vec3(0.085, 0.105, 0.140), vec3(0.016, 0.024, 0.052),
-                   smoothstep(0.52, 0.98, up));
-    // Warm haze band right above the horizon, so the ground meets the sky
-    // through a lit edge instead of a grey wall.
-    // Haze reaches full strength exactly at the horizon and fades upward, so
-    // the sky and the fogged ground meet without a visible seam.
-    sky = mix(sky, vec3(0.195, 0.185, 0.175), 1.0 - smoothstep(0.500, 0.640, up));
-    float sd = max(dot(dir, u_sun), 0.0);
-    sky += vec3(1.5, 1.3, 0.95) * pow(sd, 420.0) * 3.0;
-    sky += vec3(0.60, 0.50, 0.38) * pow(sd, 10.0) * 0.09;
-    vec3 c = mix(sky, s.rgb, clamp(s.a, 0.0, 1.0));
+    // The scene pass clears alpha to zero and the ground fades its own alpha
+    // out with distance, so alpha is a coverage mask the backdrop is drawn
+    // through.
+    vec3 c = s.rgb;
     // Cheap bloom: eight taps around the pixel, only what is above white.
     vec3 glow = vec3(0.0);
     for (int i = 0; i < 8; ++i) {
@@ -297,6 +280,17 @@ void main() {
     c = mix(vec3(lum), c, 1.60);
     c = clamp(c, 0.0, 1.0);
     c = c * c * (3.0 - 2.0 * c) * 0.26 + c * 0.74;
+    // Backdrop, in display values after the grade, so it reads as the tone it
+    // is written as: a studio wall, dark at the zenith and lighter at the
+    // horizon, with a soft glow where the sun sits.
+    vec4 far = u_inv_vp * vec4(v_uv * 2.0 - 1.0, 1.0, 1.0);
+    vec3 vdir = normalize(far.xyz / far.w - u_cam);
+    float vup = clamp(vdir.y * 0.5 + 0.5, 0.0, 1.0);
+    vec3 backdrop = mix(vec3(0.340, 0.355, 0.385), vec3(0.105, 0.115, 0.140),
+                        smoothstep(0.500, 1.000, vup));
+    float sd = max(dot(vdir, u_sun), 0.0);
+    backdrop += vec3(0.55, 0.46, 0.34) * pow(sd, 14.0) * 0.10;
+    c = mix(backdrop, c, clamp(s.a, 0.0, 1.0));
     vec2 d = v_uv - 0.5;
     c *= clamp(1.0 - u_vignette * dot(d, d) * 2.2, 0.0, 1.0);
     // The AgX sigmoid already lands in display values: the shipped Unity
@@ -402,7 +396,7 @@ impl Camera {
         Camera {
             yaw: 0.52,
             pitch: 0.38,
-            distance: 8.2,
+            distance: 10.4,
             target: Vec3::new(0.0, 0.80, 0.0),
         }
     }

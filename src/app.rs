@@ -36,16 +36,17 @@ const EXPORT_H: i32 = 1080;
 const EXPORT_FPS: i32 = 30;
 const EXPORT_SECONDS: i32 = 10;
 
-// Deeper than the first pass: the tone map compresses the top of the range
-// and pulls pale colours toward white, so an already-light red arrived on
-// screen as pink. These stay saturated through the curve.
+// Material tones rather than crayon colours: the opening frame should look
+// like a still life under a studio light, not a set of children's blocks.
+// One saturated accent, used once, does the work five bright colours were
+// failing to do. The colour control is still there for him to use.
 const PALETTE: [[f32; 3]; 6] = [
-    [0.62, 0.14, 0.10],
-    [0.12, 0.32, 0.62],
-    [0.16, 0.48, 0.24],
-    [0.72, 0.50, 0.10],
-    [0.42, 0.18, 0.62],
-    [0.80, 0.80, 0.82],
+    [0.330, 0.335, 0.345], // grey concrete
+    [0.20, 0.135, 0.105], // dark clay
+    [0.480, 0.495, 0.520], // brushed steel
+    [0.62, 0.145, 0.105], // the one accent
+    [0.460, 0.462, 0.470], // pale stone
+    [0.15, 0.165, 0.195], // deep slate
 ];
 
 struct Scene {
@@ -74,25 +75,27 @@ impl Scene {
         let mut scene = Scene::empty();
         // Tighter than a wide arc: a 9:16 phone frame is narrow, so a
         // spread-out scene either clips or shrinks. This fits with margin.
-        // Clustered in depth rather than spread across the width: a 9:16
-        // phone frame is narrow, and five primitives side by side either
-        // clip or shrink to nothing. Overlapping them reads as a group.
+        // A still life with air between the pieces: one clearly in front, the
+        // rest stepping back, none of them touching. A 9:16 frame is narrow,
+        // so the spacing is in depth as much as across.
         let layout = [
-            (-0.85, 0.55, 0.55),
-            (0.05, 0.95, -0.35),
-            (0.95, 0.72, -0.15),
-            (-0.35, 0.50, 1.15),
-            (0.80, 1.40, -1.15),
+            (-1.55, 0.60, 0.10),  // concrete cube, left
+            (-0.45, 1.00, -0.95), // clay sphere, centre back, raised
+            (0.75, 0.60, 0.00),   // steel cylinder, right
+            (1.55, 0.72, -1.40),  // accent pyramid, far right
+            (-0.30, 0.55, 1.35),  // stone cube, in front
         ];
         for (x, y, z) in layout {
             let c = PALETTE[scene.next_color % PALETTE.len()];
             scene.next_color += 1;
+            // Shape and material preset together, so the opening frame shows
+            // matte, metal and polished surfaces next to each other.
             let shape = match scene.cubes.len() {
-                0 => crate::shapes::SHAPE_CUBE,
-                1 => crate::shapes::SHAPE_SPHERE,
-                2 => crate::shapes::SHAPE_PYRAMID,
-                3 => crate::shapes::SHAPE_CYLINDER,
-                _ => crate::shapes::SHAPE_CUBE,
+                0 => crate::shapes::pack(crate::shapes::SHAPE_CUBE, 0),
+                1 => crate::shapes::pack(crate::shapes::SHAPE_SPHERE, 0),
+                2 => crate::shapes::pack(crate::shapes::SHAPE_CYLINDER, 2),
+                3 => crate::shapes::pack(crate::shapes::SHAPE_PYRAMID, 0),
+                _ => crate::shapes::pack(crate::shapes::SHAPE_CUBE, 3),
             };
             scene
                 .cubes
