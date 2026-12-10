@@ -29,7 +29,7 @@ const PROBE_COLOR: [f32; 4] = [0.05, 0.80, 0.30, 1.0];
 const PROBE_MILLIS: u64 = 2200;
 
 /// Drawn in the top bar, so a screenshot names the build.
-const VERSION_TEXT: &str = "0.34.0";
+const VERSION_TEXT: &str = "0.35.0";
 
 const EXPORT_W: i32 = 1920;
 const EXPORT_H: i32 = 1080;
@@ -861,6 +861,28 @@ fn load_models(app: &AndroidApp) -> Vec<(String, Vec<f32>, Vec<u16>)> {
     out
 }
 
+/// What to say when there is no model to add. The folder is the only place
+/// the app reads models from, so the message names it exactly rather than
+/// telling him to look somewhere.
+fn model_hint(app: &AndroidApp) -> String {
+    let full = match models_dir(app) {
+        Some(p) => p.display().to_string(),
+        None => "/storage/emulated/0/Android/data/com.mostafa.scenestudiorust/files".to_string(),
+    };
+    let short = full.replace("/storage/emulated/0/", "");
+    // Split at the last slash so the package name gets a line of its own and
+    // neither line has to shrink to nothing.
+    let (head, tail) = match short.rfind('/') {
+        Some(at) => (short[..at + 1].to_string(), short[at + 1..].to_string()),
+        None => (String::new(), short.clone()),
+    };
+    format!(
+        "NO .OBJ MODELS FOUND\nPUT .OBJ FILES IN\n{}\n{}",
+        head.to_uppercase(),
+        tail.to_uppercase()
+    )
+}
+
 fn load_scene(app: &AndroidApp) -> Option<Scene> {
     let path = scene_path(app)?;
     let text = std::fs::read_to_string(&path).ok()?;
@@ -1513,7 +1535,7 @@ pub fn run(app: AndroidApp) {
                                                 if models.is_empty() {
                                                     still_note = Some((
                                                         Instant::now(),
-                                                        "NO .OBJ FILES IN THE APP FOLDER".to_string(),
+                                                        model_hint(&app),
                                                     ));
                                                     trace::line("import: no model files found");
                                                 } else {
@@ -2294,21 +2316,47 @@ pub fn run(app: AndroidApp) {
                             );
                         }
                         if let Some((at, note)) = &still_note {
-                            if at.elapsed() < Duration::from_secs(4) {
-                                let tpx = (h * 0.020).clamp(3.0, 7.0);
-                                let tw = crate::font::width(note, tpx);
-                                let base_y = match buttons.first() {
-                                    Some(b) => b.y - 9.0 * tpx - 18.0,
-                                    None => h * 0.18,
-                                };
-                                push_text(
-                                    &mut verts,
-                                    note,
-                                    (w - tw) * 0.5,
-                                    base_y,
-                                    tpx,
-                                    [0.72, 0.95, 0.78, 0.95],
+                            if at.elapsed() < Duration::from_secs(9) {
+                                // A note can be several lines: a path to put
+                                // files in does not fit on one, and shrinking
+                                // it to fit would make it unreadable. Sized
+                                // from the longest line instead.
+                                let lines: Vec<&str> = note.split('\n').collect();
+                                let widest = lines
+                                    .iter()
+                                    .map(|l| crate::font::width(l, 1.0))
+                                    .fold(1.0f32, f32::max);
+                                let tpx = ((w * 0.82) / widest)
+                                    .min((h * 0.020).clamp(3.0, 7.0));
+                                let line_h = 9.0 * tpx;
+                                // A card of its own, above the readout panel:
+                                // a note laid over the numbers or the keys is
+                                // unreadable exactly when it matters.
+                                let block = line_h * lines.len() as f32;
+                                let card_y = (h * 0.60).min(
+                                    h - block - h * 0.30,
                                 );
+                                push_rect(
+                                    &mut verts,
+                                    w * 0.05,
+                                    card_y - 14.0,
+                                    w * 0.90,
+                                    block + 28.0,
+                                    6.0,
+                                    [0.03, 0.04, 0.06, 0.90],
+                                );
+                                let base_y = card_y;
+                                for (i, l) in lines.iter().enumerate() {
+                                    let tw = crate::font::width(l, tpx);
+                                    push_text(
+                                        &mut verts,
+                                        l,
+                                        (w - tw) * 0.5,
+                                        base_y + line_h * i as f32,
+                                        tpx,
+                                        [0.72, 0.95, 0.78, 0.95],
+                                    );
+                                }
                             }
                         }
                         if hint {
