@@ -1,11 +1,13 @@
-The sun has a warmth slider now, next to the dial: cool at the left end, amber
-at the right. It relights the scene the same way the dial does and it is saved
-with the scene, so a scene reopens with the light and the mood you left it in.
+Two more shapes: a cone and a torus. SHAPE now cycles cube, sphere, pyramid,
+cylinder, cone, torus, and ADD drops in whatever shape is current.
 
-Also in from the last build: REDO, and DUP which copies the selected object and
-puts the copy beside it, a step nearer, ready to move.
+The scene file grew a bit to name six shapes instead of four. Scenes saved by an
+earlier build still open with the right shapes and materials: the old packing is
+converted when the file loads, and the app writes the new one from then on.
+
+Also in: the sun warmth slider next to the dial, REDO, and DUP.
 
 Everything else is unchanged: move, turn and size any object with one and two
 fingers, the STILL PNG into the gallery, sharp fitted shadows, the studio palette
-and backdrop, the one-piece toolbar, shapes, material presets, colour, delete,
-camera keys, save and load, undo, and the 10 second video export.
+and backdrop, the one-piece toolbar, material presets, colour, delete, camera
+keys, save and load, undo, and the 10 second video export.

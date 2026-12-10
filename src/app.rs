@@ -29,7 +29,7 @@ const PROBE_COLOR: [f32; 4] = [0.05, 0.80, 0.30, 1.0];
 const PROBE_MILLIS: u64 = 2200;
 
 /// Drawn in the top bar, so a screenshot names the build.
-const VERSION_TEXT: &str = "0.22.0";
+const VERSION_TEXT: &str = "0.23.0";
 
 const EXPORT_W: i32 = 1920;
 const EXPORT_H: i32 = 1080;
@@ -526,7 +526,7 @@ fn save_scene(app: &AndroidApp, scene: &Scene) {
         Some(p) => p,
         None => return,
     };
-    let mut text = String::from("scenestudio 1\n");
+    let mut text = String::from("scenestudio 2\n");
     for (pos, color, shape, yaw, scale) in &scene.cubes {
         text.push_str(&format!(
             "{:.4} {:.4} {:.4} {:.4} {:.4} {:.4} {} {:.4} {:.4}\n",
@@ -559,10 +559,18 @@ fn load_scene(app: &AndroidApp) -> Option<Scene> {
     let path = scene_path(app)?;
     let text = std::fs::read_to_string(&path).ok()?;
     let mut lines = text.lines();
-    if lines.next()? != "scenestudio 1" {
-        log::warn!("scene file has an unknown header, starting fresh");
-        return None;
-    }
+    let header = lines.next()?;
+    // Version 1 packed four shapes into a byte; version 2 has six. The old
+    // packing is converted on the way in, so a scene from last night still
+    // opens with the right shapes and materials.
+    let old_packing = match header {
+        "scenestudio 2" => false,
+        "scenestudio 1" => true,
+        _ => {
+            log::warn!("scene file has an unknown header, starting fresh");
+            return None;
+        }
+    };
     let mut scene = Scene::empty();
     for line in lines {
         let mut words = line.split_whitespace();
@@ -597,10 +605,15 @@ fn load_scene(app: &AndroidApp) -> Option<Scene> {
             .filter_map(|token| token.parse().ok())
             .collect();
         if nums.len() >= 6 {
-            let shape = if nums.len() >= 7 {
-                nums[6].max(0.0).min(3.0) as u8
+            let packed = if nums.len() >= 7 {
+                nums[6].max(0.0).min(255.0) as u8
             } else {
-                crate::shapes::SHAPE_CUBE
+                crate::shapes::pack(crate::shapes::SHAPE_CUBE, 0)
+            };
+            let shape = if old_packing {
+                crate::shapes::repack_old(packed)
+            } else {
+                packed
             };
             // Older scene files stop at the shape; those primitives load
             // upright at normal size.

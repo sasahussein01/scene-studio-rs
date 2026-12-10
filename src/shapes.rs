@@ -6,7 +6,9 @@ pub const SHAPE_CUBE: u8 = 0;
 pub const SHAPE_SPHERE: u8 = 1;
 pub const SHAPE_PYRAMID: u8 = 2;
 pub const SHAPE_CYLINDER: u8 = 3;
-pub const SHAPE_COUNT: usize = 4;
+pub const SHAPE_CONE: u8 = 4;
+pub const SHAPE_TORUS: u8 = 5;
+pub const SHAPE_COUNT: usize = 6;
 
 /// Half extent of every primitive, used for picking as well as geometry.
 pub const HALF: f32 = 0.6;
@@ -14,15 +16,20 @@ pub const HALF: f32 = 0.6;
 /// Shape in the low two bits, material in the next two, packed into the one
 /// byte the scene keeps per primitive.
 pub fn pack(shape: u8, material: u8) -> u8 {
-    (shape & 0b11) | ((material & 0b11) << 2)
+    (shape & 0b111) | ((material & 0b11) << 3)
 }
 
 pub fn shape_of(packed: u8) -> u8 {
-    packed & 0b11
+    packed & 0b111
 }
 
 pub fn material_of(packed: u8) -> u8 {
-    (packed >> 2) & 0b11
+    (packed >> 3) & 0b11
+}
+
+/// The old packing, for scene files written before the sixth shape.
+pub fn repack_old(packed: u8) -> u8 {
+    pack(packed & 0b11, (packed >> 2) & 0b11)
 }
 
 /// Roughness and metalness for each material preset.
@@ -40,6 +47,8 @@ pub fn geometry(shape: u8) -> (Vec<f32>, Vec<u16>) {
         SHAPE_SPHERE => sphere(0.5, 24, 16),
         SHAPE_PYRAMID => pyramid(0.5),
         SHAPE_CYLINDER => cylinder(0.5, 0.5, 20),
+        SHAPE_CONE => cone(0.5, 0.5, 24),
+        SHAPE_TORUS => torus(0.5, 0.2, 28, 14),
         _ => cube(0.5),
     }
 }
@@ -173,6 +182,65 @@ fn cylinder(r: f32, h: f32, sides: usize) -> (Vec<f32>, Vec<u16>) {
             } else {
                 idx.extend_from_slice(&[centre, i1, i0]);
             }
+        }
+    }
+    (verts, idx)
+}
+
+fn cone(r: f32, h: f32, sides: usize) -> (Vec<f32>, Vec<u16>) {
+    let mut verts = Vec::new();
+    let mut idx: Vec<u16> = Vec::new();
+    for i in 0..sides {
+        let a0 = i as f32 / sides as f32 * std::f32::consts::TAU;
+        let a1 = (i + 1) as f32 / sides as f32 * std::f32::consts::TAU;
+        let base = verts.len() as u16 / 6;
+        for a in [a0, a1] {
+            let (s, c) = a.sin_cos();
+            verts.extend_from_slice(&[c * r, -h, s * r]);
+            let n = [c * 2.0 * h, r, s * 2.0 * h];
+            let len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+            verts.extend_from_slice(&[n[0] / len, n[1] / len, n[2] / len]);
+        }
+        verts.extend_from_slice(&[0.0, h, 0.0]);
+        verts.extend_from_slice(&[0.0, 1.0, 0.0]);
+        idx.extend_from_slice(&[base, base + 1, base + 2]);
+    }
+    for i in 0..sides {
+        let a0 = i as f32 / sides as f32 * std::f32::consts::TAU;
+        let a1 = (i + 1) as f32 / sides as f32 * std::f32::consts::TAU;
+        let base = verts.len() as u16 / 6;
+        verts.extend_from_slice(&[0.0, -h, 0.0]);
+        verts.extend_from_slice(&[0.0, -1.0, 0.0]);
+        for a in [a0, a1] {
+            let (s, c) = a.sin_cos();
+            verts.extend_from_slice(&[c * r, -h, s * r]);
+            verts.extend_from_slice(&[0.0, -1.0, 0.0]);
+        }
+        idx.extend_from_slice(&[base, base + 2, base + 1]);
+    }
+    (verts, idx)
+}
+
+fn torus(big: f32, small: f32, around: usize, through: usize) -> (Vec<f32>, Vec<u16>) {
+    let mut verts = Vec::new();
+    let mut idx: Vec<u16> = Vec::new();
+    for i in 0..=around {
+        let u = i as f32 / around as f32 * std::f32::consts::TAU;
+        for j in 0..=through {
+            let v = j as f32 / through as f32 * std::f32::consts::TAU;
+            let (su, cu) = u.sin_cos();
+            let (sv, cv) = v.sin_cos();
+            let ring = big + small * cv;
+            verts.extend_from_slice(&[ring * cu, small * sv, ring * su]);
+            verts.extend_from_slice(&[cv * cu, sv, cv * su]);
+        }
+    }
+    let stride = through as u16 + 1;
+    for i in 0..around as u16 {
+        for j in 0..through as u16 {
+            let a = i * stride + j;
+            idx.extend_from_slice(&[a, a + 1, a + stride]);
+            idx.extend_from_slice(&[a + 1, a + stride + 1, a + stride]);
         }
     }
     (verts, idx)
