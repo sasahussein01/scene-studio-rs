@@ -49,6 +49,23 @@ public class SceneActivity extends NativeActivity {
     private TextView[] rows;
     private TextView note;
     private final Handler handler = new Handler(Looper.getMainLooper());
+    // Named classes rather than anonymous ones: d8 in the build image fails on
+    // the anonymous class files this file used to produce.
+    private final Runnable tick = new Tick();
+    private final Runnable hide = new Hide();
+
+    private final class Tick implements Runnable {
+        public void run() {
+            poll();
+        }
+    }
+
+    private final class Hide implements Runnable {
+        public void run() {
+            stopped = true;
+            panel.setVisibility(View.GONE);
+        }
+    }
     private long startedAt;
     private boolean stopped;
 
@@ -71,11 +88,7 @@ public class SceneActivity extends NativeActivity {
         addContentView(panel, new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT));
-        handler.postDelayed(new Runnable() {
-            public void run() {
-                poll();
-            }
-        }, 80);
+        handler.postDelayed(tick, 80);
     }
 
     private int px(float dp) {
@@ -158,12 +171,7 @@ public class SceneActivity extends NativeActivity {
             rows[STEPS.length - 1].setTextColor(GREEN);
             note.setTextColor(GREEN);
             note.setText("ready");
-            handler.postDelayed(new Runnable() {
-                public void run() {
-                    stopped = true;
-                    panel.setVisibility(View.GONE);
-                }
-            }, 400);
+            handler.postDelayed(hide, 400);
             return;
         }
         long waited = System.currentTimeMillis() - startedAt;
@@ -176,11 +184,7 @@ public class SceneActivity extends NativeActivity {
                     + " after " + (waited / 1000) + "s. Photograph this screen.");
             return;
         }
-        handler.postDelayed(new Runnable() {
-            public void run() {
-                poll();
-            }
-        }, 120);
+        handler.postDelayed(tick, 120);
     }
 
     private void fail(String what, Throwable t) {
