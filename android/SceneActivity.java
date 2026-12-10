@@ -28,7 +28,7 @@ import android.widget.TextView;
  * the native view afterwards, so it survives whatever the framework does with
  * the content view.
  */
-public class SceneActivity extends NativeActivity {
+public class SceneActivity extends NativeActivity implements Runnable {
     private static final String[] STEPS = {
         "activity up",
         "library loaded",
@@ -49,23 +49,7 @@ public class SceneActivity extends NativeActivity {
     private TextView[] rows;
     private TextView note;
     private final Handler handler = new Handler(Looper.getMainLooper());
-    // Named classes rather than anonymous ones: d8 in the build image fails on
-    // the anonymous class files this file used to produce.
-    private final Runnable tick = new Tick();
-    private final Runnable hide = new Hide();
-
-    private final class Tick implements Runnable {
-        public void run() {
-            poll();
-        }
-    }
-
-    private final class Hide implements Runnable {
-        public void run() {
-            stopped = true;
-            panel.setVisibility(View.GONE);
-        }
-    }
+    private boolean pendingHide;
     private long startedAt;
     private boolean stopped;
 
@@ -88,7 +72,7 @@ public class SceneActivity extends NativeActivity {
         addContentView(panel, new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT));
-        handler.postDelayed(tick, 80);
+        handler.postDelayed(this, 80);
     }
 
     private int px(float dp) {
@@ -152,6 +136,21 @@ public class SceneActivity extends NativeActivity {
         }
     }
 
+    /**
+     * The activity is its own runnable. d8 in the build image fails on the
+     * class files that inner and anonymous classes produce here, and this
+     * needs no second class at all.
+     */
+    public void run() {
+        if (pendingHide) {
+            pendingHide = false;
+            stopped = true;
+            panel.setVisibility(View.GONE);
+            return;
+        }
+        poll();
+    }
+
     private void poll() {
         if (stopped) {
             return;
@@ -171,7 +170,8 @@ public class SceneActivity extends NativeActivity {
             rows[STEPS.length - 1].setTextColor(GREEN);
             note.setTextColor(GREEN);
             note.setText("ready");
-            handler.postDelayed(hide, 400);
+            pendingHide = true;
+            handler.postDelayed(this, 400);
             return;
         }
         long waited = System.currentTimeMillis() - startedAt;
@@ -184,7 +184,7 @@ public class SceneActivity extends NativeActivity {
                     + " after " + (waited / 1000) + "s. Photograph this screen.");
             return;
         }
-        handler.postDelayed(tick, 120);
+        handler.postDelayed(this, 120);
     }
 
     private void fail(String what, Throwable t) {
