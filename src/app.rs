@@ -29,7 +29,7 @@ const PROBE_COLOR: [f32; 4] = [0.05, 0.80, 0.30, 1.0];
 const PROBE_MILLIS: u64 = 2200;
 
 /// Drawn in the top bar, so a screenshot names the build.
-const VERSION_TEXT: &str = "0.28.0";
+const VERSION_TEXT: &str = "0.29.0";
 
 const EXPORT_W: i32 = 1920;
 const EXPORT_H: i32 = 1080;
@@ -92,31 +92,38 @@ impl Scene {
         // A still life with air between the pieces: one clearly in front, the
         // rest stepping back, none of them touching. A 9:16 frame is narrow,
         // so the spacing is in depth as much as across.
+        // A still life with air between the pieces: one clearly in front, the
+        // rest stepping back, none of them touching, and nothing running off
+        // the side of a narrow phone frame. Every shape and every surface
+        // preset appears once, so the first thing he sees is the range.
+        // x, y, z, turn in radians, size.
         let layout = [
-            (-1.14, 0.60, 0.10),  // concrete cube, left
-            (-0.34, 1.02, -0.95), // clay sphere, centre back, raised
-            (0.58, 0.60, 0.10),   // steel cylinder, right
-            (1.08, 0.74, -1.10),  // accent pyramid, far right
-            (-0.20, 0.55, 1.28),  // stone cube, in front
+            (-1.02, 0.55, 0.40, 0.14, 1.15),  // concrete cube, left front
+            (-0.12, 1.02, -0.80, 0.00, 0.95), // clay sphere, centre back, raised
+            (0.78, 0.55, 0.25, 0.00, 0.95),   // steel cylinder, right
+            (0.62, 0.60, -1.05, 0.00, 0.85),  // accent cone, far right, back
+            (0.16, 0.62, 1.30, 0.00, 0.90),   // pale stone torus, in front
+            (-1.46, 1.66, -0.80, 0.30, 0.66), // deep slate pyramid, above the cube
         ];
-        for (x, y, z) in layout {
+        for (x, y, z, yaw, scale) in layout {
             let c = PALETTE[scene.next_color % PALETTE.len()];
             scene.next_color += 1;
             // Shape and material preset together, so the opening frame shows
-            // matte, metal and polished surfaces next to each other.
+            // matte, plastic, metal and polished surfaces next to each other.
             let shape = match scene.cubes.len() {
                 0 => crate::shapes::pack(crate::shapes::SHAPE_CUBE, 0),
-                1 => crate::shapes::pack(crate::shapes::SHAPE_SPHERE, 0),
+                1 => crate::shapes::pack(crate::shapes::SHAPE_SPHERE, 1),
                 2 => crate::shapes::pack(crate::shapes::SHAPE_CYLINDER, 2),
-                3 => crate::shapes::pack(crate::shapes::SHAPE_PYRAMID, 0),
-                _ => crate::shapes::pack(crate::shapes::SHAPE_CUBE, 3),
+                3 => crate::shapes::pack(crate::shapes::SHAPE_CONE, 0),
+                4 => crate::shapes::pack(crate::shapes::SHAPE_TORUS, 3),
+                _ => crate::shapes::pack(crate::shapes::SHAPE_PYRAMID, 0),
             };
             scene.cubes.push((
                 Vec3::new(x, y, z),
                 Vec3::new(c[0], c[1], c[2]),
                 shape,
-                0.0,
-                1.0,
+                yaw,
+                scale,
             ));
         }
         scene
