@@ -29,7 +29,7 @@ const PROBE_COLOR: [f32; 4] = [0.05, 0.80, 0.30, 1.0];
 const PROBE_MILLIS: u64 = 2200;
 
 /// Drawn in the top bar, so a screenshot names the build.
-const VERSION_TEXT: &str = "0.16.0";
+const VERSION_TEXT: &str = "0.17.0";
 
 const EXPORT_W: i32 = 1920;
 const EXPORT_H: i32 = 1080;
@@ -43,7 +43,7 @@ const EXPORT_SECONDS: i32 = 10;
 const PALETTE: [[f32; 3]; 6] = [
     [0.330, 0.335, 0.345], // grey concrete
     [0.20, 0.135, 0.105], // dark clay
-    [0.480, 0.495, 0.520], // brushed steel
+    [0.615, 0.630, 0.660], // brushed steel
     [0.62, 0.145, 0.105], // the one accent
     [0.460, 0.462, 0.470], // pale stone
     [0.15, 0.165, 0.195], // deep slate
@@ -79,11 +79,11 @@ impl Scene {
         // rest stepping back, none of them touching. A 9:16 frame is narrow,
         // so the spacing is in depth as much as across.
         let layout = [
-            (-1.55, 0.60, 0.10),  // concrete cube, left
-            (-0.45, 1.00, -0.95), // clay sphere, centre back, raised
-            (0.75, 0.60, 0.00),   // steel cylinder, right
-            (1.55, 0.72, -1.40),  // accent pyramid, far right
-            (-0.30, 0.55, 1.35),  // stone cube, in front
+            (-1.14, 0.60, 0.10),  // concrete cube, left
+            (-0.34, 1.02, -0.95), // clay sphere, centre back, raised
+            (0.58, 0.60, 0.10),   // steel cylinder, right
+            (1.08, 0.74, -1.10),  // accent pyramid, far right
+            (-0.20, 0.55, 1.28),  // stone cube, in front
         ];
         for (x, y, z) in layout {
             let c = PALETTE[scene.next_color % PALETTE.len()];
@@ -134,6 +134,8 @@ enum Action {
     Shape,
     Material,
     Undo,
+    /// Not a target: a bar or a divider behind the buttons.
+    None,
 }
 
 /// A camera pose the export can fly between.
@@ -155,6 +157,9 @@ struct Button {
     tint: [f32; 4],
     icon: [f32; 4],
     label: &'static str,
+    /// Shape used for the button's own background; negative means the button
+    /// draws no background and only its icon and label show.
+    bg: f32,
 }
 
 enum ExportState {
@@ -193,6 +198,7 @@ fn build_buttons(width: f32, height: f32) -> Vec<Button> {
             shape,
             tint,
             icon,
+            bg: 0.0,
         });
     }
     out.push(Button {
@@ -204,7 +210,8 @@ fn build_buttons(width: f32, height: f32) -> Vec<Button> {
         label: "EXPORT",
         shape: 3.0,
         tint: [0.90, 0.42, 0.16, 0.96],
-        icon: [1.0, 0.97, 0.94, 1.0],
+        icon: [1.0, 0.97, 1.0 - 0.03, 1.0],
+        bg: 0.0,
     });
     // Second row, above the toolbar: the two camera keys the export flies
     // between. Smaller, but still a comfortable target.
@@ -217,17 +224,52 @@ fn build_buttons(width: f32, height: f32) -> Vec<Button> {
         (Action::KeyA, "KEY A"),
         (Action::KeyB, "KEY B"),
     ];
+    // One continuous bar behind them, so the row reads as a toolbar and not
+    // as five loose chips.
+    // The bar spans the same width as the bottom row and the five keys share
+    // it evenly, so the two rows line up as one toolbar.
+    let bar_w = total;
+    let kw = (bar_w - gap * (keys.len() as f32 - 1.0)) / keys.len() as f32;
+    out.push(Button {
+        x: x0,
+        y: key_y,
+        w: bar_w,
+        h: key,
+        action: Action::None,
+        label: "",
+        shape: 0.0,
+        tint: [0.09, 0.11, 0.15, 0.92],
+        icon: [0.0; 4],
+        bg: 0.0,
+    });
     for (i, (action, label)) in keys.into_iter().enumerate() {
         out.push(Button {
-            x: x0 + (key + gap) * i as f32,
+            x: x0 + (kw + gap) * i as f32,
             y: key_y,
-            w: key * 1.5,
+            w: kw,
             h: key,
             action,
             label,
             shape: 4.0,
-            tint: [0.10, 0.12, 0.16, 0.90],
+            tint: [0.09, 0.11, 0.15, 0.92],
             icon: [0.55, 0.80, 0.95, 1.0],
+            bg: -1.0,
+        });
+    }
+    // Hairlines between the keys, drawn after the bar.
+    let dw = (key * 0.035).max(2.0);
+    for i in 1..keys.len() {
+        out.push(Button {
+            x: x0 + (kw + gap) * i as f32 - gap * 0.5 - dw * 0.5,
+            y: key_y + key * 0.20,
+            w: dw,
+            h: key * 0.60,
+            action: Action::None,
+            label: "",
+            shape: 0.0,
+            tint: [1.0, 1.0, 1.0, 0.13],
+            icon: [0.0; 4],
+            bg: 6.0,
         });
     }
     out
@@ -366,6 +408,9 @@ fn distance_between(m: &android_activity::input::MotionEvent) -> f32 {
 
 fn hit(buttons: &[Button], x: f32, y: f32) -> Option<Action> {
     for b in buttons {
+        if b.action == Action::None {
+            continue;
+        }
         if x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h {
             return Some(b.action);
         }
@@ -907,6 +952,8 @@ pub fn run(app: AndroidApp) {
                                                     trace::line("export already running");
                                                 }
                                             }
+                                            // A bar or a divider: not a target.
+                                            Action::None => {}
                                         }
                                     }
                                 }
@@ -1098,7 +1145,12 @@ pub fn run(app: AndroidApp) {
                             );
                         }
                         for b in &buttons {
-                            push_quad(&mut verts, b, 0.0, b.tint, 0.0);
+                            if b.bg >= 0.0 {
+                                push_quad(&mut verts, b, b.bg, b.tint, 0.0);
+                            }
+                            if b.icon[3] <= 0.0 && b.label.is_empty() {
+                                continue;
+                            }
                             let mut icon = b.icon;
                             let mut shape = b.shape;
                             if b.action == Action::Export {

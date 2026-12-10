@@ -84,11 +84,11 @@ void main() {
         vec2 d5 = abs(fract(g5) - 0.5) / max(w5, vec2(1e-5));
         float major = 1.0 - min(min(d5.x, d5.y), 1.0);
         float dist = length(v_world.xz - u_cam.xz);
-        float fade = 1.0 - smoothstep(5.0, 26.0, dist);
+        float fade = 1.0 - smoothstep(12.0, 62.0, dist);
         base = vec3(0.016, 0.018, 0.023);
-        base = mix(base, vec3(0.055, 0.061, 0.074), minor * 0.34 * fade);
-        base = mix(base, vec3(0.105, 0.115, 0.140), major * 0.70 * fade);
-        ground_fog = smoothstep(6.0, 38.0, dist);
+        base = mix(base, vec3(0.055, 0.061, 0.074), minor * 0.20 * fade);
+        base = mix(base, vec3(0.105, 0.115, 0.140), major * 0.44 * fade);
+        ground_fog = smoothstep(22.0, 95.0, dist);
         float contact = 0.0;
         for (int i = 0; i < 24; ++i) {
             if (i >= u_prim_count) {
@@ -141,6 +141,17 @@ void main() {
     // tinted by the base colour: without this a metal preset reads as a
     // black hole in the frame.
     col += env * mix(vec3(1.0), base * 2.6, metal) * (0.05 + 0.95 * fres) * mix(1.0, 0.30, rough);
+    // Brushed metal: a vertical band of light across the surface. There is no
+    // probe to reflect, so without this a metal preset is a silhouette.
+    // A tall strip light, reflected: bright where the surface faces it and
+    // dark away from it, constant down the height, which is the vertical
+    // gradient a brushed cylinder shows in a studio.
+    vec2 flat_n = normalize(n.xz + vec2(1e-4));
+    vec2 strip_dir = normalize(vec2(-0.55, -0.83));
+    float strip = pow(max(dot(flat_n, strip_dir), 0.0), 5.0);
+    float top = smoothstep(-0.2, 0.9, v_world.y);
+    vec3 brushed = mix(vec3(0.055, 0.060, 0.070), vec3(0.72, 0.75, 0.82), strip);
+    col += brushed * metal * (0.42 + 0.58 * top) * 0.62;
     // Rim: a bright edge where the surface turns away, so shapes separate
     // from the sky instead of melting into it.
     float rim = pow(1.0 - max(dot(n, v), 0.0), 4.0);
@@ -361,6 +372,8 @@ void main() {
         float ring = abs(length(p) - 0.74) - 0.11;
         float on = a < u_progress * 6.2831853 ? 1.0 : 0.0;
         d = mix(1.0, ring, on);
+    } else if (shape == 6) {
+        d = sd_box(p, vec2(0.88), 0.06);
     } else if (shape == 5) {
         d = max(length(p) - 0.86, -(length(p) - 0.44));
     } else {
@@ -410,9 +423,9 @@ impl Camera {
     pub fn new() -> Camera {
         Camera {
             yaw: 0.52,
-            pitch: 0.38,
-            distance: 10.4,
-            target: Vec3::new(0.0, 0.80, 0.0),
+            pitch: 0.44,
+            distance: 8.6,
+            target: Vec3::new(0.0, 0.70, 0.0),
         }
     }
 
