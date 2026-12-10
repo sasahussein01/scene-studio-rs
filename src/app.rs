@@ -29,7 +29,7 @@ const PROBE_COLOR: [f32; 4] = [0.05, 0.80, 0.30, 1.0];
 const PROBE_MILLIS: u64 = 2200;
 
 /// Drawn in the top bar, so a screenshot names the build.
-const VERSION_TEXT: &str = "0.20.0";
+const VERSION_TEXT: &str = "0.21.0";
 
 const EXPORT_W: i32 = 1920;
 const EXPORT_H: i32 = 1080;
@@ -147,6 +147,8 @@ enum Action {
     Shape,
     Material,
     Undo,
+    Redo,
+    Dup,
     Still,
     /// Not a target: a bar or a divider behind the buttons.
     None,
@@ -234,7 +236,9 @@ fn build_buttons(width: f32, height: f32) -> Vec<Button> {
     let keys = [
         (Action::Shape, "SHAPE"),
         (Action::Material, "MAT"),
+        (Action::Dup, "DUP"),
         (Action::Undo, "UNDO"),
+        (Action::Redo, "REDO"),
         (Action::Still, "STILL"),
         (Action::KeyA, "KEY A"),
         (Action::KeyB, "KEY B"),
@@ -288,6 +292,20 @@ fn build_buttons(width: f32, height: f32) -> Vec<Button> {
         });
     }
     out
+}
+
+/// Take a copy of the scene before a change, so UNDO can put it back and any
+/// redo the user had in hand is dropped.
+fn remember(
+    history: &mut Vec<Vec<crate::gfx::Prim>>,
+    redo: &mut Vec<Vec<crate::gfx::Prim>>,
+    cubes: &[crate::gfx::Prim],
+) {
+    history.push(cubes.to_vec());
+    if history.len() > 24 {
+        history.remove(0);
+    }
+    redo.clear();
 }
 
 /// Ray against the axis aligned box of each primitive; nearest hit wins.
@@ -751,6 +769,9 @@ pub fn run(app: AndroidApp) {
     let mut next_shape: u8 = crate::shapes::SHAPE_CUBE;
     let mut next_material: u8 = 0;
     let mut history: Vec<Vec<crate::gfx::Prim>> = Vec::new();
+    // Redo is the same machinery backwards: undo moves a state here, and any
+    // new change clears it, because the future it led to no longer exists.
+    let mut redo: Vec<Vec<crate::gfx::Prim>> = Vec::new();
     // The primitive a finger grabbed, the height it is dragged on, and where
     // on it the finger landed, so it does not jump to the finger.
     let mut grab: Option<usize> = None;
@@ -932,10 +953,7 @@ pub fn run(app: AndroidApp) {
                                     if dist > 1.0 && pd > 1.0 {
                                         let i = grab.unwrap();
                                         if !grab_dirty {
-                                            history.push(scene.cubes.clone());
-                                            if history.len() > 24 {
-                                                history.remove(0);
-                                            }
+                                            remember(&mut history, &mut redo, &scene.cubes);
                                             grab_dirty = true;
                                         }
                                         if let Some(entry) = scene.cubes.get_mut(i) {
@@ -988,10 +1006,7 @@ pub fn run(app: AndroidApp) {
                                             }
                                         }
                                         if moved && !grab_dirty {
-                                            history.push(scene.cubes.clone());
-                                            if history.len() > 24 {
-                                                history.remove(0);
-                                            }
+                                            remember(&mut history, &mut redo, &scene.cubes);
                                             grab_dirty = true;
                                         }
                                     }
@@ -1016,10 +1031,7 @@ pub fn run(app: AndroidApp) {
                                     if hit(&buttons, p.x(), p.y()) == Some(action) {
                                         match action {
                                             Action::AddCube => {
-                                                history.push(scene.cubes.clone());
-                                                if history.len() > 24 {
-                                                    history.remove(0);
-                                                }
+                                                remember(&mut history, &mut redo, &scene.cubes);
                                                 scene.add_shape(crate::shapes::pack(
                                                     next_shape,
                                                     next_material,
@@ -1029,10 +1041,7 @@ pub fn run(app: AndroidApp) {
                                             }
                                             Action::SetColor => {
                                                 if let Some(i) = selected {
-                                                    history.push(scene.cubes.clone());
-                                                    if history.len() > 24 {
-                                                        history.remove(0);
-                                                    }
+                                                    remember(&mut history, &mut redo, &scene.cubes);
                                                     if let Some(entry) = scene.cubes.get_mut(i) {
                                                         let next = (i + 1) % PALETTE.len();
                                                         let c = PALETTE[next];
@@ -1047,10 +1056,7 @@ pub fn run(app: AndroidApp) {
                                             Action::Delete => {
                                                 if let Some(i) = selected {
                                                     if i < scene.cubes.len() {
-                                                        history.push(scene.cubes.clone());
-                                                        if history.len() > 24 {
-                                                            history.remove(0);
-                                                        }
+                                                        remember(&mut history, &mut redo, &scene.cubes);
                                                         scene.cubes.remove(i);
                                                         selected = None;
                                                         save_scene(&app, &scene);
@@ -1064,10 +1070,7 @@ pub fn run(app: AndroidApp) {
                                                 let count = crate::shapes::SHAPE_COUNT as u8;
                                                 match selected {
                                                     Some(i) => {
-                                                        history.push(scene.cubes.clone());
-                                                        if history.len() > 24 {
-                                                            history.remove(0);
-                                                        }
+                                                        remember(&mut history, &mut redo, &scene.cubes);
                                                         if let Some(entry) = scene.cubes.get_mut(i)
                                                         {
                                                             let mat =
@@ -1094,10 +1097,7 @@ pub fn run(app: AndroidApp) {
                                             Action::Material => {
                                                 match selected {
                                                     Some(i) => {
-                                                        history.push(scene.cubes.clone());
-                                                        if history.len() > 24 {
-                                                            history.remove(0);
-                                                        }
+                                                        remember(&mut history, &mut redo, &scene.cubes);
                                                         if let Some(entry) = scene.cubes.get_mut(i)
                                                         {
                                                             let shape = crate::shapes::shape_of(
@@ -1124,12 +1124,48 @@ pub fn run(app: AndroidApp) {
                                             }
                                             Action::Undo => match history.pop() {
                                                 Some(previous) => {
+                                                    redo.push(scene.cubes.clone());
                                                     scene.cubes = previous;
                                                     selected = None;
                                                     save_scene(&app, &scene);
                                                     trace::line("undo");
                                                 }
                                                 None => trace::line("nothing to undo"),
+                                            },
+                                            Action::Redo => match redo.pop() {
+                                                Some(next) => {
+                                                    history.push(scene.cubes.clone());
+                                                    if history.len() > 24 {
+                                                        history.remove(0);
+                                                    }
+                                                    scene.cubes = next;
+                                                    selected = None;
+                                                    save_scene(&app, &scene);
+                                                    trace::line("redo");
+                                                }
+                                                None => trace::line("nothing to redo"),
+                                            },
+                                            Action::Dup => match selected {
+                                                Some(i) if i < scene.cubes.len() => {
+                                                    remember(
+                                                        &mut history,
+                                                        &mut redo,
+                                                        &scene.cubes,
+                                                    );
+                                                    let mut copy = scene.cubes[i];
+                                                    // Beside the original and a
+                                                    // step nearer, so the copy is
+                                                    // visible and not inside it.
+                                                    copy.0.x += 0.95;
+                                                    copy.0.z += 0.45;
+                                                    scene.cubes.push(copy);
+                                                    selected = Some(scene.cubes.len() - 1);
+                                                    save_scene(&app, &scene);
+                                                    trace::line("duplicated");
+                                                }
+                                                _ => {
+                                                    trace::line("duplicate needs a selection")
+                                                }
                                             },
                                             Action::KeyA => {
                                                 scene.key_a = Some(Pose {
@@ -1530,7 +1566,9 @@ pub fn run(app: AndroidApp) {
                                 shape,
                                 icon,
                             );
-                            let lpx = (b.h * 0.028).clamp(2.4, 6.0);
+                            // Eight keys share the row, so the label is a
+                            // touch smaller and keeps air around it.
+                            let lpx = (b.h * 0.024).clamp(2.2, 6.0);
                             let lw = crate::font::width(b.label, lpx);
                             push_text(
                                 &mut verts,
