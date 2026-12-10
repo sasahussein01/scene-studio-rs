@@ -29,7 +29,7 @@ const PROBE_COLOR: [f32; 4] = [0.05, 0.80, 0.30, 1.0];
 const PROBE_MILLIS: u64 = 2200;
 
 /// Drawn in the top bar, so a screenshot names the build.
-const VERSION_TEXT: &str = "0.31.0";
+const VERSION_TEXT: &str = "0.32.0";
 
 const EXPORT_W: i32 = 1920;
 const EXPORT_H: i32 = 1080;
@@ -98,11 +98,11 @@ impl Scene {
         // preset appears once, so the first thing he sees is the range.
         // x, y, z, turn in radians, size.
         let layout = [
-            (-1.14, 0.60, 0.10, 0.00, 1.00),  // concrete cube, left
-            (-0.34, 1.02, -0.95, 0.00, 1.00), // clay sphere, centre back, raised
-            (0.58, 0.60, 0.10, 0.00, 1.00),   // steel cylinder, right
-            (0.85, 0.74, -1.10, 0.00, 1.00),  // accent pyramid, far right
-            (-0.20, 0.55, 1.28, 0.00, 1.00),  // stone cube, in front
+            (-1.15, 0.51, 0.45, 0.16, 0.85),  // concrete cube, left
+            (-0.10, 1.15, -0.60, 0.00, 0.80), // clay sphere, centre, raised
+            (0.85, 0.51, 0.30, 0.00, 0.85),   // steel cylinder, right
+            (1.05, 0.70, -1.10, 0.00, 0.72),  // accent cone, back right
+            (-0.15, 0.42, 1.35, 0.00, 0.70),  // stone torus, front centre
         ];
         for (x, y, z, yaw, scale) in layout {
             let c = PALETTE[scene.next_color % PALETTE.len()];
@@ -111,10 +111,10 @@ impl Scene {
             // matte, plastic, metal and polished surfaces next to each other.
             let shape = match scene.cubes.len() {
                 0 => crate::shapes::pack(crate::shapes::SHAPE_CUBE, 0),
-                1 => crate::shapes::pack(crate::shapes::SHAPE_SPHERE, 0),
+                1 => crate::shapes::pack(crate::shapes::SHAPE_SPHERE, 1),
                 2 => crate::shapes::pack(crate::shapes::SHAPE_CYLINDER, 2),
-                3 => crate::shapes::pack(crate::shapes::SHAPE_PYRAMID, 0),
-                _ => crate::shapes::pack(crate::shapes::SHAPE_CUBE, 3),
+                3 => crate::shapes::pack(crate::shapes::SHAPE_CONE, 0),
+                _ => crate::shapes::pack(crate::shapes::SHAPE_TORUS, 3),
             };
             scene.cubes.push((
                 Vec3::new(x, y, z),
