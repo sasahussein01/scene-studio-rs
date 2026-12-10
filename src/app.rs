@@ -29,7 +29,7 @@ const PROBE_COLOR: [f32; 4] = [0.05, 0.80, 0.30, 1.0];
 const PROBE_MILLIS: u64 = 2200;
 
 /// Drawn in the top bar, so a screenshot names the build.
-const VERSION_TEXT: &str = "0.30.0";
+const VERSION_TEXT: &str = "0.31.0";
 
 const EXPORT_W: i32 = 1920;
 const EXPORT_H: i32 = 1080;
@@ -555,6 +555,23 @@ fn scene_path(app: &AndroidApp) -> Option<std::path::PathBuf> {
     app.internal_data_path().map(|dir| dir.join("scene.txt"))
 }
 
+/// The gestures are invisible until someone knows them, and he will not read
+/// notes before tapping, so the first launch says them once.
+fn hint_seen(app: &AndroidApp) -> bool {
+    match app.internal_data_path() {
+        Some(dir) => dir.join("hint-shown").exists(),
+        // If the directory is not available the file can never be written, so
+        // treat the hint as already seen rather than show it on every launch.
+        None => true,
+    }
+}
+
+fn hint_mark(app: &AndroidApp) {
+    if let Some(dir) = app.internal_data_path() {
+        let _ = std::fs::write(dir.join("hint-shown"), b"1");
+    }
+}
+
 fn save_scene(app: &AndroidApp, scene: &Scene) {
     let path = match scene_path(app) {
         Some(p) => p,
@@ -878,6 +895,8 @@ pub fn run(app: AndroidApp) {
     let mut still_note: Option<(Instant, String)> = None;
     let mut dial_drag = false;
     let mut warm_drag = false;
+    // One overlay on the very first launch, dismissed by any tap.
+    let mut hint = !hint_seen(&app);
     let mut probe_deadline: Option<Instant> = None;
 
     trace::line("entering the main loop");
@@ -962,6 +981,12 @@ pub fn run(app: AndroidApp) {
                 if let InputEvent::MotionEvent(m) = event {
                     match m.action() {
                         MotionAction::Down => {
+                            if hint {
+                                hint = false;
+                                hint_mark(&app);
+                                trace::line("first-run hint dismissed");
+                                return InputStatus::Handled;
+                            }
                             if m.pointer_count() > 0 {
                                 let p = m.pointer_at_index(0);
                                 last_touch = (p.x(), p.y());
@@ -1870,6 +1895,83 @@ pub fn run(app: AndroidApp) {
                                     [0.72, 0.95, 0.78, 0.95],
                                 );
                             }
+                        }
+                        if hint {
+                            // One card, centred, over a dimmed scene. Big
+                            // enough to read at arm's length and short enough
+                            // that nobody has to scroll or wait.
+                            // A shape 0 rect rounds its corners by a third of
+                            // its own size, which on a full-screen wash leaves
+                            // the scene showing through at the corners. Shape 6
+                            // is a sharp inset box, so the wash is drawn a
+                            // fifth larger than the screen and its edge falls
+                            // outside the frame.
+                            push_rect(
+                                &mut verts,
+                                -w * 0.1,
+                                -h * 0.1,
+                                w * 1.2,
+                                h * 1.2,
+                                6.0,
+                                [0.02, 0.03, 0.05, 0.90],
+                            );
+                            let lines = [
+                                "DRAG TO LOOK AROUND",
+                                "TAP AN OBJECT TO PICK IT",
+                                "DRAG IT TO MOVE IT",
+                                "PINCH AND TWIST ON IT",
+                            ];
+                            let widest = lines
+                                .iter()
+                                .map(|l| l.chars().count())
+                                .max()
+                                .unwrap_or(1) as f32;
+                            // Sized from the longest line, so it always fits.
+                            let px = ((w * 0.76) / (widest * 6.0)).min(h * 0.0075);
+                            let line_h = 7.0 * px;
+                            let gap = px * 4.0;
+                            let title_px = px * 1.5;
+                            let foot_px = px * 0.85;
+                            let block = 7.0 * title_px
+                                + gap * 2.0
+                                + line_h * 4.0
+                                + gap * 3.0
+                                + 7.0 * foot_px;
+                            let mut y = (h - block) * 0.42;
+                            let title = "SCENE STUDIO";
+                            let tw = crate::font::width(title, title_px);
+                            push_text(
+                                &mut verts,
+                                title,
+                                (w - tw) * 0.5,
+                                y,
+                                title_px,
+                                [0.96, 0.97, 1.0, 0.98],
+                            );
+                            y += 7.0 * title_px + gap * 2.0;
+                            for l in lines.iter() {
+                                let lw = crate::font::width(l, px);
+                                push_text(
+                                    &mut verts,
+                                    l,
+                                    (w - lw) * 0.5,
+                                    y,
+                                    px,
+                                    [0.88, 0.91, 0.98, 0.96],
+                                );
+                                y += line_h + gap * 0.75;
+                            }
+                            y += gap * 0.6;
+                            let foot = "TAP ANYWHERE TO START";
+                            let fw = crate::font::width(foot, foot_px);
+                            push_text(
+                                &mut verts,
+                                foot,
+                                (w - fw) * 0.5,
+                                y,
+                                foot_px,
+                                [0.95, 0.72, 0.32, 0.95],
+                            );
                         }
                         let progress = match &export_state {
                             ExportState::Running(job) => job.progress(),
