@@ -69,7 +69,7 @@ jobs:
           JAR="$ANDROID_HOME/platforms/android-34/android.jar"
           rm -rf javaout out && mkdir -p javaout out/dex
           javac -source 8 -target 8 -nowarn -classpath "$JAR" -d javaout \
-            android/ExportService.java android/SceneActivity.java
+            android/ExportService.java
           "$BT/d8" --release --lib "$JAR" --output out/dex $(find javaout -name '*.class')
           ls -l out/dex/classes.dex
 

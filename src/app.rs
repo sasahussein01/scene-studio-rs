@@ -33,7 +33,7 @@ const PROBE_COLOR: [f32; 4] = [0.05, 0.80, 0.30, 1.0];
 const PROBE_MILLIS: u64 = 900;
 
 /// Drawn in the top bar, so a screenshot names the build.
-const VERSION_TEXT: &str = "0.44.0";
+const VERSION_TEXT: &str = "0.45.0";
 
 const EXPORT_W: i32 = 1920;
 const EXPORT_H: i32 = 1080;
@@ -325,6 +325,12 @@ fn objects_ui(w: f32, h: f32) -> ObjectUi {
 }
 
 fn build_buttons(width: f32, height: f32) -> Vec<Button> {
+    // A wider-than-tall screen gets its own arrangement rather than a squeezed
+    // copy of the portrait one: the rail down the left, the keys in one row
+    // along the bottom, the chips in a row across the top right.
+    if width > height * 1.15 {
+        return build_buttons_landscape(width, height);
+    }
     // Big controls with real hit targets: the toolbar is the thing he
     // complained was too small, so it is sized from the screen.
     let pad = (width * 0.030).clamp(14.0, 40.0);
@@ -498,6 +504,141 @@ fn build_buttons(width: f32, height: f32) -> Vec<Button> {
         lpx: (key * 0.82 * 0.034).clamp(2.4, 6.0),
         mid: false,
     });
+    out
+}
+
+/// The rail width: the one number both the buttons and the dial agree on.
+fn rail_width(width: f32) -> f32 {
+    (width * 0.058).clamp(110.0, 190.0)
+}
+
+/// Landscape: a tool rail down the left, one row of keys along the bottom, the
+/// chips in a row across the top right, and the viewport in everything that is
+/// left. Same buttons, same actions, different geometry - so the drawing code,
+/// the hit test and the readout all follow without knowing about orientation.
+fn build_buttons_landscape(width: f32, height: f32) -> Vec<Button> {
+    let pad = (width * 0.014).clamp(16.0, 34.0);
+    let rail = rail_width(width);
+    let gap = 10.0;
+    let mut out = Vec::new();
+
+    // The keys, in one row along the bottom. The row's background goes in
+    // first so the tray behind the buttons is exactly its height.
+    let kw = (width - rail - pad * 2.0 - gap * 7.0) / 8.0;
+    let key_lpx = ((kw * 0.62) / 29.0).clamp(3.0, 8.0);
+    let krow = 12.0 * key_lpx;
+    let key_y = height - krow - pad;
+    out.push(Button {
+        x: rail + pad,
+        y: key_y,
+        w: width - rail - pad * 2.0,
+        h: krow,
+        action: Action::None,
+        label: "",
+        shape: 0.0,
+        tint: [0.09, 0.11, 0.15, 0.92],
+        icon: [0.0; 4],
+        bg: 0.0,
+        lpx: 0.0,
+        mid: false,
+    });
+    let keys = [
+        (Action::Shape, "SHAPE"),
+        (Action::Material, "MAT"),
+        (Action::Dup, "DUP"),
+        (Action::Undo, "UNDO"),
+        (Action::Redo, "REDO"),
+        (Action::Still, "STILL"),
+        (Action::KeyA, "KEY A"),
+        (Action::KeyB, "KEY B"),
+    ];
+    for (i, (action, label)) in keys.into_iter().enumerate() {
+        out.push(Button {
+            x: rail + pad + (kw + gap) * i as f32,
+            y: key_y,
+            w: kw,
+            h: krow,
+            action,
+            label,
+            shape: 4.0,
+            tint: [0.20, 0.22, 0.29, 0.98],
+            icon: [0.55, 0.80, 0.95, 1.0],
+            bg: 0.0,
+            lpx: key_lpx,
+            mid: true,
+        });
+    }
+
+    // The rail: four squares down the left, EXPORT at the foot.
+    let size = (rail - 16.0).min((height * 0.24).clamp(96.0, 168.0));
+    let slpx = ((size * 0.80) / 29.0).clamp(2.4, 7.0);
+    let squares = [
+        (Action::AddCube, "ADD", 2.0, [0.13, 0.15, 0.19, 0.94], [0.92, 0.94, 0.98, 1.0]),
+        (Action::SetColor, "COLOR", 2.0, [0.13, 0.15, 0.19, 0.94], [0.95, 0.80, 0.45, 1.0]),
+        (Action::Delete, "DEL", 5.0, [0.13, 0.15, 0.19, 0.94], [0.95, 0.55, 0.50, 1.0]),
+        (Action::ResetCamera, "RESET", 5.0, [0.13, 0.15, 0.19, 0.94], [0.92, 0.94, 0.98, 1.0]),
+    ];
+    let mut y = (height * 0.075).max(72.0) + pad;
+    for (action, label, shape, tint, icon) in squares {
+        out.push(Button {
+            x: 8.0,
+            y,
+            w: size,
+            h: size,
+            action,
+            label,
+            shape,
+            tint,
+            icon,
+            bg: 0.0,
+            lpx: slpx,
+            mid: false,
+        });
+        y += size + gap;
+    }
+    out.push(Button {
+        x: 8.0,
+        y: height - size * 1.35 - pad,
+        w: size,
+        h: size * 1.35,
+        action: Action::Export,
+        label: "EXPORT",
+        shape: 3.0,
+        tint: [0.90, 0.42, 0.16, 0.96],
+        icon: [1.0, 0.97, 0.97, 1.0],
+        bg: 0.0,
+        lpx: slpx,
+        mid: false,
+    });
+
+    // The chips, in one row across the top right: the shape of the frame, how
+    // long the video runs, the scene list and the object library.
+    let chip_w = (width * 0.105).clamp(150.0, 240.0);
+    let chip_h = (height * 0.105).clamp(56.0, 96.0);
+    // Under the title bar, not on it, so the version stays readable.
+    let chip_y = (height * 0.075).max(72.0) + pad;
+    let chips = [
+        (Action::Aspect, "SIZE", 0.030, 5.0),
+        (Action::Length, "LEN", 0.030, 5.0),
+        (Action::Scenes, "SCENES", 0.034, 6.0),
+        (Action::Objects, "MODELS", 0.034, 6.0),
+    ];
+    for (i, (action, label, f, hi)) in chips.into_iter().enumerate() {
+        out.push(Button {
+            x: width - pad - chip_w * (4 - i) as f32 - gap * (3 - i) as f32,
+            y: chip_y,
+            w: chip_w,
+            h: chip_h,
+            action,
+            label,
+            shape: 0.0,
+            tint: [0.09, 0.11, 0.15, 0.92],
+            icon: [0.0; 4],
+            bg: 0.0,
+            lpx: (chip_h * f).clamp(2.4, hi),
+            mid: false,
+        });
+    }
     out
 }
 
@@ -683,6 +824,12 @@ fn plane_hit(camera: &Camera, x: f32, y: f32, w: f32, h: f32, plane_y: f32) -> O
 /// the sun's azimuth (around) and elevation (out from the middle).
 fn dial_centre(w: f32, h: f32) -> (f32, f32, f32) {
     let bar_h = (h * 0.075).max(72.0);
+    if w > h * 1.15 {
+        // Landscape: the rail owns the left edge, so the dial sits to its
+        // right, under the title bar.
+        let r = (h * 0.085).clamp(44.0, 92.0);
+        return (rail_width(w) + 26.0 + r, bar_h + 18.0 + r, r);
+    }
     let r = (h * 0.055).clamp(48.0, 96.0);
     (30.0 + r, bar_h + 24.0 + r, r)
 }
@@ -2517,7 +2664,13 @@ pub fn run(app: AndroidApp) {
                                     .filter(|b| b.y > h * 0.5)
                                     .map(|b| b.y)
                                     .fold(h, f32::min);
-                                let px0 = (w * 0.030).clamp(14.0, 40.0);
+                                let px0 = if w > h * 1.15 {
+                                    // Landscape: clear of the rail, or the
+                                    // readout lands on the tools.
+                                    rail_width(w) + 26.0
+                                } else {
+                                    (w * 0.030).clamp(14.0, 40.0)
+                                };
                                 let py0 =
                                     (top - lead * 3.5 - panel_h).max(h * 0.30);
                                 push_rect(
