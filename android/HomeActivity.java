@@ -38,7 +38,7 @@ import java.io.File;
  * from framework views: the APK is packaged with aapt2 and d8 without Gradle,
  * so there is no Material Components library to depend on.
  */
-public class HomeActivity extends Activity {
+public class HomeActivity extends Activity implements View.OnClickListener {
     private static final String TAG = "SceneStudioRS";
 
     /** Material 3 dark roles, with the surface taken to true black as asked. */
@@ -59,6 +59,7 @@ public class HomeActivity extends Activity {
 
     private LinearLayout column;
     private View open;
+    private View newProject;
     private float dp;
     private NewProjectMarker marker;
 
@@ -142,28 +143,28 @@ public class HomeActivity extends Activity {
         TextView subtitle = label("Build a room. Light it. Export it.", 15, ON_VARIANT, false);
         add(subtitle, band, ViewGroup.LayoutParams.WRAP_CONTENT, 8);
 
-        View newProject = pill("New Project", true, true);
-        newProject.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                openEditor(true);
-            }
-        });
+        newProject = pill("New Project", true, true);
+        newProject.setOnClickListener(this);
         add(newProject, band, px(60), shortScreen ? 20 : 32);
 
         open = pill("Open last scene", false, false);
-        open.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                openEditor(false);
-            }
-        });
+        open.setOnClickListener(this);
         open.setVisibility(hasScene() ? View.VISIBLE : View.GONE);
         add(open, band, px(56), 12);
 
         TextView foot = label("Scene Studio RS   " + version(), 12, FOOT, false);
         add(foot, band, ViewGroup.LayoutParams.WRAP_CONTENT, shortScreen ? 14 : 36);
         return scroll;
+    }
+
+    /**
+     * The two buttons. One listener rather than a class per button: the app is
+     * dexed by d8 from build-tools 34, and its anonymous classes are the one
+     * shape of class it has choked on, so the screen keeps to named code.
+     */
+    @Override
+    public void onClick(View v) {
+        openEditor(v == newProject);
     }
 
     private void add(View v, int width, int height, float topDp) {
