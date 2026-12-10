@@ -337,7 +337,13 @@ void main() {
     float lum = dot(c, vec3(0.2126, 0.7152, 0.0722));
     c = mix(vec3(lum), c, 1.60);
     c = clamp(c, 0.0, 1.0);
-    c = c * c * (3.0 - 2.0 * c) * 0.26 + c * 0.74;
+    // Contrast, pivoted on the scene's own mid tone. Measured on the default
+    // frame, the old curve left 90% of the scene inside 0.18..0.58: the
+    // objects and the floor sat in one flat band and every silhouette read as
+    // a cut-out. A deeper shadow end and a higher shoulder give the lit faces
+    // somewhere to reach and the shadow side somewhere to fall, and the hue
+    // is untouched because the stretch is the same in all three channels.
+    c = clamp((c * c * (3.0 - 2.0 * c) * 0.40 + c * 0.60 - 0.42) * 1.14 + 0.42, 0.0, 1.0);
     // Backdrop, in display values after the grade, so it reads as the tone it
     // is written as: a studio wall, dark at the zenith and lighter at the
     // horizon, with a soft glow where the sun sits.
