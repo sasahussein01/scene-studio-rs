@@ -31,7 +31,14 @@ fn put_string(env: &mut jni::JNIEnv, values: &JObject, key: &str, value: &str) -
     .is_ok()
 }
 
-fn inner(env: &mut jni::JNIEnv, activity: &JObject, name: &str) -> Option<MediaTarget> {
+fn inner(
+    env: &mut jni::JNIEnv,
+    activity: &JObject,
+    name: &str,
+    class: &str,
+    mime: &str,
+    folder: &str,
+) -> Option<MediaTarget> {
     let resolver = env
         .call_method(
             activity,
@@ -53,7 +60,7 @@ fn inner(env: &mut jni::JNIEnv, activity: &JObject, name: &str) -> Option<MediaT
         return None;
     }
 
-    let media = env.find_class("android/provider/MediaStore$Video$Media").ok()?;
+    let media = env.find_class(class).ok()?;
     let collection = env
         .get_static_field(media, "EXTERNAL_CONTENT_URI", "Landroid/net/Uri;")
         .ok()?
@@ -64,8 +71,8 @@ fn inner(env: &mut jni::JNIEnv, activity: &JObject, name: &str) -> Option<MediaT
         .new_object("android/content/ContentValues", "()V", &[])
         .ok()?;
     if !put_string(env, &values, "display_name", name)
-        || !put_string(env, &values, "mime_type", "video/mp4")
-        || !put_string(env, &values, "relative_path", "Movies/Scene Studio")
+        || !put_string(env, &values, "mime_type", mime)
+        || !put_string(env, &values, "relative_path", folder)
     {
         return None;
     }
@@ -208,12 +215,43 @@ pub fn stop_export_service() {
     }
 }
 
+/// A still goes to the pictures collection, so it shows up in the gallery next
+/// to the videos rather than in a folder he has to find.
+pub fn create_image(name: &str) -> Option<MediaTarget> {
+    let context = ndk_context::android_context();
+    let vm = unsafe { JavaVM::from_raw(context.vm().cast()) }.ok()?;
+    let mut env = vm.attach_current_thread().ok()?;
+    let activity = unsafe { JObject::from_raw(context.context().cast()) };
+    let result = inner(
+        &mut env,
+        &activity,
+        name,
+        "android/provider/MediaStore$Images$Media",
+        "image/png",
+        "Pictures/Scene Studio",
+    );
+    if let Ok(true) = env.exception_check() {
+        let _ = env.exception_describe();
+        let _ = env.exception_clear();
+        log::error!("JNI exception while publishing an image to MediaStore");
+        return None;
+    }
+    result
+}
+
 pub fn create_video(name: &str) -> Option<MediaTarget> {
     let context = ndk_context::android_context();
     let vm = unsafe { JavaVM::from_raw(context.vm().cast()) }.ok()?;
     let mut env = vm.attach_current_thread().ok()?;
     let activity = unsafe { JObject::from_raw(context.context().cast()) };
-    let result = inner(&mut env, &activity, name);
+    let result = inner(
+        &mut env,
+        &activity,
+        name,
+        "android/provider/MediaStore$Video$Media",
+        "video/mp4",
+        "Movies/Scene Studio",
+    );
     if let Ok(true) = env.exception_check() {
         let _ = env.exception_describe();
         let _ = env.exception_clear();

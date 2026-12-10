@@ -2,7 +2,7 @@
 
 use std::ffi::c_void;
 use std::fs::File;
-use std::os::unix::io::AsRawFd;
+use std::os::unix::io::{AsRawFd, FromRawFd};
 use std::time::{Duration, Instant};
 
 use android_activity::input::{InputEvent, MotionAction};
@@ -29,7 +29,7 @@ const PROBE_COLOR: [f32; 4] = [0.05, 0.80, 0.30, 1.0];
 const PROBE_MILLIS: u64 = 2200;
 
 /// Drawn in the top bar, so a screenshot names the build.
-const VERSION_TEXT: &str = "0.18.0";
+const VERSION_TEXT: &str = "0.19.0";
 
 const EXPORT_W: i32 = 1920;
 const EXPORT_H: i32 = 1080;
@@ -139,6 +139,7 @@ enum Action {
     Shape,
     Material,
     Undo,
+    Still,
     /// Not a target: a bar or a divider behind the buttons.
     None,
 }
@@ -226,6 +227,7 @@ fn build_buttons(width: f32, height: f32) -> Vec<Button> {
         (Action::Shape, "SHAPE"),
         (Action::Material, "MAT"),
         (Action::Undo, "UNDO"),
+        (Action::Still, "STILL"),
         (Action::KeyA, "KEY A"),
         (Action::KeyB, "KEY B"),
     ];
@@ -719,6 +721,10 @@ pub fn run(app: AndroidApp) {
     let mut grab_offset = Vec3::ZERO;
     let mut grab_dirty = false;
     let mut obj_pinch: Option<(f32, f32)> = None;
+    // A still is captured at the end of the frame that was already drawn, so
+    // what he gets is the frame he was looking at.
+    let mut still_wanted = false;
+    let mut still_note: Option<(Instant, String)> = None;
     let mut probe_deadline: Option<Instant> = None;
 
     trace::line("entering the main loop");
@@ -1103,6 +1109,10 @@ pub fn run(app: AndroidApp) {
                                                     trace::line("export already running");
                                                 }
                                             }
+                                            Action::Still => {
+                                                still_wanted = true;
+                                                trace::line("still requested");
+                                            }
                                             // A bar or a divider: not a target.
                                             Action::None => {}
                                         }
@@ -1265,6 +1275,62 @@ pub fn run(app: AndroidApp) {
                     Some(r) => {
                         let (dw, dh) = r.dims();
                         r.draw(&camera, &scene.cubes, selected, 0.35, dw, dh);
+                        if still_wanted {
+                            still_wanted = false;
+                            if let Some(gl) = &gl {
+                                let mut px = vec![0u8; (dw as usize) * (dh as usize) * 4];
+                                unsafe {
+                                    gl.read_pixels(
+                                        0,
+                                        0,
+                                        dw,
+                                        dh,
+                                        glow::RGBA,
+                                        glow::UNSIGNED_BYTE,
+                                        glow::PixelPackData::Slice(Some(&mut px)),
+                                    );
+                                }
+                                crate::png::flip_rows(dw as usize, dh as usize, &mut px);
+                                let stamp = std::time::SystemTime::now()
+                                    .duration_since(std::time::UNIX_EPOCH)
+                                    .map(|d| d.as_secs())
+                                    .unwrap_or(0);
+                                let name = format!("scene-{}.png", stamp);
+                                let png = crate::png::encode(dw as usize, dh as usize, &px);
+                                if png.is_empty() {
+                                    trace::line("still: encoding failed");
+                                    still_note =
+                                        Some((Instant::now(), "STILL FAILED".to_string()));
+                                } else {
+                                    let wrote = match crate::mediastore::create_image(&name) {
+                                        Some(target) => {
+                                            use std::io::Write;
+                                            let mut f = unsafe { File::from_raw_fd(target.fd) };
+                                            let ok = f.write_all(&png).is_ok();
+                                            if ok {
+                                                trace::line(&format!(
+                                                    "still saved: {} ({} bytes)",
+                                                    target.uri,
+                                                    png.len()
+                                                ));
+                                            }
+                                            ok
+                                        }
+                                        None => false,
+                                    };
+                                    if wrote {
+                                        still_note = Some((
+                                            Instant::now(),
+                                            format!("SAVED {:.0} KB", png.len() as f32 / 1024.0),
+                                        ));
+                                    } else {
+                                        trace::line("still: could not publish to the gallery");
+                                        still_note =
+                                            Some((Instant::now(), "STILL FAILED".to_string()));
+                                    }
+                                }
+                            }
+                        }
                         let (w, h) = (dw as f32, dh as f32);
                         let mut verts = Vec::new();
                         let bar_h = (h * 0.075).max(72.0);
@@ -1348,6 +1414,24 @@ pub fn run(app: AndroidApp) {
                                 lpx,
                                 [0.90, 0.92, 0.97, 0.95],
                             );
+                        }
+                        if let Some((at, note)) = &still_note {
+                            if at.elapsed() < Duration::from_secs(4) {
+                                let tpx = (h * 0.020).clamp(3.0, 7.0);
+                                let tw = crate::font::width(note, tpx);
+                                let base_y = match buttons.first() {
+                                    Some(b) => b.y - 9.0 * tpx - 18.0,
+                                    None => h * 0.18,
+                                };
+                                push_text(
+                                    &mut verts,
+                                    note,
+                                    (w - tw) * 0.5,
+                                    base_y,
+                                    tpx,
+                                    [0.72, 0.95, 0.78, 0.95],
+                                );
+                            }
                         }
                         let progress = match &export_state {
                             ExportState::Running(job) => job.progress(),

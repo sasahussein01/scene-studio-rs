@@ -1,15 +1,21 @@
-It is an editor now, not a preset scene you can only recolour. Every object can
-be moved, turned and resized by hand.
+A still button. STILL in the second row saves the frame you are looking at as a
+PNG, at full screen resolution, into Pictures/Scene Studio in the gallery, and
+shows SAVED with the size for a few seconds. It captures the scene only, not the
+toolbar, so what you post is the picture and nothing else.
 
-Put one finger on an object and drag: it slides across the floor it is standing
-on, and it stays on the floor. Two fingers on the object: pinch to make it
-bigger or smaller, twist to turn it. One finger on empty space still orbits the
-camera, and a tap still selects. Undo puts a moved object back.
+Shadows on big objects are sharp now. The shadow map used to be fitted to a
+fixed area much larger than the scene, so a large object got few texels and its
+shadow edge stepped. The map now fits what is actually in the scene, which is
+several times the texel density for a normal composition, and it refits as
+objects move or grow.
 
-What a move touches: the object, its shadow, the darkening it puts on the floor,
-and the saved scene, so it is still where you left it next time you open the app.
-Scene files from earlier builds load unchanged.
+Move, turn and size with one and two fingers, from 0.18.0, is unchanged: drag an
+object to slide it across the floor, pinch to size it, twist to turn it, one
+finger on empty space to orbit, and undo puts it back.
 
-Still in from before: the studio light and palette, the red accent, contact
-darkening, the 2048 shadow map, the one-piece toolbar, shapes, material presets,
-colour, delete, camera keys, save and load, undo, and the 10 second export.
+The still is written by the platform's own zlib, so the app carries no image
+library and the file stays small.
+
+Still in: the studio light and palette, contact darkening, the one-piece
+toolbar, shapes, material presets, colour, delete, camera keys, save and load,
+undo, and the 10 second video export.

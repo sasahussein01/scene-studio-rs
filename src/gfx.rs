@@ -700,7 +700,7 @@ impl Renderer {
         unsafe {
             let gl = &self.gl;
             // ---- shadow pass (depth only, front faces pushed back)
-            let light_vp = light_view_proj();
+            let light_vp = light_view_proj(cubes);
             let mut shadow_on = 0.0f32;
             if let Some(sh) = &self.shadow {
                 gl.bind_framebuffer(glow::FRAMEBUFFER, Some(sh.fbo));
@@ -1109,10 +1109,21 @@ fn create_target(gl: &glow::Context, width: i32, height: i32) -> Target {
 /// same vector in l_dir(); the two must stay equal.
 pub const SUN_DIR: [f32; 3] = [-0.55, 0.62, 0.55];
 
-fn light_view_proj() -> Mat4 {
+/// The shadow frustum, fitted to what is actually in the scene.
+///
+/// A fixed extent spreads the map over ground nobody is looking at, so a big
+/// object gets few texels and its shadow edge steps. Fitting the extent to the
+/// scene bounds keeps the texel density up wherever the objects are.
+fn light_view_proj(cubes: &[Prim]) -> Mat4 {
     let dir = Vec3::new(SUN_DIR[0], SUN_DIR[1], SUN_DIR[2]).normalize();
     let eye = dir * 30.0;
-    Mat4::orthographic_rh_gl(-18.0, 18.0, -18.0, 18.0, 1.0, 70.0)
+    let mut reach: f32 = 3.0;
+    for (pos, _, _, _, scale) in cubes {
+        let r = pos.x.abs().max(pos.z.abs()) + shapes::HALF * 1.2 * scale + 0.5;
+        reach = reach.max(r);
+    }
+    let extent = reach.min(18.0).max(3.0);
+    Mat4::orthographic_rh_gl(-extent, extent, -extent, extent, 1.0, 70.0)
         * Mat4::look_at_rh(eye, Vec3::ZERO, Vec3::Y)
 }
 

@@ -13,6 +13,7 @@ mod font;
 mod export;
 mod gfx;
 mod mediastore;
+mod png;
 mod shapes;
 mod trace;
 
