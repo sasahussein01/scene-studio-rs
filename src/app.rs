@@ -29,7 +29,7 @@ const PROBE_COLOR: [f32; 4] = [0.05, 0.80, 0.30, 1.0];
 const PROBE_MILLIS: u64 = 2200;
 
 /// Drawn in the top bar, so a screenshot names the build.
-const VERSION_TEXT: &str = "0.23.0";
+const VERSION_TEXT: &str = "0.24.0";
 
 const EXPORT_W: i32 = 1920;
 const EXPORT_H: i32 = 1080;
@@ -57,6 +57,10 @@ struct Scene {
     sun_az: f32,
     sun_el: f32,
     sun_warm: f32,
+    /// Export shape: 0 landscape 16:9, 1 portrait 9:16, 2 square.
+    export_aspect: u8,
+    /// Export length in seconds.
+    export_seconds: i32,
     /// Camera poses the export flies between, saved with the scene so a
     /// move survives closing the app.
     key_a: Option<Pose>,
@@ -69,6 +73,8 @@ impl Scene {
             sun_az: -0.78,
             sun_el: 0.67,
             sun_warm: 0.35,
+            export_aspect: 0,
+            export_seconds: 10,
             cubes: Vec::new(),
             next_color: 0,
             key_a: None,
@@ -149,6 +155,8 @@ enum Action {
     Undo,
     Redo,
     Dup,
+    Aspect,
+    Length,
     Still,
     /// Not a target: a bar or a divider behind the buttons.
     None,
@@ -273,6 +281,27 @@ fn build_buttons(width: f32, height: f32) -> Vec<Button> {
             tint: [0.09, 0.11, 0.15, 0.92],
             icon: [0.55, 0.80, 0.95, 1.0],
             bg: -1.0,
+        });
+    }
+    // Export options, top right under the version: the shape of the frame and
+    // how long the video runs.
+    let chip_w = (width * 0.20).clamp(150.0, 260.0);
+    let chip_y = (height * 0.075).max(72.0) + 24.0;
+    for (i, (action, label)) in [(Action::Aspect, "SIZE"), (Action::Length, "LEN")]
+        .into_iter()
+        .enumerate()
+    {
+        out.push(Button {
+            x: width - pad - chip_w * (2 - i) as f32 - gap * (1 - i) as f32,
+            y: chip_y,
+            w: chip_w,
+            h: key,
+            action,
+            label,
+            shape: 0.0,
+            tint: [0.09, 0.11, 0.15, 0.92],
+            icon: [0.0; 4],
+            bg: 0.0,
         });
     }
     // Hairlines between the keys, drawn after the bar.
@@ -534,6 +563,10 @@ fn save_scene(app: &AndroidApp, scene: &Scene) {
         ));
     }
     text.push_str(&format!(
+        "export {} {}\n",
+        scene.export_aspect, scene.export_seconds
+    ));
+    text.push_str(&format!(
         "sun {:.4} {:.4} {:.4}\n",
         scene.sun_az, scene.sun_el, scene.sun_warm
     ));
@@ -574,6 +607,14 @@ fn load_scene(app: &AndroidApp) -> Option<Scene> {
     let mut scene = Scene::empty();
     for line in lines {
         let mut words = line.split_whitespace();
+        if let (Some("export"), Some(_)) = (words.next(), words.next()) {
+            let nums: Vec<f32> = words.filter_map(|t| t.parse().ok()).collect();
+            if nums.len() >= 2 {
+                scene.export_aspect = nums[0].max(0.0).min(2.0) as u8;
+                scene.export_seconds = (nums[1] as i32).clamp(3, 30);
+            }
+            continue;
+        }
         if let (Some("sun"), Some(_)) = (words.next(), words.next()) {
             let nums: Vec<f32> = words.filter_map(|t| t.parse().ok()).collect();
             if nums.len() >= 3 {
@@ -636,13 +677,31 @@ fn load_scene(app: &AndroidApp) -> Option<Scene> {
     Some(scene)
 }
 
-fn start_export(app: &AndroidApp, egl: &Egl) -> Option<ExportJob> {
+/// The frame size for each export shape. Landscape 1920x1080 is what earlier
+/// builds always made, so it stays the default.
+fn export_size(aspect: u8) -> (i32, i32) {
+    match aspect {
+        1 => (1080, 1920),
+        2 => (1080, 1080),
+        _ => (1920, 1080),
+    }
+}
+
+fn aspect_name(aspect: u8) -> &'static str {
+    match aspect {
+        1 => "9:16",
+        2 => "1:1",
+        _ => "16:9",
+    }
+}
+
+fn start_export(app: &AndroidApp, egl: &Egl, width: i32, height: i32, seconds: i32) -> Option<ExportJob> {
     let stamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0);
     let name = format!("scene-{}.mp4", stamp);
-    let frames = EXPORT_SECONDS * EXPORT_FPS;
+    let frames = (seconds.max(1)) * EXPORT_FPS;
 
     // The gallery first: a video he cannot find is worse than no video. If
     // MediaStore refuses (old Android, no scoped storage) fall back to the
@@ -650,8 +709,8 @@ fn start_export(app: &AndroidApp, egl: &Egl) -> Option<ExportJob> {
     crate::mediastore::start_export_service();
     let mut job = if let Some(target) = crate::mediastore::create_video(&name) {
         ExportJob::new(
-            EXPORT_W,
-            EXPORT_H,
+            width,
+            height,
             EXPORT_FPS,
             frames,
             target.uri,
@@ -674,8 +733,8 @@ fn start_export(app: &AndroidApp, egl: &Egl) -> Option<ExportJob> {
         };
         let fd = file.as_raw_fd();
         ExportJob::new(
-            EXPORT_W,
-            EXPORT_H,
+            width,
+            height,
             EXPORT_FPS,
             frames,
             path.to_string_lossy().to_string(),
@@ -1236,7 +1295,15 @@ pub fn run(app: AndroidApp) {
                                                 if matches!(export_state, ExportState::Idle) {
                                                     match egl.as_ref() {
                                                         Some(e) => {
-                                                            match start_export(&app, e) {
+                                                            let (ew, eh) =
+                                                                export_size(scene.export_aspect);
+                                                            match start_export(
+                                                                &app,
+                                                                e,
+                                                                ew,
+                                                                eh,
+                                                                scene.export_seconds,
+                                                            ) {
                                                                 Some(job) => {
                                                                     export_state =
                                                                         ExportState::Running(job);
@@ -1254,6 +1321,28 @@ pub fn run(app: AndroidApp) {
                                                 } else {
                                                     trace::line("export already running");
                                                 }
+                                            }
+                                            Action::Aspect => {
+                                                scene.export_aspect =
+                                                    (scene.export_aspect + 1) % 3;
+                                                save_scene(&app, &scene);
+                                                trace::line(&format!(
+                                                    "export shape {}",
+                                                    aspect_name(scene.export_aspect)
+                                                ));
+                                            }
+                                            Action::Length => {
+                                                scene.export_seconds =
+                                                    match scene.export_seconds {
+                                                        5 => 10,
+                                                        10 => 20,
+                                                        _ => 5,
+                                                    };
+                                                save_scene(&app, &scene);
+                                                trace::line(&format!(
+                                                    "export length {}s",
+                                                    scene.export_seconds
+                                                ));
                                             }
                                             Action::Still => {
                                                 still_wanted = true;
@@ -1642,6 +1731,23 @@ pub fn run(app: AndroidApp) {
                                     shape = 4.0;
                                     icon = [0.55, 0.95, 0.60, 1.0];
                                 }
+                            }
+                            if b.action == Action::Aspect || b.action == Action::Length {
+                                let value = if b.action == Action::Aspect {
+                                    aspect_name(scene.export_aspect).to_string()
+                                } else {
+                                    format!("{}s", scene.export_seconds)
+                                };
+                                let vpx = (b.h * 0.034).clamp(2.4, 7.0);
+                                let vwid = crate::font::width(&value, vpx);
+                                push_text(
+                                    &mut verts,
+                                    &value,
+                                    b.x + (b.w - vwid) * 0.5,
+                                    b.y + b.h * 0.16,
+                                    vpx,
+                                    [1.0, 0.86, 0.55, 0.98],
+                                );
                             }
                             let iw = b.w * 0.46;
                             let ih = b.h * 0.46;
