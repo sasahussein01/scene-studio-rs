@@ -137,7 +137,7 @@ void main() {
     // Key: warm, hard shadow, so every surface has a lit side and a dark one.
     vec3 l = u_sun_dir;
     // Warm at one end, cool at the other: the same light, two moods.
-    vec3 key_col = mix(vec3(0.80, 0.88, 1.10), vec3(1.18, 1.02, 0.80), u_warm) * 1.42;
+    vec3 key_col = mix(vec3(0.80, 0.88, 1.10), vec3(1.18, 1.02, 0.80), u_warm) * 1.05;
     // Fill: cool, from the opposite side, no shadow, low.
     vec3 fl = normalize(vec3(-0.62, 0.28, -0.72));
     vec3 fill_col = vec3(0.42, 0.56, 0.88) * 0.20;

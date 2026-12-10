@@ -44,24 +44,32 @@ const EXPORT_SECONDS: i32 = 10;
 // like a still life under a studio light, not a set of children's blocks.
 // One saturated accent, used once, does the work five bright colours were
 // failing to do. The colour control is still there for him to use.
+/// The colours things are actually made of, described the way a person would
+/// describe a room rather than the way a colour picker would list swatches.
+///
+/// These are albedos, not looks: they are what the surface reflects before any
+/// light lands on it, and the key light is warm, so a neutral albedo comes back
+/// pink. That is why the pale stone here is warm-neutral rather than blue-grey,
+/// and why nothing in the list is pastel. A pastel albedo under a warm key is
+/// how the scene ended up looking like plastic.
 const PALETTE: [[f32; 3]; 7] = [
-    [0.330, 0.335, 0.345], // grey concrete
-    [0.20, 0.135, 0.105], // dark clay
-    [0.615, 0.630, 0.660], // brushed steel
-    [0.62, 0.145, 0.105], // the one accent
-    [0.460, 0.462, 0.470], // pale stone
-    [0.15, 0.165, 0.195], // deep slate
-    [0.175, 0.265, 0.155], // sage, the one green: leaves need to be leaves
+    [0.215, 0.212, 0.205], // plaster wall, warm-neutral grey
+    [0.200, 0.150, 0.112], // walnut: the timber everything wooden is made of
+    [0.640, 0.615, 0.570], // off-white linen, for the lamp shade
+    [0.430, 0.205, 0.130], // terracotta, the one warm accent
+    [0.470, 0.452, 0.420], // pale stone top, warm rather than blue
+    [0.085, 0.090, 0.100], // blackened steel, for stems and frames
+    [0.115, 0.195, 0.098], // leaf green, deep enough to stay green in shadow
 ];
 
 /// The opening composition: slot, x, z, turn, size, palette index. Kept as
 /// data so the harness renders the same room the app opens with.
 const ROOM: [(usize, f32, f32, f32, f32, usize); 5] = [
-    (0, 0.00, 0.05, 0.16, 1.00, 4),   // table, pale stone, centre
-    (1, -1.02, 0.50, 1.25, 0.95, 1),  // chair, dark clay, facing the table
-    (1, 1.02, 0.54, -1.25, 0.95, 1),  // chair, dark clay, facing the table
-    (2, 1.15, -0.95, 0.00, 1.00, 2),  // lamp, brushed steel, back right
-    (7, -1.62, -1.15, 0.00, 1.00, 6), // plant, sage, back left
+    (0, 0.00, 0.05, 0.16, 1.00, 1),   // table, walnut, centre
+    (1, -1.02, 0.50, 1.25, 0.95, 0),  // chair, plaster-painted, facing the table
+    (1, 1.02, 0.54, -1.25, 0.95, 0),  // chair, plaster-painted, facing the table
+    (2, 1.15, -0.95, 0.00, 1.00, 2),  // lamp, off-white linen shade, back right
+    (7, -1.62, -1.15, 0.00, 1.00, 6), // plant, leaf green, back left
 ];
 
 struct Scene {
