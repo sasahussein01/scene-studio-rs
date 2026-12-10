@@ -29,7 +29,7 @@ const PROBE_COLOR: [f32; 4] = [0.05, 0.80, 0.30, 1.0];
 const PROBE_MILLIS: u64 = 2200;
 
 /// Drawn in the top bar, so a screenshot names the build.
-const VERSION_TEXT: &str = "0.21.0";
+const VERSION_TEXT: &str = "0.22.0";
 
 const EXPORT_W: i32 = 1920;
 const EXPORT_H: i32 = 1080;
@@ -480,6 +480,22 @@ fn dial_centre(w: f32, h: f32) -> (f32, f32, f32) {
     (30.0 + r, bar_h + 24.0 + r, r)
 }
 
+/// The warmth slider, to the right of the dial: cool at the left, amber at the
+/// right.
+fn warm_rect(w: f32, h: f32) -> (f32, f32, f32, f32) {
+    let (cx, cy, rad) = dial_centre(w, h);
+    let x = cx + rad + 22.0;
+    let width = (rad * 3.0).max(200.0);
+    let height = (rad * 0.34).max(18.0);
+    (x, cy - height * 0.5, width, height)
+}
+
+fn in_warm(w: f32, h: f32, x: f32, y: f32) -> bool {
+    let (wx, wy, ww, wh) = warm_rect(w, h);
+    // A taller target than the track itself, so a thumb can find it.
+    x >= wx - 10.0 && x <= wx + ww + 10.0 && y >= wy - wh * 1.4 && y <= wy + wh * 2.4
+}
+
 fn in_dial(w: f32, h: f32, x: f32, y: f32) -> bool {
     let (cx, cy, r) = dial_centre(w, h);
     let (dx, dy) = (x - cx, y - cy);
@@ -784,6 +800,7 @@ pub fn run(app: AndroidApp) {
     let mut still_wanted = false;
     let mut still_note: Option<(Instant, String)> = None;
     let mut dial_drag = false;
+    let mut warm_drag = false;
     let mut probe_deadline: Option<Instant> = None;
 
     trace::line("entering the main loop");
@@ -880,9 +897,12 @@ pub fn run(app: AndroidApp) {
                                     }
                                     None => (0.0, 0.0),
                                 };
-                                dial_drag =
-                                    sw > 0.0 && in_dial(sw, sh, last_touch.0, last_touch.1);
-                                active_button = if dial_drag {
+                                dial_drag = sw > 0.0
+                                    && !in_warm(sw, sh, last_touch.0, last_touch.1)
+                                    && in_dial(sw, sh, last_touch.0, last_touch.1);
+                                warm_drag = sw > 0.0
+                                    && in_warm(sw, sh, last_touch.0, last_touch.1);
+                                active_button = if dial_drag || warm_drag {
                                     None
                                 } else {
                                     hit(&buttons, last_touch.0, last_touch.1)
@@ -919,8 +939,10 @@ pub fn run(app: AndroidApp) {
                                         }
                                     }
                                 }
-                                dragging =
-                                    active_button.is_none() && grab.is_none() && !dial_drag;
+                                dragging = active_button.is_none()
+                                    && grab.is_none()
+                                    && !dial_drag
+                                    && !warm_drag;
                             }
                             pinch_distance = None;
                         }
@@ -931,7 +953,16 @@ pub fn run(app: AndroidApp) {
                             }
                         }
                         MotionAction::Move => {
-                            if dial_drag && m.pointer_count() > 0 {
+                            if warm_drag && m.pointer_count() > 0 {
+                                let p = m.pointer_at_index(0);
+                                if let Some(r) = renderer.as_ref() {
+                                    let (dw, dh) = r.dims();
+                                    let (wx, _, ww, _) = warm_rect(dw as f32, dh as f32);
+                                    scene.sun_warm =
+                                        ((p.x() - wx) / ww.max(1.0)).clamp(0.0, 1.0);
+                                }
+                                tap_moved += 40.0;
+                            } else if dial_drag && m.pointer_count() > 0 {
                                 let p = m.pointer_at_index(0);
                                 if let Some(r) = renderer.as_ref() {
                                     let (dw, dh) = r.dims();
@@ -1233,10 +1264,11 @@ pub fn run(app: AndroidApp) {
                                     selected = picked;
                                 }
                             }
-                            if dial_drag {
+                            if dial_drag || warm_drag {
                                 save_scene(&app, &scene);
                                 trace::line("sun moved");
                             }
+                            warm_drag = false;
                             if grab_dirty {
                                 save_scene(&app, &scene);
                                 trace::line("primitive moved");
@@ -1261,6 +1293,7 @@ pub fn run(app: AndroidApp) {
                             dragging = false;
                             pinch_distance = None;
                             dial_drag = false;
+                            warm_drag = false;
                         }
                         _ => {}
                     }
@@ -1522,6 +1555,48 @@ pub fn run(app: AndroidApp) {
                                 dpx * 6.0,
                                 1.0,
                                 [1.0, 0.86, 0.45, 0.98],
+                            );
+                        }
+                        {
+                            // The warmth slider: a track, a fill and a knob.
+                            let (wx, wy, ww, wh) = warm_rect(w, h);
+                            push_rect(
+                                &mut verts,
+                                wx,
+                                wy,
+                                ww,
+                                wh,
+                                0.0,
+                                [0.09, 0.10, 0.14, 0.75],
+                            );
+                            let fill = (ww * scene.sun_warm).max(wh * 0.6);
+                            push_rect(
+                                &mut verts,
+                                wx,
+                                wy,
+                                fill,
+                                wh,
+                                0.0,
+                                [0.95, 0.66, 0.30, 0.85],
+                            );
+                            let knob = wh * 1.25;
+                            push_rect(
+                                &mut verts,
+                                (wx + ww * scene.sun_warm - knob * 0.5).clamp(wx, wx + ww - knob),
+                                wy - (knob - wh) * 0.5,
+                                knob,
+                                knob,
+                                1.0,
+                                [1.0, 0.90, 0.70, 0.98],
+                            );
+                            let lpx = (wh * 0.62).clamp(2.2, 7.0);
+                            push_text(
+                                &mut verts,
+                                "WARM",
+                                wx,
+                                wy + wh + lpx * 1.6,
+                                lpx,
+                                [0.92, 0.93, 0.97, 0.90],
                             );
                         }
                         if let Some(first) = buttons.first() {

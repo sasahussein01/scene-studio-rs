@@ -1,13 +1,11 @@
-Redo, and a duplicate button.
+The sun has a warmth slider now, next to the dial: cool at the left end, amber
+at the right. It relights the scene the same way the dial does and it is saved
+with the scene, so a scene reopens with the light and the mood you left it in.
 
-REDO undoes an undo, as far as the undo history goes, and any new change clears
-it. DUP copies the selected object and puts the copy beside it, a step nearer, so
-the copy is the one you are holding and you can move it straight away.
+Also in from the last build: REDO, and DUP which copies the selected object and
+puts the copy beside it, a step nearer, ready to move.
 
-The second row is now eight keys: SHAPE, MAT, DUP, UNDO, REDO, STILL, KEY A,
-KEY B, still one bar with dividers.
-
-The sun dial, move/turn/size, the STILL PNG, sharp fitted shadows, the studio
-palette and backdrop, the one-piece toolbar, shapes, material presets, colour,
-delete, camera keys, save and load, undo, and the 10 second video export are all
-unchanged and still in.
+Everything else is unchanged: move, turn and size any object with one and two
+fingers, the STILL PNG into the gallery, sharp fitted shadows, the studio palette
+and backdrop, the one-piece toolbar, shapes, material presets, colour, delete,
+camera keys, save and load, undo, and the 10 second video export.
