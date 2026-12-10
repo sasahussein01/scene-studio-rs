@@ -29,7 +29,7 @@ const PROBE_COLOR: [f32; 4] = [0.05, 0.80, 0.30, 1.0];
 const PROBE_MILLIS: u64 = 2200;
 
 /// Drawn in the top bar, so a screenshot names the build.
-const VERSION_TEXT: &str = "0.38.0";
+const VERSION_TEXT: &str = "0.39.0";
 
 const EXPORT_W: i32 = 1920;
 const EXPORT_H: i32 = 1080;
@@ -322,6 +322,8 @@ fn build_buttons(width: f32, height: f32) -> Vec<Button> {
     // Two rows of four. Eight keys in one row left each label about a third of
     // the width it needed, and a caption nobody can read is decoration: these
     // are the words that explain the control above them, so they get the room.
+    // They read left to right then down, the order they were in as one row, so
+    // the first key he ever learned is still the first one he meets.
     let per_row = 4usize;
     let bar_w = total;
     let kw = (bar_w - gap * (per_row as f32 - 1.0)) / per_row as f32;
@@ -335,7 +337,7 @@ fn build_buttons(width: f32, height: f32) -> Vec<Button> {
     let key_y = y - krow - gap * 0.8;
     let row_gap = gap * 0.55;
     for row in 0..2usize {
-        let row_y = key_y - row as f32 * (krow + row_gap);
+        let row_y = key_y - (1.0 - row as f32) * (krow + row_gap);
         // One continuous bar behind each row, so the pair reads as a toolbar
         // and not as eight loose chips.
         out.push(Button {
@@ -2116,10 +2118,14 @@ pub fn run(app: AndroidApp) {
                         );
                         let px = (bar_h * 0.055).clamp(3.0, 7.0);
                         let text_y = (bar_h - 7.0 * px) * 0.5;
+                        // The bar's box is drawn a little inside its rect, so
+                        // the words keep their margin from the edge of the
+                        // pill he sees, not from the edge of the screen.
+                        let edge = w * 0.06 + bar_h * 0.10;
                         push_text(
                             &mut verts,
                             "SCENE STUDIO",
-                            30.0,
+                            edge,
                             text_y,
                             px,
                             [0.95, 0.96, 1.0, 0.96],
@@ -2128,7 +2134,7 @@ pub fn run(app: AndroidApp) {
                         push_text(
                             &mut verts,
                             VERSION_TEXT,
-                            w - vw - 30.0,
+                            w - vw - edge,
                             text_y,
                             px,
                             [0.72, 0.80, 0.98, 0.96],
@@ -2266,7 +2272,8 @@ pub fn run(app: AndroidApp) {
                                     .map(|b| b.y)
                                     .fold(h, f32::min);
                                 let px0 = (w * 0.030).clamp(14.0, 40.0);
-                                let py0 = (top - lead * 2.0 - panel_h).max(h * 0.30);
+                                let py0 =
+                                    (top - lead * 3.5 - panel_h).max(h * 0.30);
                                 push_rect(
                                     &mut verts,
                                     px0,
