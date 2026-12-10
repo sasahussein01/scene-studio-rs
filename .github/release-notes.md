@@ -1,23 +1,15 @@
-The frame is fuller: the camera came in closer and looks down a little more, the
-still life is tighter, and the studio floor now runs up the frame instead of
-stopping halfway, so the space above the objects reads as a lit floor rather
-than an empty wall.
+It is an editor now, not a preset scene you can only recolour. Every object can
+be moved, turned and resized by hand.
 
-Metal reads as metal. The steel cylinder was a silhouette because there was
-nothing for it to reflect; it now picks up a tall strip light, bright on one
-side and dark on the other, with the highlight running down its height the way
-brushed steel does in a studio.
+Put one finger on an object and drag: it slides across the floor it is standing
+on, and it stays on the floor. Two fingers on the object: pinch to make it
+bigger or smaller, twist to turn it. One finger on empty space still orbits the
+camera, and a tap still selects. Undo puts a moved object back.
 
-The grid sits under the objects instead of competing with them: both grid
-weights came down a step, so the lines read as floor markings.
+What a move touches: the object, its shadow, the darkening it puts on the floor,
+and the saved scene, so it is still where you left it next time you open the app.
+Scene files from earlier builds load unchanged.
 
-One toolbar. The second row is a single bar with hairline dividers between the
-keys, lined up with the row below, instead of five separate chips.
-
-Everything from the studio pass is in: the warm key light with a cool fill, the
-close light that gives every face a gradient, the still life palette with one
-red accent, contact darkening under every object, the 2048 shadow map, and the
-studio backdrop the floor fades into.
-
-Undo, colour, shapes, material presets, camera keys, save and load and the
-10 second export are unchanged and still in.
+Still in from before: the studio light and palette, the red accent, contact
+darkening, the 2048 shadow map, the one-piece toolbar, shapes, material presets,
+colour, delete, camera keys, save and load, undo, and the 10 second export.

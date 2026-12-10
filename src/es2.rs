@@ -235,7 +235,7 @@ impl SimpleRenderer {
     pub fn draw(
         &mut self,
         camera: &Camera,
-        cubes: &[(Vec3, Vec3, u8)],
+        cubes: &[crate::gfx::Prim],
         _selected: Option<usize>,
         _exposure: f32,
         w: i32,
@@ -273,8 +273,8 @@ impl SimpleRenderer {
             gl.uniform_1_f32(gl.get_uniform_location(self.scene_prog, "u_grid").as_ref(), 1.0);
             self.draw_mesh(&self.ground);
             gl.uniform_1_f32(gl.get_uniform_location(self.scene_prog, "u_grid").as_ref(), 0.0);
-            for (pos, color, packed) in cubes {
-                let mvp = view_proj * Mat4::from_translation(*pos);
+            for (pos, color, packed, yaw, scale) in cubes {
+                let mvp = view_proj * crate::gfx::prim_model(*pos, *yaw, *scale);
                 gl.uniform_matrix_4_f32_slice(
                     gl.get_uniform_location(self.scene_prog, "u_mvp").as_ref(),
                     false,

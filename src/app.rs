@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use android_activity::input::{InputEvent, MotionAction};
 use android_activity::{AndroidApp, InputStatus, MainEvent, PollEvent};
-use glam::Vec3;
+use glam::{Mat3, Vec3};
 use glow::HasContext;
 
 use crate::egl::{self, Egl, EGLSurface};
@@ -29,7 +29,7 @@ const PROBE_COLOR: [f32; 4] = [0.05, 0.80, 0.30, 1.0];
 const PROBE_MILLIS: u64 = 2200;
 
 /// Drawn in the top bar, so a screenshot names the build.
-const VERSION_TEXT: &str = "0.17.0";
+const VERSION_TEXT: &str = "0.18.0";
 
 const EXPORT_W: i32 = 1920;
 const EXPORT_H: i32 = 1080;
@@ -50,7 +50,7 @@ const PALETTE: [[f32; 3]; 6] = [
 ];
 
 struct Scene {
-    cubes: Vec<(Vec3, Vec3, u8)>,
+    cubes: Vec<crate::gfx::Prim>,
     next_color: usize,
     /// Camera poses the export flies between, saved with the scene so a
     /// move survives closing the app.
@@ -97,9 +97,13 @@ impl Scene {
                 3 => crate::shapes::pack(crate::shapes::SHAPE_PYRAMID, 0),
                 _ => crate::shapes::pack(crate::shapes::SHAPE_CUBE, 3),
             };
-            scene
-                .cubes
-                .push((Vec3::new(x, y, z), Vec3::new(c[0], c[1], c[2]), shape));
+            scene.cubes.push((
+                Vec3::new(x, y, z),
+                Vec3::new(c[0], c[1], c[2]),
+                shape,
+                0.0,
+                1.0,
+            ));
         }
         scene
     }
@@ -111,7 +115,8 @@ impl Scene {
         let angle = n * 1.1;
         let radius = 1.6 + 0.45 * n;
         let pos = Vec3::new(angle.cos() * radius, 0.7, angle.sin() * radius);
-        self.cubes.push((pos, Vec3::new(c[0], c[1], c[2]), shape));
+        self.cubes
+            .push((pos, Vec3::new(c[0], c[1], c[2]), shape, 0.0, 1.0));
         if self.cubes.len() > 24 {
             self.cubes.remove(0);
         }
@@ -276,12 +281,19 @@ fn build_buttons(width: f32, height: f32) -> Vec<Button> {
 }
 
 /// Ray against the axis aligned box of each primitive; nearest hit wins.
-fn pick(origin: Vec3, dir: Vec3, cubes: &[(Vec3, Vec3, u8)]) -> Option<usize> {
+fn pick(origin: Vec3, dir: Vec3, cubes: &[crate::gfx::Prim]) -> Option<usize> {
     let mut best: Option<(f32, usize)> = None;
-    for (i, (pos, _, _)) in cubes.iter().enumerate() {
-        let half = Vec3::splat(crate::shapes::HALF + 0.03);
-        let min = *pos - half;
-        let max = *pos + half;
+    for (i, (pos, _, _, yaw, scale)) in cubes.iter().enumerate() {
+        // Into the primitive's own frame, so a turned or resized object is
+        // still a box test: un-rotate the ray and shrink it by the size.
+        let inv = Mat3::from_rotation_y(-*yaw);
+        let lo = inv * (origin - *pos);
+        let ld = inv * dir;
+        let half = Vec3::splat(crate::shapes::HALF * 1.2 * scale + 0.02);
+        let min = -half;
+        let max = half;
+        let origin = lo;
+        let dir = ld;
         let mut t0 = 0.0f32;
         let mut t1 = 1.0e9f32;
         let mut hit = true;
@@ -406,6 +418,32 @@ fn distance_between(m: &android_activity::input::MotionEvent) -> f32 {
     (dx * dx + dy * dy).sqrt()
 }
 
+/// Two-finger spread and twist, for sizing and turning a grabbed object.
+fn two_finger(m: &android_activity::input::MotionEvent) -> (f32, f32) {
+    if m.pointer_count() < 2 {
+        return (0.0, 0.0);
+    }
+    let a = m.pointer_at_index(0);
+    let b = m.pointer_at_index(1);
+    let dx = b.x() - a.x();
+    let dy = b.y() - a.y();
+    ((dx * dx + dy * dy).sqrt(), dy.atan2(dx))
+}
+
+/// Where a touch lands on the horizontal plane at height `plane_y`. This is
+/// what turns a finger drag into a position on the floor.
+fn plane_hit(camera: &Camera, x: f32, y: f32, w: f32, h: f32, plane_y: f32) -> Option<Vec3> {
+    let (o, d) = screen_ray(camera, x, y, w, h);
+    if d.y.abs() < 1.0e-4 {
+        return None;
+    }
+    let t = (plane_y - o.y) / d.y;
+    if t <= 0.0 {
+        return None;
+    }
+    Some(o + d * t)
+}
+
 fn hit(buttons: &[Button], x: f32, y: f32) -> Option<Action> {
     for b in buttons {
         if b.action == Action::None {
@@ -431,10 +469,10 @@ fn save_scene(app: &AndroidApp, scene: &Scene) {
         None => return,
     };
     let mut text = String::from("scenestudio 1\n");
-    for (pos, color, shape) in &scene.cubes {
+    for (pos, color, shape, yaw, scale) in &scene.cubes {
         text.push_str(&format!(
-            "{:.4} {:.4} {:.4} {:.4} {:.4} {:.4} {}\n",
-            pos.x, pos.y, pos.z, color.x, color.y, color.z, shape
+            "{:.4} {:.4} {:.4} {:.4} {:.4} {:.4} {} {:.4} {:.4}\n",
+            pos.x, pos.y, pos.z, color.x, color.y, color.z, shape, yaw, scale
         ));
     }
     if let Some(k) = scene.key_a {
@@ -493,10 +531,16 @@ fn load_scene(app: &AndroidApp) -> Option<Scene> {
             } else {
                 crate::shapes::SHAPE_CUBE
             };
+            // Older scene files stop at the shape; those primitives load
+            // upright at normal size.
+            let yaw = if nums.len() >= 8 { nums[7] } else { 0.0 };
+            let scale = if nums.len() >= 9 { nums[8].clamp(0.2, 5.0) } else { 1.0 };
             scene.cubes.push((
                 Vec3::new(nums[0], nums[1], nums[2]),
                 Vec3::new(nums[3], nums[4], nums[5]),
                 shape,
+                yaw,
+                scale,
             ));
         }
     }
@@ -590,7 +634,7 @@ impl Backend {
     fn draw(
         &mut self,
         cam: &Camera,
-        cubes: &[(Vec3, Vec3, u8)],
+        cubes: &[crate::gfx::Prim],
         selected: Option<usize>,
         exposure: f32,
         w: i32,
@@ -667,7 +711,14 @@ pub fn run(app: AndroidApp) {
     let mut tap_moved = 0.0f32;
     let mut next_shape: u8 = crate::shapes::SHAPE_CUBE;
     let mut next_material: u8 = 0;
-    let mut history: Vec<Vec<(Vec3, Vec3, u8)>> = Vec::new();
+    let mut history: Vec<Vec<crate::gfx::Prim>> = Vec::new();
+    // The primitive a finger grabbed, the height it is dragged on, and where
+    // on it the finger landed, so it does not jump to the finger.
+    let mut grab: Option<usize> = None;
+    let mut grab_plane = 0.0f32;
+    let mut grab_offset = Vec3::ZERO;
+    let mut grab_dirty = false;
+    let mut obj_pinch: Option<(f32, f32)> = None;
     let mut probe_deadline: Option<Instant> = None;
 
     trace::line("entering the main loop");
@@ -758,15 +809,79 @@ pub fn run(app: AndroidApp) {
                                 tap_start = Some(last_touch);
                                 tap_moved = 0.0;
                                 active_button = hit(&buttons, last_touch.0, last_touch.1);
-                                dragging = active_button.is_none();
+                                // A finger on an object takes hold of it; a
+                                // finger on empty space orbits the camera.
+                                grab = None;
+                                grab_dirty = false;
+                                obj_pinch = None;
+                                if active_button.is_none() {
+                                    if let Some(r) = renderer.as_ref() {
+                                        let (dw, dh) = r.dims();
+                                        let (o, d) = screen_ray(
+                                            &camera,
+                                            last_touch.0,
+                                            last_touch.1,
+                                            dw as f32,
+                                            dh as f32,
+                                        );
+                                        if let Some(i) = pick(o, d, &scene.cubes) {
+                                            let pos = scene.cubes[i].0;
+                                            grab_plane = pos.y;
+                                            grab = Some(i);
+                                            grab_offset = pos
+                                                - plane_hit(
+                                                    &camera,
+                                                    last_touch.0,
+                                                    last_touch.1,
+                                                    dw as f32,
+                                                    dh as f32,
+                                                    grab_plane,
+                                                )
+                                                .unwrap_or(pos);
+                                        }
+                                    }
+                                }
+                                dragging = active_button.is_none() && grab.is_none();
                             }
                             pinch_distance = None;
                         }
                         MotionAction::PointerDown => {
                             pinch_distance = Some(distance_between(m));
+                            if grab.is_some() {
+                                obj_pinch = Some(two_finger(m));
+                            }
                         }
                         MotionAction::Move => {
-                            if m.pointer_count() >= 2 {
+                            if m.pointer_count() >= 2 && grab.is_some() {
+                                // Two fingers on a grabbed object: pinch sizes
+                                // it, twist turns it.
+                                let (dist, ang) = two_finger(m);
+                                if let Some((pd, pa)) = obj_pinch {
+                                    if dist > 1.0 && pd > 1.0 {
+                                        let i = grab.unwrap();
+                                        if !grab_dirty {
+                                            history.push(scene.cubes.clone());
+                                            if history.len() > 24 {
+                                                history.remove(0);
+                                            }
+                                            grab_dirty = true;
+                                        }
+                                        if let Some(entry) = scene.cubes.get_mut(i) {
+                                            let s = (dist / pd).clamp(0.6, 1.7);
+                                            entry.4 = (entry.4 * s).clamp(0.25, 4.0);
+                                            let mut turn = ang - pa;
+                                            while turn > std::f32::consts::PI {
+                                                turn -= std::f32::consts::TAU;
+                                            }
+                                            while turn < -std::f32::consts::PI {
+                                                turn += std::f32::consts::TAU;
+                                            }
+                                            entry.3 += turn;
+                                        }
+                                    }
+                                }
+                                obj_pinch = Some((dist, ang));
+                            } else if m.pointer_count() >= 2 {
                                 let d = distance_between(m);
                                 if let Some(prev) = pinch_distance {
                                     if d > 1.0 && prev > 1.0 {
@@ -775,6 +890,42 @@ pub fn run(app: AndroidApp) {
                                     }
                                 }
                                 pinch_distance = Some(d);
+                            } else if grab.is_some() && m.pointer_count() > 0 {
+                                // One finger on a grabbed object: slide it
+                                // across the floor it is standing on.
+                                let p = m.pointer_at_index(0);
+                                let (x, y) = (p.x(), p.y());
+                                if let Some(r) = renderer.as_ref() {
+                                    let (dw, dh) = r.dims();
+                                    if let Some(hit) = plane_hit(
+                                        &camera,
+                                        x,
+                                        y,
+                                        dw as f32,
+                                        dh as f32,
+                                        grab_plane,
+                                    ) {
+                                        let i = grab.unwrap();
+                                        let mut moved = false;
+                                        if let Some(entry) = scene.cubes.get_mut(i) {
+                                            let target = hit + grab_offset;
+                                            let step = Vec3::new(target.x, entry.0.y, target.z);
+                                            moved = step.distance(entry.0) > 1.0e-4;
+                                            if moved {
+                                                entry.0 = step;
+                                            }
+                                        }
+                                        if moved && !grab_dirty {
+                                            history.push(scene.cubes.clone());
+                                            if history.len() > 24 {
+                                                history.remove(0);
+                                            }
+                                            grab_dirty = true;
+                                        }
+                                    }
+                                }
+                                tap_moved += 40.0;
+                                last_touch = (x, y);
                             } else if dragging && m.pointer_count() > 0 {
                                 let p = m.pointer_at_index(0);
                                 let (x, y) = (p.x(), p.y());
@@ -970,12 +1121,25 @@ pub fn run(app: AndroidApp) {
                                     selected = picked;
                                 }
                             }
+                            if grab_dirty {
+                                save_scene(&app, &scene);
+                                trace::line("primitive moved");
+                            }
+                            grab = None;
+                            obj_pinch = None;
+                            grab_dirty = false;
                             tap_start = None;
                             active_button = None;
                             dragging = false;
                             pinch_distance = None;
                         }
                         MotionAction::Cancel | MotionAction::PointerUp => {
+                            if grab_dirty {
+                                save_scene(&app, &scene);
+                            }
+                            grab = None;
+                            obj_pinch = None;
+                            grab_dirty = false;
                             active_button = None;
                             dragging = false;
                             pinch_distance = None;

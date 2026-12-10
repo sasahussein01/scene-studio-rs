@@ -7,6 +7,18 @@ use std::rc::Rc;
 
 use crate::shapes;
 
+/// One primitive: position, colour, packed shape+material, turn about the
+/// vertical axis in radians, and uniform size. The tuple keeps the renderer
+/// signatures and the scene file simple.
+pub type Prim = (Vec3, Vec3, u8, f32, f32);
+
+/// The model matrix for a primitive: turn, size, then place.
+pub fn prim_model(pos: Vec3, yaw: f32, scale: f32) -> Mat4 {
+    Mat4::from_translation(pos)
+        * Mat4::from_rotation_y(yaw)
+        * Mat4::from_scale(Vec3::splat(1.2 * scale))
+}
+
 const SCENE_VS: &str = r#"#version 300 es
 layout(location=0) in vec3 a_pos;
 layout(location=1) in vec3 a_nrm;
@@ -675,7 +687,7 @@ impl Renderer {
     pub fn draw(
         &mut self,
         camera: &Camera,
-        cubes: &[(Vec3, Vec3, u8)],
+        cubes: &[Prim],
         selected: Option<usize>,
         vignette: f32,
         dst_w: i32,
@@ -711,12 +723,11 @@ impl Renderer {
                     &Mat4::IDENTITY.to_cols_array(),
                 );
                 gl.draw_elements(glow::TRIANGLES, self.ground.count, glow::UNSIGNED_SHORT, 0);
-                for (pos, _, packed) in cubes {
+                for (pos, _, packed, yaw, scale) in cubes {
                     let m = &self.meshes
                         [(shapes::shape_of(*packed) as usize).min(self.meshes.len() - 1)];
                     gl.bind_vertex_array(Some(m.vao));
-                    let model =
-                        Mat4::from_translation(*pos) * Mat4::from_scale(Vec3::new(1.2, 1.2, 1.2));
+                    let model = prim_model(*pos, *yaw, *scale);
                     gl.uniform_matrix_4_f32_slice(
                         gl.get_uniform_location(self.shadow_prog, "u_model")
                             .as_ref(),
@@ -773,12 +784,12 @@ impl Renderer {
 
             let mut prim_table = [0.0f32; 96];
             let mut prim_count = 0i32;
-            for (pos, _, _) in cubes.iter().take(24) {
+            for (pos, _, _, _, scale) in cubes.iter().take(24) {
                 let i = prim_count as usize * 4;
                 prim_table[i] = pos.x;
                 prim_table[i + 1] = pos.y;
                 prim_table[i + 2] = pos.z;
-                prim_table[i + 3] = shapes::HALF * 1.2;
+                prim_table[i + 3] = shapes::HALF * 1.2 * scale;
                 prim_count += 1;
             }
             gl.uniform_1_i32(
@@ -819,12 +830,12 @@ impl Renderer {
                 gl.get_uniform_location(self.scene_prog, "u_kind").as_ref(),
                 0.0,
             );
-            for (pos, color, packed) in cubes {
+            for (pos, color, packed, yaw, scale) in cubes {
                 let m = &self.meshes
                     [(shapes::shape_of(*packed) as usize).min(self.meshes.len() - 1)];
                 let (rough, metal) = shapes::material(shapes::material_of(*packed));
                 gl.bind_vertex_array(Some(m.vao));
-                let model = Mat4::from_translation(*pos) * Mat4::from_scale(Vec3::new(1.2, 1.2, 1.2));
+                let model = prim_model(*pos, *yaw, *scale);
                 gl.uniform_matrix_4_f32_slice(
                     gl.get_uniform_location(self.scene_prog, "u_model").as_ref(),
                     false,
@@ -849,12 +860,12 @@ impl Renderer {
             // Selection: the same primitive again, larger and brighter, so the
             // chosen primitive reads as chosen with no new geometry.
             if let Some(i) = selected {
-                if let Some((pos, color, packed)) = cubes.get(i) {
+                if let Some((pos, color, packed, yaw, scale)) = cubes.get(i) {
                     let m = &self.meshes
                         [(shapes::shape_of(*packed) as usize).min(self.meshes.len() - 1)];
                     gl.bind_vertex_array(Some(m.vao));
-                    let model =
-                        Mat4::from_translation(*pos) * Mat4::from_scale(Vec3::new(1.34, 1.34, 1.34));
+                    let model = prim_model(*pos, *yaw, *scale)
+                        * Mat4::from_scale(Vec3::splat(1.34 / 1.2));
                     gl.uniform_matrix_4_f32_slice(
                         gl.get_uniform_location(self.scene_prog, "u_model").as_ref(),
                         false,
