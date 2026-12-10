@@ -33,7 +33,7 @@ const PROBE_COLOR: [f32; 4] = [0.05, 0.80, 0.30, 1.0];
 const PROBE_MILLIS: u64 = 900;
 
 /// Drawn in the top bar, so a screenshot names the build.
-const VERSION_TEXT: &str = "0.46.0";
+const VERSION_TEXT: &str = "0.46.1";
 
 const EXPORT_W: i32 = 1920;
 const EXPORT_H: i32 = 1080;
@@ -54,8 +54,8 @@ const EXPORT_SECONDS: i32 = 10;
 /// how the scene ended up looking like plastic.
 const PALETTE: [[f32; 3]; 7] = [
     [0.072, 0.090, 0.082], // painted dark green: one flat colour on every face, warm-neutral grey
-    [0.168, 0.138, 0.112], // walnut: value does the work, not saturation: the timber everything wooden is made of
-    [0.600, 0.585, 0.552], // off-white linen, for the lamp shade
+    [0.152, 0.126, 0.106], // walnut: darker, so the bright side stays brown: value does the work, not saturation: the timber everything wooden is made of
+    [0.585, 0.582, 0.570], // off-white linen: neutral, not cream, for the lamp shade
     [0.430, 0.205, 0.130], // terracotta, the one warm accent
     [0.470, 0.452, 0.420], // pale stone top, warm rather than blue
     [0.085, 0.090, 0.100], // blackened steel, for stems and frames
@@ -64,12 +64,11 @@ const PALETTE: [[f32; 3]; 7] = [
 
 /// The opening composition: slot, x, z, turn, size, palette index. Kept as
 /// data so the harness renders the same room the app opens with.
-const ROOM: [(usize, f32, f32, f32, f32, usize); 5] = [
+const ROOM: [(usize, f32, f32, f32, f32, usize); 4] = [
     (0, 0.00, 0.05, 0.16, 1.00, 1),   // table, walnut, centre
     (1, -1.02, 0.50, 1.25, 0.95, 0),  // chair, plaster-painted, facing the table
     (1, 1.02, 0.54, -1.25, 0.95, 0),  // chair, plaster-painted, facing the table
-    (2, 1.15, -0.95, 0.00, 1.00, 2),  // lamp, off-white linen shade, back right
-    (7, -1.62, -1.15, 0.00, 1.00, 6), // plant, leaf green, back left
+    (2, 1.15, -0.95, 0.00, 1.00, 5),  // lamp, blackened steel: one colour until per-part colour lands
 ];
 
 struct Scene {

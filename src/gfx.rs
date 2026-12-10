@@ -184,7 +184,12 @@ void main() {
     vec3 R = reflect(-v, n);
     vec3 Rr = normalize(mix(R, n, rough * 0.85));
     float upr = clamp(Rr.y * 0.5 + 0.5, 0.0, 1.0);
-    vec3 sky_h = mix(vec3(0.34, 0.35, 0.38), vec3(0.62, 0.50, 0.38), u_warm);
+    // The horizon is the warm end of the sky, and it is what a pale surface
+    // picks up at its edges. It was far enough into orange that a neutral
+    // shade reflected it as salmon at the default warmth, so the warm end is
+    // pulled back toward neutral: the slider still warms the scene, but the
+    // default is a daylight sky rather than a sunset.
+    vec3 sky_h = mix(vec3(0.34, 0.35, 0.38), vec3(0.56, 0.52, 0.46), u_warm);
     vec3 sky_z = mix(vec3(0.13, 0.16, 0.24), vec3(0.20, 0.21, 0.26), u_warm);
     vec3 env = mix(sky_h, sky_z, smoothstep(0.46, 1.0, upr));
     env = mix(env, vec3(0.045, 0.045, 0.050), smoothstep(0.46, 0.05, upr));
