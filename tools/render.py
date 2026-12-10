@@ -978,102 +978,14 @@ if os.environ.get("LAND", "0") != "1":
         print("note:", len(_lines), "lines,", round(_tpx, 2), "px, top", round(_by))
 
 if os.environ.get("LAND", "0") == "1":
-    # Mirrors build_buttons_landscape() and dial_centre() in src/app.rs exactly.
-    _pad = min(max(Wf * 0.014, 16.0), 34.0)
-    _rail = min(max(Wf * 0.058, 110.0), 190.0)
-    _gap = 10.0
-    _barh = max(Hf * 0.075, 72.0)
-    # top bar and title
-    push_rect(verts, 0.0, 0.0, Wf, _barh, 0, [0.05, 0.06, 0.08, 0.80])
-    _px = min(max(_barh * 0.055, 3.0), 7.0)
-    _ty = (_barh - 7.0 * _px) * 0.5
-    _edge = Wf * 0.06 + _barh * 0.10
-    push_text(verts, "SCENE STUDIO", _edge, _ty, _px, [0.95, 0.96, 1.0, 0.96])
-    _vw = text_width(VERSION_TEXT, _px)
-    push_text(verts, VERSION_TEXT, Wf - _vw - _edge, _ty, _px, [0.72, 0.80, 0.98, 0.96])
-    # key row along the bottom
-    _kw = (Wf - _rail - _pad * 2.0 - _gap * 7.0) / 8.0
-    _klpx = min(max((_kw * 0.62) / 29.0, 3.0), 8.0)
-    _krow = 12.0 * _klpx
-    _ky = Hf - _krow - _pad
-    push_rect(verts, _rail + _pad, _ky, Wf - _rail - _pad * 2.0, _krow, 0, [0.09, 0.11, 0.15, 0.92])
-    for _i, _l in enumerate(["SHAPE", "MAT", "DUP", "UNDO", "REDO", "STILL", "KEY A", "KEY B"]):
-        _x = _rail + _pad + (_kw + _gap) * _i
-        push_rect(verts, _x, _ky, _kw, _krow, 0, [0.20, 0.22, 0.29, 0.98])
-        push_text(verts, _l, _x + (_kw - text_width(_l, _klpx)) * 0.5,
-                  _ky + (_krow - 7.0 * _klpx) * 0.5, _klpx, [0.55, 0.80, 0.95, 1.0])
-    # rail: four squares, then EXPORT at the foot
-    _size = min(_rail - 16.0, min(max(Hf * 0.24, 96.0), 168.0))
-    _slpx = min(max((_size * 0.80) / 29.0, 2.4), 7.0)
-    _y = _barh + _pad
-    for _l in ["ADD", "COLOR", "DEL", "RESET"]:
-        push_rect(verts, 8.0, _y, _size, _size, 0, [0.13, 0.15, 0.19, 0.94])
-        push_text(verts, _l, 8.0 + (_size - text_width(_l, _slpx)) * 0.5,
-                  _y + _size * 0.5 - 3.5 * _slpx, _slpx, [0.92, 0.94, 0.98, 1.0])
-        _y += _size + _gap
-    _eh = _size * 1.35
-    push_rect(verts, 8.0, Hf - _eh - _pad, _size, _eh, 0, [0.90, 0.42, 0.16, 0.96])
-    push_text(verts, "EXPORT", 8.0 + (_size - text_width("EXPORT", _slpx)) * 0.5,
-              Hf - _eh - _pad + _eh * 0.5 - 3.5 * _slpx, _slpx, [1.0, 0.97, 0.97, 1.0])
-    # chips across the top right, under the bar
-    _cw = min(max(Wf * 0.105, 150.0), 240.0)
-    _ch = min(max(Hf * 0.105, 56.0), 96.0)
-    _cy = _barh + _pad
-    for _i, (_l, _f, _hi) in enumerate([("SIZE", 0.030, 5.0), ("LEN", 0.030, 5.0),
-                                        ("SCENES", 0.034, 6.0), ("MODELS", 0.034, 6.0)]):
-        _x = Wf - _pad - _cw * (4 - _i) - _gap * (3 - _i)
-        push_rect(verts, _x, _cy, _cw, _ch, 0, [0.09, 0.11, 0.15, 0.92])
-        _lpx = min(max(_ch * _f, 2.4), _hi)
-        push_text(verts, _l, _x + (_cw - text_width(_l, _lpx)) * 0.5,
-                  _cy + (_ch - 7.0 * _lpx) * 0.5, _lpx, [0.88, 0.91, 0.98, 0.96])
-    # sun dial: the app draws a disc, a bright SUN label and a sun dot.
-    _r = min(max(Hf * 0.085, 44.0), 92.0)
-    _dcx = _rail + 26.0 + _r
-    _dcy = _barh + 18.0 + _r
-    push_rect(verts, _dcx - _r, _dcy - _r, _r * 2.0, _r * 2.0, 1, [0.07, 0.08, 0.11, 0.55])
-    _lpx = min(max(_r * 0.16, 2.4), 7.0)
-    push_text(verts, "SUN", max(_dcx - text_width("SUN", _lpx) * 0.5, 6.0), _dcy + _r + _lpx * 2.0,
-              _lpx, [0.92, 0.93, 0.97, 0.90])
-    _dpx = max(_r * 0.05, 2.0)
-    _dot = _r * 0.42
-    push_rect(verts, _dcx + math.cos(sun_az) * _dot - _dpx * 3.0,
-              _dcy - math.sin(sun_az) * _dot - _dpx * 3.0, _dpx * 6.0, _dpx * 6.0, 1,
-              [1.0, 0.86, 0.45, 0.98])
-    # the warmth slider: track, orange fill, knob, bright WARM label
-    _wx = _dcx + _r + 22.0
-    _ww = max(_r * 3.0, 200.0)
-    _wh = max(_r * 0.34, 18.0)
-    _wy = _dcy - _wh * 0.5
-    push_rect(verts, _wx, _wy, _ww, _wh, 0, [0.09, 0.10, 0.14, 0.75])
-    _fill = max(_ww * sun_warm, _wh * 0.6)
-    push_rect(verts, _wx, _wy, _fill, _wh, 0, [0.95, 0.66, 0.30, 0.85])
-    _knob = _wh * 1.25
-    _kx = min(max(_wx + _ww * sun_warm - _knob * 0.5, _wx), _wx + _ww - _knob)
-    push_rect(verts, _kx, _wy - (_knob - _wh) * 0.5, _knob, _knob, 1, [1.0, 0.90, 0.70, 0.98])
-    _lpx2 = min(max(_wh * 0.62, 2.2), 7.0)
-    push_text(verts, "WARM", _wx, _wy + _wh + _lpx2 * 1.6, _lpx2, [0.92, 0.93, 0.97, 0.90])
-    # the readout, above the key row and clear of the rail
-    _pxr = min(max(Hf * 0.0030, 3.0), 8.0)
-    _line = 7.0 * _pxr
-    _lead = _pxr * 2.4
-    _padx = _pxr * 3.6
-    _pady = _pxr * 2.8
-    _row1 = [("X ", 0), ("0.00", 1), ("   Y ", 0), ("0.39", 1), ("   Z ", 0), ("0.05", 1)]
-    _row2 = [("TURN ", 0), ("9", 1), ("   SIZE ", 0), ("1.00", 1)]
-    _widest = max(sum(len(t) for t, _ in _row1) * 6.0 * _pxr - _pxr,
-                  sum(len(t) for t, _ in _row2) * 6.0 * _pxr - _pxr)
-    _pw = _widest + _padx * 2.0
-    _ph = _line * 2.0 + _lead + _pady * 2.0
-    _py0 = max(_ky - _lead * 3.5 - _ph, Hf * 0.30)
-    _px0 = _rail + 26.0
-    push_rect(verts, _px0, _py0, _pw, _ph, 0, [0.05, 0.06, 0.08, 0.62])
-    _dim = [0.58, 0.64, 0.76, 0.95]
-    _bright = [0.96, 0.97, 1.0, 0.98]
-    for _row, _ry in ((_row1, _py0 + _pady), (_row2, _py0 + _pady + _line + _lead)):
-        _cx = _px0 + _padx
-        for _t, _w in _row:
-            push_text(verts, _t, _cx, _ry, _pxr, _bright if _w else _dim)
-            _cx += len(_t) * 6.0 * _pxr
+    # Draw the toolbar from the real app geometry and text rather than a
+    # second implementation. The desktop default has no selected object.
+    import runpy
+    dump_ui = runpy.run_path(str(ROOT/'tools/dump-landscape-ui.py'))['compile_ui']
+    with tempfile.TemporaryDirectory() as d:
+        exe = dump_ui(d)
+        raw_ui = subprocess.check_output([str(exe), str(W), str(H), str(sun_az), str(sun_el), str(sun_warm)])
+    verts = np.frombuffer(raw_ui, dtype='<f4').tolist()
 if os.environ.get("PICKER", "0") == "1":
     # The object picker, laid out exactly as objects_ui() in app.rs lays it out.
     _pw = min(Wf * 0.90, 920.0)

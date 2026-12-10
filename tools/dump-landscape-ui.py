@@ -1,0 +1,78 @@
+"""Run the app's landscape UI geometry and drawing on desktop, without Android.
+
+Extracts source functions/blocks so the harness doesn't duplicate their math.
+Runtime touch routing still needs a device. Here, every button center is checked
+using the real hit test, and the glyph and control rectangles are measured.
+"""
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+
+root = Path(__file__).resolve().parents[1]
+s = (root/'src/app.rs').read_text()
+
+def cut(a,b,start=0):
+    i=s.index(a,start)
+    return s[i:s.index(b,i)]
+
+stub='''
+#![allow(dead_code)]
+struct Job;
+impl Job { fn progress(&self) -> f32 { 0.0 } }
+enum ExportState { Idle, Running(Job), Finished(()) }
+struct Scene{ sun_el:f32, sun_az:f32, sun_warm:f32, export_aspect:u8, export_seconds:i32 }
+'''
+head='''
+fn main() {
+    let args:Vec<String> = std::env::args().collect();
+    let w:f32 = args[1].parse().unwrap();
+    let h:f32 = args[2].parse().unwrap();
+    let scene = Scene { sun_az:args[3].parse().unwrap(), sun_el:args[4].parse().unwrap(), sun_warm:args[5].parse().unwrap(), export_aspect:0, export_seconds:10 };
+    let export_state=ExportState::Idle;
+    let buttons=build_buttons_landscape(w,h);
+    let hit_buttons:Vec<_>=buttons.iter().filter(|b| b.action!=Action::None).collect();
+    assert_eq!(hit_buttons.len(),17);
+    for (i,b) in hit_buttons.iter().enumerate() {
+        let lpx = if b.lpx > 0.0 { b.lpx } else { (b.h * 0.024).clamp(2.2,6.0) };
+        assert!(b.x>=0.0 && b.y>=0.0 && b.w>0.0 && b.h>0.0 && b.x+b.w<=w+0.01 && b.y+b.h<=h+0.01, "{} out of bounds @ {}x{}",b.label,w,h);
+        assert!(matches!(hit(&buttons,b.x+b.w*0.5,b.y+b.h*0.5),Some(it) if it==b.action), "{} cannot be tapped",b.label);
+        let lpx = lpx.min(b.w*0.90/crate::font::width(b.label,1.0).max(1.0));
+        assert!(crate::font::width(b.label,lpx)<=b.w, "{} label overflows",b.label);
+        for other in hit_buttons.iter().skip(i+1) {
+            assert!(b.x+b.w<=other.x+0.01 || other.x+other.w<=b.x+0.01 || b.y+b.h<=other.y+0.01 || other.y+other.h<=b.y+0.01, "{} overlaps {}",b.label,other.label);
+        }
+    }
+    let (wx,_,ww,_)=warm_rect(w,h);
+    let first_chip=hit_buttons.iter().find(|b| b.action==Action::Aspect).unwrap();
+    assert!(wx+ww<first_chip.x || !compact_landscape(w,h), "slider overlaps first chip");
+'''
+tail='''
+    use std::io::Write;
+    let mut out=std::io::BufWriter::new(std::io::stdout().lock());
+    for v in verts { out.write_all(&v.to_le_bytes()).unwrap(); }
+}
+'''
+version=cut('const VERSION_TEXT:', '\n')
+source= (stub+f'#[path="{root}/src/font.rs"] mod font;\n'+version+'\n'
+        +cut('#[derive(Clone, Copy, PartialEq)]','/// A camera pose')
+        +cut('struct Button {','enum ExportState {')
+        +cut('fn compact_landscape(', '/// Take a copy')
+        +cut('fn push_text(', 'fn distance_between(')
+        +cut('fn dial_centre(', '/// The scene lives')
+        +cut('fn aspect_name(', '\n}',s.index('fn aspect_name('))+'\n}\n'
+        +head+cut('let mut verts = Vec::new();','// What the selected object',s.index('let (w, h) = (dw as f32, dh as f32);'))
+        +cut('if let Some(first) = buttons.first()','if let Some((at, note)) = &note')+tail)
+
+def compile_ui(directory):
+    path=Path(directory)/'landscape_ui.rs'; path.write_text(source)
+    binary=path.with_suffix('')
+    subprocess.run([os.environ.get('RUSTC','rustc'),'--edition=2021',str(path),'-o',str(binary)],check=True)
+    return binary
+
+if __name__=='__main__':
+    with tempfile.TemporaryDirectory() as tmp:
+        exe=compile_ui(tmp)
+        for w,h in [(480,270),(640,360),(720,360),(800,450),(960,540),(1280,600),(1600,720),(2400,1080)]:
+            subprocess.run([str(exe),str(w),str(h),'-0.78','0.67','0.35'],stdout=subprocess.PIPE,check=True)
+            print(f'{w}x{h}: 17 control rectangles, no overlap, labels fit in compact mode, hit centers correct')

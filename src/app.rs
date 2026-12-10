@@ -570,9 +570,9 @@ fn build_buttons_landscape(width: f32, height: f32) -> Vec<Button> {
         action: Action::None,
         label: "",
         shape: 0.0,
-        tint: [0.09, 0.11, 0.15, 0.92],
+        tint: [0.070, 0.076, 0.088, 0.97],
         icon: [0.0; 4],
-        bg: 0.0,
+        bg: 6.0,
         lpx: 0.0,
         mid: false,
     });
@@ -595,9 +595,9 @@ fn build_buttons_landscape(width: f32, height: f32) -> Vec<Button> {
             action,
             label,
             shape: 4.0,
-            tint: [0.20, 0.22, 0.29, 0.98],
-            icon: [0.55, 0.80, 0.95, 1.0],
-            bg: 0.0,
+            tint: [0.125, 0.131, 0.148, 0.98],
+            icon: [0.60, 0.65, 0.74, 1.0],
+            bg: 6.0,
             lpx: key_lpx,
             mid: true,
         });
@@ -607,10 +607,10 @@ fn build_buttons_landscape(width: f32, height: f32) -> Vec<Button> {
     let size = (rail - 16.0).min((height * 0.24).clamp(96.0, 168.0));
     let slpx = ((size * 0.80) / 29.0).clamp(2.4, 7.0);
     let squares = [
-        (Action::AddCube, "ADD", 2.0, [0.13, 0.15, 0.19, 0.94], [0.92, 0.94, 0.98, 1.0]),
-        (Action::SetColor, "COLOR", 2.0, [0.13, 0.15, 0.19, 0.94], [0.95, 0.80, 0.45, 1.0]),
-        (Action::Delete, "DEL", 5.0, [0.13, 0.15, 0.19, 0.94], [0.95, 0.55, 0.50, 1.0]),
-        (Action::ResetCamera, "RESET", 5.0, [0.13, 0.15, 0.19, 0.94], [0.92, 0.94, 0.98, 1.0]),
+        (Action::AddCube, "ADD", 2.0, [0.105, 0.111, 0.128, 0.98], [0.86, 0.89, 0.94, 1.0]),
+        (Action::SetColor, "COLOR", 2.0, [0.105, 0.111, 0.128, 0.98], [0.88, 0.72, 0.42, 1.0]),
+        (Action::Delete, "DEL", 5.0, [0.105, 0.111, 0.128, 0.98], [0.85, 0.52, 0.48, 1.0]),
+        (Action::ResetCamera, "RESET", 5.0, [0.105, 0.111, 0.128, 0.98], [0.86, 0.89, 0.94, 1.0]),
     ];
     let mut y = (height * 0.075).max(72.0) + pad;
     for (action, label, shape, tint, icon) in squares {
@@ -624,7 +624,7 @@ fn build_buttons_landscape(width: f32, height: f32) -> Vec<Button> {
             shape,
             tint,
             icon,
-            bg: 0.0,
+            bg: 6.0,
             lpx: slpx,
             mid: false,
         });
@@ -638,9 +638,9 @@ fn build_buttons_landscape(width: f32, height: f32) -> Vec<Button> {
         action: Action::Export,
         label: "EXPORT",
         shape: 3.0,
-        tint: [0.90, 0.42, 0.16, 0.96],
+        tint: [0.80, 0.58, 0.22, 0.98],
         icon: [1.0, 0.97, 0.97, 1.0],
-        bg: 0.0,
+        bg: 6.0,
         lpx: slpx,
         mid: false,
     });
@@ -666,9 +666,9 @@ fn build_buttons_landscape(width: f32, height: f32) -> Vec<Button> {
             action,
             label,
             shape: 0.0,
-            tint: [0.09, 0.11, 0.15, 0.92],
+            tint: [0.085, 0.091, 0.105, 0.97],
             icon: [0.0; 4],
-            bg: 0.0,
+            bg: 6.0,
             lpx: (chip_h * f).clamp(2.4, hi),
             mid: false,
         });
@@ -2825,8 +2825,8 @@ pub fn run(app: AndroidApp) {
                             0.0,
                             w,
                             bar_h,
-                            0.0,
-                            [0.05, 0.06, 0.08, 0.80],
+                            6.0,
+                            [0.045, 0.049, 0.058, 0.92],
                         );
                         let px = (bar_h * 0.055).clamp(3.0, 7.0);
                         let text_y = (bar_h - 7.0 * px) * 0.5;
@@ -3121,7 +3121,7 @@ pub fn run(app: AndroidApp) {
                                     w * 0.86,
                                     block + 28.0,
                                     6.0,
-                                    [0.03, 0.04, 0.06, 0.90],
+                                    [0.030, 0.034, 0.042, 0.94],
                                 );
                                 let base_y = card_y;
                                 for (i, l) in lines.iter().enumerate() {
