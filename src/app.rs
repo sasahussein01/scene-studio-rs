@@ -29,7 +29,7 @@ const PROBE_COLOR: [f32; 4] = [0.05, 0.80, 0.30, 1.0];
 const PROBE_MILLIS: u64 = 2200;
 
 /// Drawn in the top bar, so a screenshot names the build.
-const VERSION_TEXT: &str = "0.33.0";
+const VERSION_TEXT: &str = "0.34.0";
 
 const EXPORT_W: i32 = 1920;
 const EXPORT_H: i32 = 1080;
@@ -164,6 +164,7 @@ enum Action {
     Length,
     Scenes,
     Still,
+    Import,
     /// Not a target: a bar or a divider behind the buttons.
     None,
 }
@@ -368,6 +369,20 @@ fn build_buttons(width: f32, height: f32) -> Vec<Button> {
         h: key * 0.82,
         action: Action::Scenes,
         label: "SCENES",
+        shape: 0.0,
+        tint: [0.09, 0.11, 0.15, 0.92],
+        icon: [0.0; 4],
+        bg: 0.0,
+    });
+    // Models read from files, under the scene list: one tap adds one to the
+    // scene, and tapping again adds the next file.
+    out.push(Button {
+        x: width - pad - chip_w,
+        y: chip_y + key + gap + key * 0.82 + gap,
+        w: chip_w,
+        h: key * 0.82,
+        action: Action::Import,
+        label: "MODELS",
         shape: 0.0,
         tint: [0.09, 0.11, 0.15, 0.92],
         icon: [0.0; 4],
@@ -755,6 +770,97 @@ fn next_scene_name(app: &AndroidApp, list: &[String]) -> String {
     }
 }
 
+/// Where models are read from: the app's own external files folder, which a
+/// file manager or a cable can reach, so getting an .obj in needs no
+/// permission and no picker.
+const MAX_MODELS: usize = 8;
+
+fn models_dir(app: &AndroidApp) -> Option<std::path::PathBuf> {
+    let dir = app.external_data_path()?;
+    let _ = std::fs::create_dir_all(&dir);
+    Some(dir)
+}
+
+/// Every .obj in that folder, read once at startup. A file that is too big,
+/// unreadable or not a mesh is skipped with a line in the trace: a bad file
+/// must never leave half an object in the scene.
+fn load_models(app: &AndroidApp) -> Vec<(String, Vec<f32>, Vec<u16>)> {
+    let mut out: Vec<(String, Vec<f32>, Vec<u16>)> = Vec::new();
+    let dir = match models_dir(app) {
+        Some(d) => d,
+        None => {
+            trace::line("models: the files folder is not available");
+            return out;
+        }
+    };
+    let mut names: Vec<String> = Vec::new();
+    if let Ok(entries) = std::fs::read_dir(&dir) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let is_obj = path
+                .extension()
+                .and_then(|e| e.to_str())
+                .map(|e| e.eq_ignore_ascii_case("obj"))
+                .unwrap_or(false);
+            if !is_obj {
+                continue;
+            }
+            if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
+                names.push(name.to_string());
+            }
+        }
+    }
+    names.sort();
+    for name in names {
+        if out.len() >= MAX_MODELS {
+            trace::line(&format!(
+                "models: more than {} files, the rest are ignored",
+                MAX_MODELS
+            ));
+            break;
+        }
+        let path = dir.join(&name);
+        let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+        if size == 0 {
+            trace::line(&format!("model {}: empty, skipped", name));
+            continue;
+        }
+        if size > crate::obj::MAX_FILE_BYTES {
+            trace::line(&format!(
+                "model {}: {} bytes is over the {} byte limit, skipped",
+                name,
+                size,
+                crate::obj::MAX_FILE_BYTES
+            ));
+            continue;
+        }
+        let text = match std::fs::read(&path) {
+            Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
+            Err(e) => {
+                trace::line(&format!("model {}: cannot read it: {}", name, e));
+                continue;
+            }
+        };
+        // The reader is careful, but a file is a file: if it panics, the app
+        // still has to be standing.
+        match std::panic::catch_unwind(|| crate::obj::parse(&text)) {
+            Ok(Ok(m)) => {
+                trace::line(&format!(
+                    "model {}: {} triangles, {} vertices",
+                    name,
+                    m.tris(),
+                    m.verts.len() / 6
+                ));
+                out.push((name, m.verts, m.idx));
+            }
+            Ok(Err(e)) => trace::line(&format!("model {}: {}", name, e)),
+            Err(_) => trace::line(&format!("model {}: the reader panicked, skipped", name)),
+        }
+    }
+    trace::line(&format!("models: {} ready", out.len()));
+    out
+}
+
 fn load_scene(app: &AndroidApp) -> Option<Scene> {
     let path = scene_path(app)?;
     let text = std::fs::read_to_string(&path).ok()?;
@@ -962,6 +1068,15 @@ impl Backend {
         }
     }
 
+    /// Hand a model read from a file to whichever renderer is running, so an
+    /// imported object draws on the GLES2 path too.
+    fn set_imported(&mut self, slot: usize, verts: &[f32], idx: &[u16]) {
+        match self {
+            Backend::Full(r) => r.set_imported(slot, verts, idx),
+            Backend::Simple(r) => r.set_imported(slot, verts, idx),
+        }
+    }
+
     fn draw_ui(&mut self, verts: &[f32], progress: f32) {
         match self {
             Backend::Full(r) => r.draw_ui(verts, progress),
@@ -1027,6 +1142,22 @@ pub fn run(app: AndroidApp) {
     let mut tap_moved = 0.0f32;
     let mut next_shape: u8 = crate::shapes::SHAPE_CUBE;
     let mut next_material: u8 = 0;
+    // Models in the files folder, and which one the next tap adds.
+    let models = load_models(&app);
+    let mut next_model: usize = 0;
+    let mut models_uploaded = false;
+    let imported_prims = scene
+        .cubes
+        .iter()
+        .filter(|p| crate::shapes::shape_of(p.2) == crate::shapes::SHAPE_IMPORTED)
+        .count();
+    if imported_prims > 0 {
+        trace::line(&format!(
+            "scene: {} imported objects, {} model files available",
+            imported_prims,
+            models.len()
+        ));
+    }
     let mut history: Vec<Vec<crate::gfx::Prim>> = Vec::new();
     // Redo is the same machinery backwards: undo moves a state here, and any
     // new change clears it, because the future it led to no longer exists.
@@ -1377,6 +1508,64 @@ pub fn run(app: AndroidApp) {
                                                 ));
                                                 save_scene(&app, &scene);
                                                 trace::line("primitive added");
+                                            }
+                                            Action::Import => {
+                                                if models.is_empty() {
+                                                    still_note = Some((
+                                                        Instant::now(),
+                                                        "NO .OBJ FILES IN THE APP FOLDER".to_string(),
+                                                    ));
+                                                    trace::line("import: no model files found");
+                                                } else {
+                                                    let slot = next_model % models.len();
+                                                    next_model = next_model.wrapping_add(1);
+                                                    remember(&mut history, &mut redo, &scene.cubes);
+                                                    // A model lands in front of the
+                                                    // composition, where the eye already
+                                                    // is; the ones after it step around a
+                                                    // small ring so they do not stack.
+                                                    let k = scene
+                                                        .cubes
+                                                        .iter()
+                                                        .filter(|p| {
+                                                            crate::shapes::shape_of(p.2)
+                                                                == crate::shapes::SHAPE_IMPORTED
+                                                        })
+                                                        .count();
+                                                    let front = Vec3::new(0.9, 0.7, 1.4);
+                                                    let at = if k == 0 {
+                                                        front
+                                                    } else {
+                                                        let a =
+                                                            0.7 + 1.4 * (k as f32 - 1.0);
+                                                        Vec3::new(
+                                                            front.x + a.cos() * 0.55,
+                                                            0.7,
+                                                            front.z + a.sin() * 0.55,
+                                                        )
+                                                    };
+                                                    scene.add_shape(crate::shapes::pack_slot(
+                                                        crate::shapes::SHAPE_IMPORTED,
+                                                        next_material,
+                                                        slot as u8,
+                                                    ));
+                                                    if let Some(entry) = scene.cubes.last_mut() {
+                                                        entry.0 = at;
+                                                    }
+                                                    save_scene(&app, &scene);
+                                                    still_note = Some((
+                                                        Instant::now(),
+                                                        format!(
+                                                            "MODEL ADDED {}/{}",
+                                                            slot + 1,
+                                                            models.len()
+                                                        ),
+                                                    ));
+                                                    trace::line(&format!(
+                                                        "model added: {}",
+                                                        models[slot].0
+                                                    ));
+                                                }
                                             }
                                             Action::SetColor => {
                                                 if let Some(i) = selected {
@@ -1753,6 +1942,7 @@ pub fn run(app: AndroidApp) {
                             match built {
                                 Ok(Some(r)) => {
                                     renderer = Some(r);
+                                    models_uploaded = false;
                                     fail = None;
                                     trace::line("renderer ready, scene up");
                                 }
@@ -1765,6 +1955,17 @@ pub fn run(app: AndroidApp) {
                                     trace::line("renderer setup panicked: magenta screen");
                                 }
                             }
+                        }
+                    }
+                    // Each model goes up once per renderer, so an imported
+                    // object draws on whichever path is running.
+                    if !models_uploaded {
+                        if let Some(r) = renderer.as_mut() {
+                            for (slot, (name, verts, idx)) in models.iter().enumerate() {
+                                r.set_imported(slot, verts, idx);
+                                trace::line(&format!("model {}: in slot {}", name, slot));
+                            }
+                            models_uploaded = true;
                         }
                     }
                     match &mut renderer {

@@ -176,11 +176,37 @@ fn ground_geometry() -> (Vec<f32>, Vec<u16>) {
     (verts, vec![0, 1, 2, 0, 2, 3])
 }
 
+fn upload(
+    gl: &glow::Context,
+    verts: &[f32],
+    idx: &[u16],
+) -> Option<(glow::Buffer, glow::Buffer, i32)> {
+    unsafe {
+        let vbo = gl.create_buffer().ok()?;
+        gl.bind_buffer(glow::ARRAY_BUFFER, Some(vbo));
+        gl.buffer_data_u8_slice(
+            glow::ARRAY_BUFFER,
+            bytemuck::cast_slice(verts),
+            glow::STATIC_DRAW,
+        );
+        let ibo = gl.create_buffer().ok()?;
+        gl.bind_buffer(glow::ELEMENT_ARRAY_BUFFER, Some(ibo));
+        gl.buffer_data_u8_slice(
+            glow::ELEMENT_ARRAY_BUFFER,
+            bytemuck::cast_slice(idx),
+            glow::STATIC_DRAW,
+        );
+        Some((vbo, ibo, idx.len() as i32))
+    }
+}
+
 pub struct SimpleRenderer {
     gl: Rc<glow::Context>,
     scene_prog: glow::Program,
     ui_prog: glow::Program,
     meshes: Vec<(glow::Buffer, glow::Buffer, i32)>,
+    /// Models read from files, by slot.
+    imported: Vec<Option<(glow::Buffer, glow::Buffer, i32)>>,
     ground: (glow::Buffer, glow::Buffer, i32),
     ui_vbo: glow::Buffer,
     pub width: i32,
@@ -193,28 +219,11 @@ impl SimpleRenderer {
         let ui_prog = compile(&gl, UI_VS, UI_FS, "ui")?;
         let (gv, gi) = ground_geometry();
         unsafe {
-            let upload = |verts: &[f32], idx: &[u16]| -> Option<(glow::Buffer, glow::Buffer, i32)> {
-                let vbo = gl.create_buffer().ok()?;
-                gl.bind_buffer(glow::ARRAY_BUFFER, Some(vbo));
-                gl.buffer_data_u8_slice(
-                    glow::ARRAY_BUFFER,
-                    bytemuck::cast_slice(verts),
-                    glow::STATIC_DRAW,
-                );
-                let ibo = gl.create_buffer().ok()?;
-                gl.bind_buffer(glow::ELEMENT_ARRAY_BUFFER, Some(ibo));
-                gl.buffer_data_u8_slice(
-                    glow::ELEMENT_ARRAY_BUFFER,
-                    bytemuck::cast_slice(idx),
-                    glow::STATIC_DRAW,
-                );
-                Some((vbo, ibo, idx.len() as i32))
-            };
-            let ground = upload(&gv, &gi)?;
+            let ground = upload(&gl, &gv, &gi)?;
             let mut meshes = Vec::new();
             for i in 0..shapes::SHAPE_COUNT {
                 let (v, idx) = shapes::geometry(i as u8);
-                meshes.push(upload(&v, &idx)?);
+                meshes.push(upload(&gl, &v, &idx)?);
             }
             let ui_vbo = gl.create_buffer().ok()?;
             gl.bind_buffer(glow::ARRAY_BUFFER, Some(ui_vbo));
@@ -229,11 +238,32 @@ impl SimpleRenderer {
                 scene_prog,
                 ui_prog,
                 meshes,
+                imported: Vec::new(),
                 ground,
                 ui_vbo,
                 width: width.max(1),
                 height: height.max(1),
             })
+        }
+    }
+
+    /// Upload a model read from a file into a slot.
+    pub fn set_imported(&mut self, slot: usize, verts: &[f32], idx: &[u16]) {
+        if let Some(m) = upload(&self.gl, verts, idx) {
+            while self.imported.len() <= slot {
+                self.imported.push(None);
+            }
+            self.imported[slot] = Some(m);
+        }
+    }
+
+    /// The mesh a primitive draws: a built-in shape, or the model in its slot.
+    fn mesh_for(&self, packed: u8) -> Option<&(glow::Buffer, glow::Buffer, i32)> {
+        let shape = shapes::shape_of(packed);
+        if shape == shapes::SHAPE_IMPORTED {
+            self.imported.get(shapes::slot_of(packed))?.as_ref()
+        } else {
+            self.meshes.get(shape as usize)
         }
     }
 
@@ -336,8 +366,9 @@ impl SimpleRenderer {
                     gl.get_uniform_location(self.scene_prog, "u_sel").as_ref(),
                     if selected == Some(i) { 1.0 } else { 0.0 },
                 );
-                let m = &self.meshes
-                    [(shapes::shape_of(*packed) as usize).min(self.meshes.len() - 1)];
+                let Some(m) = self.mesh_for(*packed) else {
+                    continue;
+                };
                 self.draw_mesh(m);
             }
         }

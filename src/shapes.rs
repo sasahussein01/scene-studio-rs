@@ -8,6 +8,9 @@ pub const SHAPE_PYRAMID: u8 = 2;
 pub const SHAPE_CYLINDER: u8 = 3;
 pub const SHAPE_CONE: u8 = 4;
 pub const SHAPE_TORUS: u8 = 5;
+/// Not a built-in shape: a model read from a file. Which file is in the slot
+/// bits, so several imported objects can live in one scene.
+pub const SHAPE_IMPORTED: u8 = 6;
 pub const SHAPE_COUNT: usize = 6;
 
 /// Half extent of every primitive, used for picking as well as geometry.
@@ -25,6 +28,17 @@ pub fn shape_of(packed: u8) -> u8 {
 
 pub fn material_of(packed: u8) -> u8 {
     (packed >> 3) & 0b11
+}
+
+/// Which imported model this primitive draws. Only meaningful when the shape
+/// is SHAPE_IMPORTED; built-in shapes leave the top bits at zero.
+pub fn slot_of(packed: u8) -> usize {
+    ((packed >> 5) & 0b111) as usize
+}
+
+/// Pack an imported model: shape IMPORTED, a material, and the slot it draws.
+pub fn pack_slot(shape: u8, material: u8, slot: u8) -> u8 {
+    pack(shape, material) | ((slot & 0b111) << 5)
 }
 
 /// The old packing, for scene files written before the sixth shape.

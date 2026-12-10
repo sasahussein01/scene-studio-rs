@@ -469,6 +469,10 @@ pub struct Renderer {
     shadow_prog: glow::Program,
     shadow: Option<Shadow>,
     meshes: Vec<Mesh>,
+    /// Models read from files, by slot. A slot with no file behind it draws
+    /// nothing, so a scene that lost its model shows an empty space rather
+    /// than the wrong object.
+    imported: Vec<Option<Mesh>>,
     ground: Mesh,
     empty_vao: glow::VertexArray,
     ui_vao: glow::VertexArray,
@@ -654,6 +658,7 @@ impl Renderer {
             shadow_prog,
             shadow,
             meshes,
+            imported: Vec::new(),
             ground,
             empty_vao,
             ui_vao,
@@ -662,6 +667,25 @@ impl Renderer {
             width,
             height,
         })
+    }
+
+    /// Upload a model read from a file into a slot.
+    pub fn set_imported(&mut self, slot: usize, verts: &[f32], idx: &[u16]) {
+        let m = mesh(&self.gl, verts, idx);
+        while self.imported.len() <= slot {
+            self.imported.push(None);
+        }
+        self.imported[slot] = Some(m);
+    }
+
+    /// The mesh a primitive draws: a built-in shape, or the model in its slot.
+    fn mesh_for(&self, packed: u8) -> Option<&Mesh> {
+        let shape = shapes::shape_of(packed);
+        if shape == shapes::SHAPE_IMPORTED {
+            self.imported.get(shapes::slot_of(packed))?.as_ref()
+        } else {
+            self.meshes.get(shape as usize)
+        }
     }
 
     pub fn resize(&mut self, width: i32, height: i32) {
@@ -729,8 +753,9 @@ impl Renderer {
                 );
                 gl.draw_elements(glow::TRIANGLES, self.ground.count, glow::UNSIGNED_SHORT, 0);
                 for (pos, _, packed, yaw, scale) in cubes {
-                    let m = &self.meshes
-                        [(shapes::shape_of(*packed) as usize).min(self.meshes.len() - 1)];
+                    let Some(m) = self.mesh_for(*packed) else {
+                        continue;
+                    };
                     gl.bind_vertex_array(Some(m.vao));
                     let model = prim_model(*pos, *yaw, *scale);
                     gl.uniform_matrix_4_f32_slice(
@@ -846,8 +871,9 @@ impl Renderer {
                 0.0,
             );
             for (pos, color, packed, yaw, scale) in cubes {
-                let m = &self.meshes
-                    [(shapes::shape_of(*packed) as usize).min(self.meshes.len() - 1)];
+                let Some(m) = self.mesh_for(*packed) else {
+                    continue;
+                };
                 let (rough, metal) = shapes::material(shapes::material_of(*packed));
                 gl.bind_vertex_array(Some(m.vao));
                 let model = prim_model(*pos, *yaw, *scale);
@@ -876,8 +902,8 @@ impl Renderer {
             // chosen primitive reads as chosen with no new geometry.
             if let Some(i) = selected {
                 if let Some((pos, color, packed, yaw, scale)) = cubes.get(i) {
-                    let m = &self.meshes
-                        [(shapes::shape_of(*packed) as usize).min(self.meshes.len() - 1)];
+                    // A model whose file is gone has nothing to outline.
+                    if let Some(m) = self.mesh_for(*packed) {
                     gl.bind_vertex_array(Some(m.vao));
                     let model = prim_model(*pos, *yaw, *scale)
                         * Mat4::from_scale(Vec3::splat(1.34 / 1.2));
@@ -901,6 +927,7 @@ impl Renderer {
                         0.5,
                     );
                     gl.draw_elements(glow::TRIANGLES, m.count, glow::UNSIGNED_SHORT, 0);
+                    }
                 }
             }
             gl.bind_vertex_array(None);
