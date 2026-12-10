@@ -65,12 +65,16 @@ float sun_visibility(vec3 world, vec3 n) {
     if (u_shadow_on < 0.5) {
         return 1.0;
     }
-    vec4 lp = u_light_vp * vec4(world + n * 0.06, 1.0);
+    vec4 lp = u_light_vp * vec4(world + n * 0.13, 1.0);
     vec3 p = lp.xyz / lp.w * 0.5 + 0.5;
     if (p.x < 0.0 || p.x > 1.0 || p.y < 0.0 || p.y > 1.0 || p.z > 1.0) {
         return 1.0;
     }
-    float bias = 0.0011 + 0.0075 * (1.0 - clamp(dot(n, l_dir()), 0.0, 1.0));
+    // A tighter bias looked better on the floor and put shadow acne all over
+    // the sphere: the depth range is 1 to 70 over this map, so the old value
+    // was worth about a quarter of a unit and this one is worth enough to
+    // keep a curved surface clean.
+    float bias = 0.0006 + 0.0026 * (1.0 - clamp(dot(n, l_dir()), 0.0, 1.0));
     float sum = 0.0;
     for (int y = -1; y <= 1; ++y) {
         for (int x = -1; x <= 1; ++x) {
@@ -99,9 +103,9 @@ void main() {
         float major = 1.0 - min(min(d5.x, d5.y), 1.0);
         float dist = length(v_world.xz - u_cam.xz);
         float fade = 1.0 - smoothstep(12.0, 62.0, dist);
-        base = vec3(0.016, 0.018, 0.023);
-        base = mix(base, vec3(0.055, 0.061, 0.074), minor * 0.20 * fade);
-        base = mix(base, vec3(0.105, 0.115, 0.140), major * 0.44 * fade);
+        base = vec3(0.024, 0.027, 0.034);
+        base = mix(base, vec3(0.068, 0.075, 0.090), minor * 0.22 * fade);
+        base = mix(base, vec3(0.125, 0.138, 0.166), major * 0.46 * fade);
         ground_fog = smoothstep(22.0, 95.0, dist);
         float contact = 0.0;
         for (int i = 0; i < 24; ++i) {
@@ -109,32 +113,41 @@ void main() {
                 break;
             }
             float d = length(v_world.xz - u_prim[i].xz);
-            contact = max(contact, 1.0 - smoothstep(u_prim[i].w * 0.45,
-                                                    u_prim[i].w * 1.85, d));
+            contact = max(contact, 1.0 - smoothstep(u_prim[i].w * 0.26,
+                                                    u_prim[i].w * 1.02, d));
         }
-        base *= mix(1.0, 0.30, contact * contact);
+        base *= mix(1.0, 0.14, contact * contact);
         rough = 0.7;
         metal = 0.0;
+    }
+    // A studio pool: the light is brightest where the objects are and falls
+    // away across the floor, so the scene reads as lit rather than as a
+    // viewport with a grid in it.
+    float pool = 1.0;
+    if (u_kind > 0.5) {
+        float r = length(v_world.xz - vec2(0.15, 0.15));
+        pool = mix(0.34, 1.0, 1.0 - smoothstep(1.5, 9.5, r));
     }
     // Key: warm, hard shadow, so every surface has a lit side and a dark one.
     vec3 l = u_sun_dir;
     // Warm at one end, cool at the other: the same light, two moods.
-    vec3 key_col = mix(vec3(0.80, 0.88, 1.10), vec3(1.18, 1.02, 0.80), u_warm) * 1.20;
+    vec3 key_col = mix(vec3(0.80, 0.88, 1.10), vec3(1.18, 1.02, 0.80), u_warm) * 1.42;
     // Fill: cool, from the opposite side, no shadow, low.
     vec3 fl = normalize(vec3(-0.62, 0.28, -0.72));
-    vec3 fill_col = vec3(0.42, 0.56, 0.88) * 0.26;
+    vec3 fill_col = vec3(0.42, 0.56, 0.88) * 0.20;
     float ndl = max(dot(n, l), 0.0);
     float ndf = max(dot(n, fl), 0.0);
     float vis = sun_visibility(v_world, n);
     vec3 albedo = base * (1.0 - metal);
-    vec3 col = albedo * (key_col * ndl * vis + fill_col * ndf);
+    vec3 col = albedo * (key_col * ndl * vis + fill_col * ndf) * pool;
     // Just enough sky to keep the shadow side readable, not enough to flatten it.
     float up = n.y * 0.5 + 0.5;
-    col += albedo * mix(vec3(0.007, 0.009, 0.013), vec3(0.048, 0.062, 0.092), up);
+    col += albedo * mix(vec3(0.005, 0.007, 0.010), vec3(0.032, 0.042, 0.064), up) * pool;
     vec3 f0 = mix(vec3(0.05), base, metal);
     vec3 h = normalize(l + v);
-    float spec = pow(max(dot(n, h), 0.0), mix(6.0, 280.0, 1.0 - rough));
-    col += f0 * spec * 4.6 * vis * ndl;
+    float shin = mix(10.0, 460.0, pow(1.0 - rough, 2.0));
+    float spec = pow(max(dot(n, h), 0.0), shin) * (shin + 8.0) / 46.0;
+    col += f0 * spec * 3.4 * vis * ndl;
     vec3 hf = normalize(fl + v);
     col += f0 * pow(max(dot(n, hf), 0.0), 48.0) * 0.30 * ndf;
     // Kicker: a point light close to the scene. A directional light alone
@@ -155,7 +168,11 @@ void main() {
     // Metals take their colour from what they reflect, so the sky term is
     // tinted by the base colour: without this a metal preset reads as a
     // black hole in the frame.
-    col += env * mix(vec3(1.0), base * 2.6, metal) * (0.05 + 0.95 * fres) * mix(1.0, 0.30, rough);
+    // Metal reflects at every angle, not only at a grazing one: the old term
+    // gave it 5% of the sky head on, which is why the metal preset read as
+    // flat grey plastic. A dielectric keeps the narrow Fresnel.
+    float f_refl = mix(0.05 + 0.95 * fres, 0.52 + 0.48 * fres, metal);
+    col += env * mix(vec3(1.0), base * 1.85, metal) * f_refl * mix(1.0, 0.34, rough);
     // Brushed metal: a vertical band of light across the surface. There is no
     // probe to reflect, so without this a metal preset is a silhouette.
     // A tall strip light, reflected: bright where the surface faces it and
@@ -163,10 +180,10 @@ void main() {
     // gradient a brushed cylinder shows in a studio.
     vec2 flat_n = normalize(n.xz + vec2(1e-4));
     vec2 strip_dir = normalize(vec2(-0.55, -0.83));
-    float strip = pow(max(dot(flat_n, strip_dir), 0.0), 5.0);
+    float strip = pow(max(dot(flat_n, strip_dir), 0.0), 2.4);
     float top = smoothstep(-0.2, 0.9, v_world.y);
     vec3 brushed = mix(vec3(0.055, 0.060, 0.070), vec3(0.72, 0.75, 0.82), strip);
-    col += brushed * metal * (0.42 + 0.58 * top) * 0.62;
+    col += brushed * metal * (0.42 + 0.58 * top) * 0.40;
     // Rim: a bright edge where the surface turns away, so shapes separate
     // from the sky instead of melting into it.
     float rim = pow(1.0 - max(dot(n, v), 0.0), 4.0);
