@@ -33,7 +33,7 @@ const PROBE_COLOR: [f32; 4] = [0.05, 0.80, 0.30, 1.0];
 const PROBE_MILLIS: u64 = 900;
 
 /// Drawn in the top bar, so a screenshot names the build.
-const VERSION_TEXT: &str = "0.45.0";
+const VERSION_TEXT: &str = "0.45.1";
 
 const EXPORT_W: i32 = 1920;
 const EXPORT_H: i32 = 1080;
@@ -1626,6 +1626,13 @@ pub fn run(app: AndroidApp) {
                             window_surface = s;
                             let (w, h) = e.surface_size(s);
                             trace::line(&format!("surface ready {}x{}", w, h));
+                            // A wide frame keeps the same vertical field of
+                            // view, so the same distance reads as a diorama in
+                            // a large room. Come in closer on a landscape
+                            // screen and the scene fills the frame.
+                            if w as f32 > h as f32 * 1.15 && camera.distance > 5.2 {
+                                camera.distance = 5.2;
+                            }
                             crate::stage::set(crate::stage::SURFACE);
                             if let Some(gl) = &gl {
                                 let info = unsafe {
