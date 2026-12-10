@@ -22,14 +22,18 @@ const FAIL_SURFACE: [f32; 4] = [0.15, 0.40, 1.0, 1.0]; // blue: no window surfac
 const FAIL_SHADER: [f32; 4] = [1.0, 0.90, 0.05, 1.0]; // yellow: shader/link
 const FAIL_RENDERER: [f32; 4] = [1.0, 0.45, 0.0, 1.0]; // orange: renderer setup
 const FAIL_PANIC: [f32; 4] = [1.0, 0.10, 0.85, 1.0]; // magenta: panic caught
-/// The probe colour: shown for the first couple of seconds, before any
-/// shader is compiled. If the screen goes green at all, the package, the
-/// activity and the GL context are fine and the fault is further in.
+/// The stage colour: posted the moment the window is ours, with no OpenGL
+/// involved. If he sees green and nothing else, the package, the activity and
+/// the window are fine and the fault is in the context or the renderer.
+const STAGE_WINDOW: [f32; 4] = [0.05, 0.80, 0.30, 1.0];
+/// The probe colour: shown for a moment after the context is up, before any
+/// shader is compiled, so a screenshot taken straight after opening says
+/// whether GL works even if the next step kills the app.
 const PROBE_COLOR: [f32; 4] = [0.05, 0.80, 0.30, 1.0];
-const PROBE_MILLIS: u64 = 2200;
+const PROBE_MILLIS: u64 = 900;
 
 /// Drawn in the top bar, so a screenshot names the build.
-const VERSION_TEXT: &str = "0.42.0";
+const VERSION_TEXT: &str = "0.42.1";
 
 const EXPORT_W: i32 = 1920;
 const EXPORT_H: i32 = 1080;
@@ -1182,28 +1186,89 @@ fn build_backend(gl: std::rc::Rc<glow::Context>, w: i32, h: i32, es3: bool) -> O
     }
 }
 
+/// Takes the window and puts a colour on screen before anything that can fail.
+///
+/// This is not politeness, it is the order the framework needs. The Java main
+/// thread hands us the window inside its own callback and then waits there
+/// until this thread's event loop picks the window up. Anything that runs
+/// before the first poll therefore runs with the system's main thread parked
+/// inside the window callback, and if it blocks or panics the splash never
+/// goes away and the screen never shows anything at all: exactly the state the
+/// phone was found in. So the first thing the app does is poll, take the
+/// window, and post one flat colour into it. After that, a failure anywhere
+/// else has something visible to land on.
+fn first_light(app: &AndroidApp) {
+    let deadline = Instant::now() + Duration::from_secs(4);
+    loop {
+        app.poll_events(Some(Duration::from_millis(16)), |_| {});
+        if let Some(window) = app.native_window() {
+            let ptr = window.ptr().as_ptr() as *mut c_void;
+            let posted = crate::paint::fill(ptr, [STAGE_WINDOW[0], STAGE_WINDOW[1], STAGE_WINDOW[2]]);
+            trace::line(&format!(
+                "first light: window taken, colour posted: {}",
+                posted
+            ));
+            return;
+        }
+        if Instant::now() >= deadline {
+            trace::line("first light: no window after four seconds");
+            return;
+        }
+    }
+}
+
 pub fn run(app: AndroidApp) {
     // Nothing below is allowed to close the app. Every step that can fail
     // records the failure, paints a colour that names it, and carries on.
     let mut fail: Option<[f32; 4]> = None;
 
-    let egl = match Egl::new() {
-        Some(e) => {
+    // Before the context, before the scene, before anything that can fail.
+    first_light(&app);
+
+    let (egl, gl) = match std::panic::catch_unwind(|| {
+        Egl::new().map(|e| {
+            let gl = std::rc::Rc::new(egl::load_gl());
+            (e, gl)
+        })
+    }) {
+        Ok(Some((e, gl))) => {
             trace::line(&format!("EGL ready on the GLES{} path", e.mode));
-            Some(e)
+            (Some(e), Some(gl))
         }
-        None => {
+        Ok(None) => {
             trace::line("no EGL context: staying open on a red screen");
             fail = Some(FAIL_NO_CONTEXT);
-            None
+            (None, None)
+        }
+        Err(_) => {
+            trace::line("EGL setup panicked: staying open on a magenta screen");
+            fail = Some(FAIL_PANIC);
+            (None, None)
         }
     };
-    let gl = egl.as_ref().map(|_| std::rc::Rc::new(egl::load_gl()));
 
     let mut renderer: Option<Backend> = None;
     let mut window_surface: EGLSurface = std::ptr::null_mut();
     let mut camera = Camera::new();
-    let mut scene = load_scene(&app).unwrap_or_else(Scene::new);
+    // A file, a folder or a saved scene can only be trusted so far: if reading
+    // the startup state panics, the app opens on an empty scene instead of
+    // parking on a colour.
+    let (mut scene, models, mut hint, mut current, mut scene_list) =
+        match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            (
+                load_scene(&app).unwrap_or_else(Scene::new),
+                load_models(&app),
+                !hint_seen(&app),
+                current_name(&app),
+                scene_files(&app),
+            )
+        })) {
+            Ok(v) => v,
+            Err(_) => {
+                trace::line("startup state panicked: opening an empty scene");
+                (Scene::new(), Vec::new(), false, None, Vec::new())
+            }
+        };
     let mut export_state = ExportState::Idle;
     let mut dragging = false;
     let mut last_touch = (0.0f32, 0.0f32);
@@ -1220,7 +1285,6 @@ pub fn run(app: AndroidApp) {
     let mut next_shape: u8 = crate::shapes::SHAPE_CUBE;
     let mut next_material: u8 = 0;
     // Models in the files folder, and which one the next tap adds.
-    let models = load_models(&app);
     let mut next_model: usize = 0;
     let mut models_uploaded = false;
     let imported_prims = scene
@@ -1252,13 +1316,13 @@ pub fn run(app: AndroidApp) {
     let mut note: Option<(Instant, String)> = None;
     let mut dial_drag = false;
     let mut warm_drag = false;
-    // One overlay on the very first launch, dismissed by any tap.
-    let mut hint = !hint_seen(&app);
-    // The scene list: which named scene is open, and whether the list is up.
-    let mut current = current_name(&app);
-    let mut scene_list = scene_files(&app);
+    // The scene list: whether it is up.
     let mut scenes_open = false;
     let mut probe_deadline: Option<Instant> = None;
+    // When to try the window surface again, and when to repaint a failure
+    // colour with no GL. Both are rate limits, not deadlines.
+    let mut next_surface_try = Instant::now();
+    let mut next_paint_try = Instant::now();
 
     trace::line("entering the main loop");
 
@@ -1276,9 +1340,17 @@ pub fn run(app: AndroidApp) {
             }
         });
 
+        // The window can arrive without the event, because first_light has
+        // already taken it, and a resize replaces it, so this looks at the
+        // window itself rather than trusting the event to have been seen.
         if created {
             trace::line("window created");
+        }
+        if (created || (window_surface.is_null() && Instant::now() >= next_surface_try))
+            && !destroyed
+        {
             if let Some(e) = &egl {
+                next_surface_try = Instant::now() + Duration::from_millis(300);
                 match app.native_window() {
                     Some(window) => {
                         let s = e.create_window_surface(window.ptr().as_ptr() as *mut c_void);
@@ -2006,6 +2078,23 @@ pub fn run(app: AndroidApp) {
 
         // ---- draw the window frame
         if window_surface.is_null() {
+            // No GL surface to draw into. That used to mean nothing at all was
+            // drawn, which is why a failure here left the system splash up for
+            // ever. Post a flat colour straight into the window instead: green
+            // once the window is ours, then the colour that names the failure.
+            if let Some(window) = app.native_window() {
+                if Instant::now() >= next_paint_try {
+                    next_paint_try = Instant::now() + Duration::from_millis(250);
+                    let c = fail.unwrap_or(STAGE_WINDOW);
+                    let posted = crate::paint::fill(
+                        window.ptr().as_ptr() as *mut c_void,
+                        [c[0], c[1], c[2]],
+                    );
+                    if !posted {
+                        trace::line("could not post a colour into the window");
+                    }
+                }
+            }
             // Backgrounded: no window to draw into. Sleep instead of
             // spinning so the app is not burning a core behind his back.
             std::thread::sleep(Duration::from_millis(16));

@@ -1,0 +1,101 @@
+//! Painting the window without OpenGL.
+//!
+//! The system splash is only taken away when the app puts a frame on screen,
+//! and every colour path in the main loop needs a GL context to draw with. So
+//! when EGL is the thing that failed, the app had no way to say so and the
+//! splash stayed up for ever. This posts a flat frame straight into the window
+//! buffer instead: no context, no shader, no driver. It is the only drawing
+//! the app can do when there is nothing to draw with.
+
+use std::ffi::c_void;
+
+#[repr(C)]
+struct Buffer {
+    width: i32,
+    height: i32,
+    stride: i32,
+    format: i32,
+    bits: *mut c_void,
+    reserved: [u32; 6],
+}
+
+#[repr(C)]
+struct Rect {
+    left: i32,
+    top: i32,
+    right: i32,
+    bottom: i32,
+}
+
+// WINDOW_FORMAT_RGB_565. Everything else the framework hands a normal
+// activity window is 32 bits a pixel.
+const FORMAT_RGB_565: i32 = 4;
+
+#[link(name = "android")]
+extern "C" {
+    fn ANativeWindow_acquire(window: *mut c_void);
+    fn ANativeWindow_release(window: *mut c_void);
+    fn ANativeWindow_lock(window: *mut c_void, out: *mut Buffer, dirty: *mut Rect) -> i32;
+    fn ANativeWindow_unlockAndPost(window: *mut c_void) -> i32;
+}
+
+/// Fills the whole window with one colour and posts it. Returns false if the
+/// window would not give us a buffer, which is not worth retrying in a tight
+/// loop but is worth a line in the trace.
+///
+/// Only call this while the window has no EGL surface on it: locking a window
+/// that a context is drawing into is a fight the app would lose.
+pub fn fill(window: *mut c_void, rgb: [f32; 3]) -> bool {
+    if window.is_null() {
+        return false;
+    }
+    let to = |v: f32| -> u32 { (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u32 };
+    let (r, g, b) = (to(rgb[0]), to(rgb[1]), to(rgb[2]));
+
+    unsafe {
+        ANativeWindow_acquire(window);
+        let mut buf = Buffer {
+            width: 0,
+            height: 0,
+            stride: 0,
+            format: 0,
+            bits: std::ptr::null_mut(),
+            reserved: [0; 6],
+        };
+        let mut rect = Rect {
+            left: 0,
+            top: 0,
+            right: 0,
+            bottom: 0,
+        };
+        let locked = ANativeWindow_lock(window, &mut buf, &mut rect);
+        if locked != 0 || buf.bits.is_null() || buf.stride <= 0 || buf.height <= 0 {
+            ANativeWindow_release(window);
+            return false;
+        }
+        if buf.format == FORMAT_RGB_565 {
+            let p = buf.bits as *mut u16;
+            let v = (((r as u16) >> 3) << 11) | (((g as u16) >> 2) << 5) | ((b as u16) >> 3);
+            for y in 0..buf.height {
+                let row = p.offset((y as isize) * (buf.stride as isize));
+                for x in 0..buf.stride {
+                    *row.offset(x as isize) = v;
+                }
+            }
+        } else {
+            // RGBA_8888 and RGBX_8888 in memory are R, G, B, then alpha or a
+            // byte nobody reads. Little endian, so red is the low byte.
+            let p = buf.bits as *mut u32;
+            let v = r | (g << 8) | (b << 16) | (0xFF << 24);
+            for y in 0..buf.height {
+                let row = p.offset((y as isize) * (buf.stride as isize));
+                for x in 0..buf.stride {
+                    *row.offset(x as isize) = v;
+                }
+            }
+        }
+        ANativeWindow_unlockAndPost(window);
+        ANativeWindow_release(window);
+        true
+    }
+}

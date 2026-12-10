@@ -14,6 +14,7 @@ mod export;
 mod gfx;
 mod mediastore;
 mod obj;
+mod paint;
 mod png;
 mod shapes;
 mod trace;
