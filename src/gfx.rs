@@ -616,6 +616,40 @@ pub fn clear(gl: &glow::Context, c: [f32; 4]) {
     }
 }
 
+/// The same failure screen the no-GL path paints, drawn with the scissor
+/// rectangle: the failure colour, then the code, the reason and the row of
+/// steps, all from one shared layout. Needs no shader, no buffer and no state
+/// that a half-built renderer could have left broken, which is the situation
+/// it exists for.
+pub fn failure(gl: &glow::Context, w: i32, h: i32, stage: i32, total: i32, f: &crate::paint::Failure) {
+    let (bg, blocks) = crate::paint::plan(w, h, stage, total, Some(f));
+    clear(
+        gl,
+        [
+            bg.0 as f32 / 255.0,
+            bg.1 as f32 / 255.0,
+            bg.2 as f32 / 255.0,
+            1.0,
+        ],
+    );
+    unsafe {
+        gl.enable(glow::SCISSOR_TEST);
+        for b in blocks {
+            // plan() works in window pixels from the top left; GL counts from
+            // the bottom left.
+            gl.scissor(b.x, h - b.y - b.h, b.w, b.h);
+            gl.clear_color(
+                b.rgb.0 as f32 / 255.0,
+                b.rgb.1 as f32 / 255.0,
+                b.rgb.2 as f32 / 255.0,
+                1.0,
+            );
+            gl.clear(glow::COLOR_BUFFER_BIT);
+        }
+        gl.disable(glow::SCISSOR_TEST);
+    }
+}
+
 fn mesh(gl: &glow::Context, verts: &[f32], indices: &[u16]) -> Mesh {
     unsafe {
         let vao = gl.create_vertex_array().expect("vao");

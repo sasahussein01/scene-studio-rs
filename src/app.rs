@@ -13,15 +13,32 @@ use glow::HasContext;
 use crate::egl::{self, Egl, EGLSurface};
 use crate::export::ExportJob;
 use crate::gfx::{self, Camera, Renderer};
+use crate::paint::Failure;
 use crate::trace;
 
 /// Failure classes. Each one paints the whole screen a single colour, so a
-/// screenshot is enough to say where the app stopped.
+/// screenshot is enough to say where the app stopped. The colour alone cannot
+/// separate one panic from another, so the failure screen also carries a short
+/// code and, when the panic left words behind, the words themselves.
 const FAIL_NO_CONTEXT: [f32; 4] = [1.0, 0.05, 0.05, 1.0]; // red: no EGL
 const FAIL_SURFACE: [f32; 4] = [0.15, 0.40, 1.0, 1.0]; // blue: no window surface
 const FAIL_SHADER: [f32; 4] = [1.0, 0.90, 0.05, 1.0]; // yellow: shader/link
 const FAIL_RENDERER: [f32; 4] = [1.0, 0.45, 0.0, 1.0]; // orange: renderer setup
 const FAIL_PANIC: [f32; 4] = [1.0, 0.10, 0.85, 1.0]; // magenta: panic caught
+
+/// Where a caught panic happened, so the failure screen can say where.
+///
+/// Only the source location is shown. It is a constant in the binary, the same
+/// on every phone. The panic's own words are written to the trace file and
+/// never to the screen: a panic can carry anything - a file name, a path, the
+/// text of whatever the failing code was given - and this screen is read by
+/// whoever is holding the phone.
+fn panic_note(_payload: &(dyn std::any::Any + Send)) -> String {
+    match crate::stage::last_panic() {
+        Some(place) => format!("AT {}", place),
+        None => "NO PLACE RECORDED".to_string(),
+    }
+}
 /// The stage colour: posted the moment the window is ours, with no OpenGL
 /// involved. If he sees green and nothing else, the package, the activity and
 /// the window are fine and the fault is in the context or the renderer.
@@ -33,7 +50,7 @@ const PROBE_COLOR: [f32; 4] = [0.05, 0.80, 0.30, 1.0];
 const PROBE_MILLIS: u64 = 900;
 
 /// Drawn in the top bar, so a screenshot names the build.
-const VERSION_TEXT: &str = "0.47.0";
+const VERSION_TEXT: &str = "0.47.1";
 
 const EXPORT_W: i32 = 1920;
 const EXPORT_H: i32 = 1080;
@@ -1496,31 +1513,39 @@ fn first_light(app: &AndroidApp) {
 pub fn run(app: AndroidApp) {
     // Nothing below is allowed to close the app. Every step that can fail
     // records the failure, paints a colour that names it, and carries on.
-    let mut fail: Option<[f32; 4]> = None;
+    let mut fail: Option<Failure> = None;
 
     // Before the context, before the scene, before anything that can fail.
     first_light(&app);
 
-    let (egl, gl) = match std::panic::catch_unwind(|| {
-        Egl::new().map(|e| {
-            let gl = std::rc::Rc::new(egl::load_gl());
-            (e, gl)
-        })
-    }) {
-        Ok(Some((e, gl))) => {
+    // The context, and nothing that needs one. Reading the GL function table
+    // asks the driver for GL_VERSION, and that call answers nothing until a
+    // context is current - which cannot happen before there is a window
+    // surface. Doing it here panicked on every driver that follows the spec,
+    // and the panic landed on a magenta frame with no window, no probe colour
+    // and no scene. It is loaded below, the moment make-current first
+    // succeeds, which is the earliest point it can be.
+    let mut gl: Option<std::rc::Rc<glow::Context>> = None;
+    let egl = match std::panic::catch_unwind(Egl::new) {
+        Ok(Some(e)) => {
             trace::line(&format!("EGL ready on the GLES{} path", e.mode));
             crate::stage::set(crate::stage::CONTEXT);
-            (Some(e), Some(gl))
+            Some(e)
         }
         Ok(None) => {
             trace::line("no EGL context: staying open on a red screen");
-            fail = Some(FAIL_NO_CONTEXT);
-            (None, None)
+            fail = Some(Failure::new(
+                FAIL_NO_CONTEXT,
+                "NO EGL",
+                "eglGetDisplay, eglInitialize or eglCreateContext gave nothing back",
+            ));
+            None
         }
-        Err(_) => {
-            trace::line("EGL setup panicked: staying open on a magenta screen");
-            fail = Some(FAIL_PANIC);
-            (None, None)
+        Err(p) => {
+            let note = panic_note(&p);
+            trace::line(&format!("EGL setup panicked: {}", note));
+            fail = Some(Failure::new(FAIL_PANIC, "PANIC EGL", &note));
+            None
         }
     };
 
@@ -1601,6 +1626,9 @@ pub fn run(app: AndroidApp) {
     // colour with no GL. Both are rate limits, not deadlines.
     let mut next_surface_try = Instant::now();
     let mut next_paint_try = Instant::now();
+    // The failure screen is a still image, so it is painted a few times a
+    // second rather than sixty, and the last one stays on screen in between.
+    let mut next_failure_paint = Instant::now();
 
     trace::line("entering the main loop");
 
@@ -1634,11 +1662,38 @@ pub fn run(app: AndroidApp) {
                         let s = e.create_window_surface(window.ptr().as_ptr() as *mut c_void);
                         if s.is_null() || !e.make_current(s) {
                             trace::line("window surface or make-current failed: blue screen");
-                            fail = Some(FAIL_SURFACE);
+                            fail = Some(Failure::new(
+                                FAIL_SURFACE,
+                                "NO SURFACE",
+                                "eglCreateWindowSurface or eglMakeCurrent failed",
+                            ));
                         } else {
                             window_surface = s;
                             let (w, h) = e.surface_size(s);
                             trace::line(&format!("surface ready {}x{}", w, h));
+                            // A context is current for the first time here, so
+                            // this is the first moment the GL function table
+                            // can be read at all.
+                            if gl.is_none() {
+                                match std::panic::catch_unwind(|| egl::load_gl()) {
+                                    Ok(g) => {
+                                        trace::line("GL function table loaded");
+                                        gl = Some(std::rc::Rc::new(g));
+                                    }
+                                    Err(p) => {
+                                        let note = panic_note(&p);
+                                        trace::line(&format!(
+                                            "loading the GL function table panicked: {}",
+                                            note
+                                        ));
+                                        fail = Some(Failure::new(
+                                            FAIL_PANIC,
+                                            "PANIC GL LOAD",
+                                            &note,
+                                        ));
+                                    }
+                                }
+                            }
                             // A wide frame keeps the same vertical field of
                             // view, so the same distance reads as a diorama in
                             // a large room. Come in closer on a landscape
@@ -1676,7 +1731,11 @@ pub fn run(app: AndroidApp) {
                     }
                     None => {
                         trace::line("native window was not available");
-                        fail = Some(FAIL_SURFACE);
+                        fail = Some(Failure::new(
+                            FAIL_SURFACE,
+                            "NO WINDOW",
+                            "the window had gone by the time the surface was asked for",
+                        ));
                     }
                 }
             }
@@ -2373,19 +2432,12 @@ pub fn run(app: AndroidApp) {
                 if Instant::now() >= next_paint_try {
                     next_paint_try = Instant::now() + Duration::from_millis(250);
                     let ptr = window.ptr().as_ptr() as *mut c_void;
-                    let posted = match fail {
-                        // A failure keeps its colour, because the colour is
-                        // the diagnostic he already has a key for.
-                        Some(c) => crate::paint::fill(ptr, [c[0], c[1], c[2]]),
-                        // Nothing wrong yet: show how far startup got, as
-                        // blocks. This is drawn from our own thread, so it
-                        // still lands when the UI thread is parked.
-                        None => crate::paint::bar(
-                            ptr,
-                            crate::stage::get(),
-                            crate::stage::TOTAL,
-                        ),
-                    };
+                    let posted = crate::paint::report(
+                        ptr,
+                        crate::stage::get(),
+                        crate::stage::TOTAL,
+                        fail.as_ref(),
+                    );
                     if !posted {
                         trace::line("could not post a colour into the window");
                     }
@@ -2396,6 +2448,9 @@ pub fn run(app: AndroidApp) {
             std::thread::sleep(Duration::from_millis(16));
         } else if let Some(e) = &egl {
             if e.make_current(window_surface) {
+                // Set when the last failure frame is deliberately left on
+                // screen instead of being redrawn and swapped again.
+                let mut held_frame = false;
                 let probing = probe_deadline.map(|d| Instant::now() < d).unwrap_or(false);
                 if probing {
                     if let Some(gl) = &gl {
@@ -2427,12 +2482,17 @@ pub fn run(app: AndroidApp) {
                                     crate::stage::set(crate::stage::RENDERER);
                                 }
                                 Ok(None) => {
-                                    fail = Some(FAIL_SHADER);
+                                    fail = Some(Failure::new(
+                                        FAIL_SHADER,
+                                        "SHADER",
+                                        "the renderer could not be built: a shader did not compile or link",
+                                    ));
                                     trace::line("no renderer could be built: yellow screen");
                                 }
-                                Err(_) => {
-                                    fail = Some(FAIL_PANIC);
-                                    trace::line("renderer setup panicked: magenta screen");
+                                Err(p) => {
+                                    let note = panic_note(&p);
+                                    trace::line(&format!("renderer setup panicked: {}", note));
+                                    fail = Some(Failure::new(FAIL_PANIC, "PANIC RENDERER", &note));
                                 }
                             }
                         }
@@ -3101,16 +3161,38 @@ pub fn run(app: AndroidApp) {
                         r.draw_ui(&verts, progress);
                     }
                         None => {
-                            // No renderer: one flat colour names the failure
-                            // class and the app stays up, so a screenshot is
-                            // a diagnosis.
-                            if let Some(gl) = &gl {
-                                gfx::clear(gl, fail.unwrap_or(FAIL_RENDERER));
+                            // No renderer: the failure screen names the step
+                            // and the reason, and the app stays up, so a
+                            // screenshot is a diagnosis. Four frames a second
+                            // is enough for something that never changes, and
+                            // it keeps a phone from redrawing a still image
+                            // sixty times a second.
+                            if Instant::now() >= next_failure_paint {
+                                next_failure_paint =
+                                    Instant::now() + Duration::from_millis(250);
+                                if let Some(gl) = &gl {
+                                    let (w, h) = e.surface_size(window_surface);
+                                    match &fail {
+                                        Some(f) => gfx::failure(
+                                            gl,
+                                            w,
+                                            h,
+                                            crate::stage::get(),
+                                            crate::stage::TOTAL,
+                                            f,
+                                        ),
+                                        None => gfx::clear(gl, FAIL_RENDERER),
+                                    }
+                                }
+                            } else {
+                                held_frame = true;
                             }
                         }
                     }
                 }
-                e.swap(window_surface);
+                if !held_frame {
+                    e.swap(window_surface);
+                }
                 // A frame of the real scene is on screen: that is the last
                 // step, and the Java layer takes its lines away.
                 if renderer.is_some() && fail.is_none() {
@@ -3119,11 +3201,14 @@ pub fn run(app: AndroidApp) {
             }
         }
         }));
-        if frame.is_err() {
+        if let Err(p) = frame {
+            let note = panic_note(&p);
             panic_count += 1;
-            fail = Some(FAIL_PANIC);
+            // The words are kept, not just the colour: the next screenshot
+            // has to say which panic this was without a logcat.
+            fail = Some(Failure::new(FAIL_PANIC, "PANIC FRAME", &note));
             renderer = None;
-            trace::line("a frame panicked and was contained");
+            trace::line(&format!("a frame panicked and was contained: {}", note));
             if panic_count < 3 {
                 renderer_pending = true;
                 probe_deadline = Some(Instant::now() + Duration::from_millis(400));

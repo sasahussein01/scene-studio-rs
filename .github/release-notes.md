@@ -1,3 +1,15 @@
+This build is a launch fix.
+
+0.47.0 could stop on a plain colour instead of the scene on some phones: the
+renderer asked the driver for its GL version before the window was ready, the
+driver answered nothing, and the app caught that and stayed on the failure
+colour. The GL setup now happens once the window surface exists and the context
+is current, which is the first moment the driver can answer.
+
+If anything does go wrong at launch, the screen now says which step it was
+(PANIC EGL, PANIC RENDERER, PANIC FRAME, SHADER, NO SURFACE and so on), where
+in the app it happened, and how far startup got, instead of only a colour.
+
 The video export has options now, top right of the screen.
 
 SIZE cycles the shape of the frame: 16:9 landscape (1920x1080, what every earlier

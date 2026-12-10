@@ -18,6 +18,23 @@ pub const TOTAL: i32 = 7;
 
 static STAGE: AtomicI32 = AtomicI32::new(ACTIVITY);
 
+/// The last place a panic happened, as `file:line`. Written by the hook in
+/// lib.rs and read by the failure screen, so a screenshot carries the place as
+/// well as the code - the one thing a colour can never say. Only the source
+/// location is kept: it is a constant in the binary, never anything the phone
+/// was holding.
+static PANIC: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+pub fn note_panic(text: &str) {
+    if let Ok(mut slot) = PANIC.lock() {
+        *slot = Some(text.to_string());
+    }
+}
+
+pub fn last_panic() -> Option<String> {
+    PANIC.lock().ok().and_then(|slot| slot.clone())
+}
+
 /// Steps only ever go forwards: a later failure must not erase how far we got.
 pub fn set(stage: i32) {
     let _ = STAGE.fetch_max(stage, Ordering::Relaxed);

@@ -46,6 +46,10 @@ pub fn android_main(app: android_activity::AndroidApp) {
         } else {
             "unknown panic".to_string()
         };
+        // The place goes on screen; the words go to the file. A panic payload
+        // can hold anything the failing code was handed, and the screen is
+        // read by whoever is holding the phone.
+        stage::note_panic(&where_);
         trace::dump(&format!("PANIC at {}: {}", where_, what));
     }));
 
