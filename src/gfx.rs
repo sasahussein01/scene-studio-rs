@@ -35,8 +35,13 @@ uniform float u_kind;
 uniform float u_shadow_on;
 uniform mat4 u_light_vp;
 uniform sampler2DShadow u_shadow;
+// Up to 24 primitives as (centre xyz, radius), so the ground can darken
+// under each one: that soft patch is what makes an object sit on the floor
+// instead of hovering over it.
+uniform int u_prim_count;
+uniform vec4 u_prim[24];
 out vec4 frag;
-const vec2 SHADOW_TEXEL = vec2(1.0 / 1024.0);
+const vec2 SHADOW_TEXEL = vec2(1.0 / 2048.0);
 
 vec3 l_dir() {
     // Must equal gfx::SUN_DIR: the shadow matrix and the sky glow use it too.
@@ -84,6 +89,16 @@ void main() {
         base = mix(base, vec3(0.055, 0.061, 0.074), minor * 0.34 * fade);
         base = mix(base, vec3(0.105, 0.115, 0.140), major * 0.70 * fade);
         ground_fog = smoothstep(6.0, 38.0, dist);
+        float contact = 0.0;
+        for (int i = 0; i < 24; ++i) {
+            if (i >= u_prim_count) {
+                break;
+            }
+            float d = length(v_world.xz - u_prim[i].xz);
+            contact = max(contact, 1.0 - smoothstep(u_prim[i].w * 0.45,
+                                                    u_prim[i].w * 1.85, d));
+        }
+        base *= mix(1.0, 0.30, contact * contact);
         rough = 0.7;
         metal = 0.0;
     }
@@ -568,7 +583,7 @@ impl Renderer {
         let post_prog = compile(&gl, POST_VS, POST_FS, "post")?;
         let ui_prog = compile(&gl, UI_VS, UI_FS, "ui")?;
         let shadow_prog = compile(&gl, SHADOW_VS, SHADOW_FS, "shadow")?;
-        let shadow = create_shadow(&gl, 1024);
+        let shadow = create_shadow(&gl, 2048);
         let (gv, gi) = ground_geometry();
         let ground = mesh(&gl, &gv, &gi);
         let meshes: Vec<Mesh> = (0..shapes::SHAPE_COUNT)
@@ -743,6 +758,24 @@ impl Renderer {
                 eye.z,
             );
 
+            let mut prim_table = [0.0f32; 96];
+            let mut prim_count = 0i32;
+            for (pos, _, _) in cubes.iter().take(24) {
+                let i = prim_count as usize * 4;
+                prim_table[i] = pos.x;
+                prim_table[i + 1] = pos.y;
+                prim_table[i + 2] = pos.z;
+                prim_table[i + 3] = shapes::HALF * 1.2;
+                prim_count += 1;
+            }
+            gl.uniform_1_i32(
+                gl.get_uniform_location(self.scene_prog, "u_prim_count").as_ref(),
+                prim_count,
+            );
+            gl.uniform_4_f32_slice(
+                gl.get_uniform_location(self.scene_prog, "u_prim").as_ref(),
+                &prim_table,
+            );
             gl.bind_vertex_array(Some(self.ground.vao));
             gl.uniform_matrix_4_f32_slice(
                 gl.get_uniform_location(self.scene_prog, "u_model").as_ref(),
