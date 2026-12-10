@@ -559,7 +559,11 @@ fn build_buttons_landscape(width: f32, height: f32) -> Vec<Button> {
     // The keys, in one row along the bottom. The row's background goes in
     // first so the tray behind the buttons is exactly its height.
     let kw = (width - rail - pad * 2.0 - gap * 7.0) / 8.0;
-    let key_lpx = ((kw * 0.62) / 29.0).clamp(3.0, 8.0);
+    // Sized to the longest key word and to the key, whichever is smaller: the
+    // clamp used to floor the size, so a narrow key got a label wider than it.
+    let key_lpx = ((kw * 0.92) / crate::font::width("SHAPE", 1.0).max(1.0))
+        .min((kw * 0.62) / 29.0)
+        .clamp(1.2, 8.0);
     let krow = 12.0 * key_lpx;
     let key_y = height - krow - pad;
     out.push(Button {
@@ -611,7 +615,12 @@ fn build_buttons_landscape(width: f32, height: f32) -> Vec<Button> {
         .min((height * 0.24).clamp(96.0, 168.0))
         .min(((height - top - pad - gap * 4.0) / 5.35).max(24.0));
     let export_h = size * 1.35;
-    let slpx = ((size * 0.80) / 29.0).clamp(2.4, 7.0);
+    // Sized to the longest word in the rail, not to the key: a label that is
+    // wider than its key is the defect the frame showed, and the drawing uses
+    // this number, so this is where it has to fit.
+    let slpx = ((size * 0.92) / crate::font::width("EXPORT", 1.0).max(1.0))
+        .min((size * 0.80) / 29.0)
+        .clamp(1.2, 7.0);
     let squares = [
         (Action::AddCube, "ADD", 2.0, [0.105, 0.111, 0.128, 0.98], [0.86, 0.89, 0.94, 1.0]),
         (Action::SetColor, "COLOR", 2.0, [0.105, 0.111, 0.128, 0.98], [0.88, 0.72, 0.42, 1.0]),
@@ -648,7 +657,7 @@ fn build_buttons_landscape(width: f32, height: f32) -> Vec<Button> {
         icon: [1.0, 0.97, 0.97, 1.0],
         bg: 6.0,
         lpx: slpx,
-        mid: true,
+        mid: false,
     });
 
     // The chips, in one row across the top right: the shape of the frame, how

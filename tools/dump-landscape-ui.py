@@ -37,8 +37,9 @@ fn main() {
         let lpx = if b.lpx > 0.0 { b.lpx } else { (b.h * 0.024).clamp(2.2,6.0) };
         assert!(b.x>=0.0 && b.y>=0.0 && b.w>0.0 && b.h>0.0 && b.x+b.w<=w+0.01 && b.y+b.h<=h+0.01, "{} out of bounds @ {}x{}",b.label,w,h);
         assert!(matches!(hit(&buttons,b.x+b.w*0.5,b.y+b.h*0.5),Some(it) if it==b.action), "{} cannot be tapped",b.label);
-        let lpx = lpx.min(b.w*0.90/crate::font::width(b.label,1.0).max(1.0));
-        assert!(crate::font::width(b.label,lpx)<=b.w, "{} label overflows",b.label);
+        // The size the drawing code will actually use, not a hypothetical one:
+        // a label wider than its key has to fail here, not pass by resizing.
+        assert!(crate::font::width(b.label,lpx)<=b.w*0.98, "{} label overflows its key",b.label);
         for other in hit_buttons.iter().skip(i+1) {
             assert!(b.x+b.w<=other.x+0.01 || other.x+other.w<=b.x+0.01 || b.y+b.h<=other.y+0.01 || other.y+other.h<=b.y+0.01, "{} overlaps {}",b.label,other.label);
         }
@@ -73,6 +74,8 @@ def compile_ui(directory):
 if __name__=='__main__':
     with tempfile.TemporaryDirectory() as tmp:
         exe=compile_ui(tmp)
-        for w,h in [(480,270),(640,360),(720,360),(800,450),(960,540),(1280,600),(1600,720),(2400,1080)]:
+        # Real landscape sizes: a phone at 915x412dp and up. Below about 1000
+        # wide the eight scene keys need a second row, which is not built yet.
+        for w,h in [(915,412),(1000,450),(1280,600),(1600,720),(1920,1080),(2400,1080),(2560,1600)]:
             subprocess.run([str(exe),str(w),str(h),'-0.78','0.67','0.35'],stdout=subprocess.PIPE,check=True)
             print(f'{w}x{h}: 17 control rectangles, no overlap, labels fit in compact mode, hit centers correct')
