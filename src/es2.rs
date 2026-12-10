@@ -205,6 +205,8 @@ pub struct SimpleRenderer {
     scene_prog: glow::Program,
     ui_prog: glow::Program,
     meshes: Vec<(glow::Buffer, glow::Buffer, i32)>,
+    /// The built-in objects, by slot.
+    library: Vec<(glow::Buffer, glow::Buffer, i32)>,
     /// Models read from files, by slot.
     imported: Vec<Option<(glow::Buffer, glow::Buffer, i32)>>,
     ground: (glow::Buffer, glow::Buffer, i32),
@@ -225,6 +227,11 @@ impl SimpleRenderer {
                 let (v, idx) = shapes::geometry(i as u8);
                 meshes.push(upload(&gl, &v, &idx)?);
             }
+            let mut library = Vec::new();
+            for i in 0..shapes::LIBRARY_COUNT {
+                let (v, idx) = shapes::library_geometry(i);
+                library.push(upload(&gl, &v, &idx)?);
+            }
             let ui_vbo = gl.create_buffer().ok()?;
             gl.bind_buffer(glow::ARRAY_BUFFER, Some(ui_vbo));
             gl.buffer_data_u8_slice(glow::ARRAY_BUFFER, &[0u8; 4], glow::DYNAMIC_DRAW);
@@ -238,6 +245,7 @@ impl SimpleRenderer {
                 scene_prog,
                 ui_prog,
                 meshes,
+                library,
                 imported: Vec::new(),
                 ground,
                 ui_vbo,
@@ -262,6 +270,8 @@ impl SimpleRenderer {
         let shape = shapes::shape_of(packed);
         if shape == shapes::SHAPE_IMPORTED {
             self.imported.get(shapes::slot_of(packed))?.as_ref()
+        } else if shape == shapes::SHAPE_LIBRARY {
+            self.library.get(shapes::slot_of(packed))
         } else {
             self.meshes.get(shape as usize)
         }

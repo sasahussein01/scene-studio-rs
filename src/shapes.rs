@@ -8,6 +8,9 @@ pub const SHAPE_PYRAMID: u8 = 2;
 pub const SHAPE_CYLINDER: u8 = 3;
 pub const SHAPE_CONE: u8 = 4;
 pub const SHAPE_TORUS: u8 = 5;
+/// Not a primitive at all: one of the objects in the built-in library. The
+/// slot bits say which one, so eight objects share one shape code.
+pub const SHAPE_LIBRARY: u8 = 7;
 /// Not a built-in shape: a model read from a file. Which file is in the slot
 /// bits, so several imported objects can live in one scene.
 pub const SHAPE_IMPORTED: u8 = 6;
@@ -235,6 +238,60 @@ fn cone(r: f32, h: f32, sides: usize) -> (Vec<f32>, Vec<u16>) {
     (verts, idx)
 }
 
+/// A cone with the top cut off: a lampshade is this, not a cone.
+fn frustum(rb: f32, rt: f32, h: f32, sides: usize) -> (Vec<f32>, Vec<u16>) {
+    let mut verts = Vec::new();
+    let mut idx: Vec<u16> = Vec::new();
+    let slope = (rb - rt) / (2.0 * h);
+    for i in 0..sides {
+        let a0 = i as f32 / sides as f32 * std::f32::consts::TAU;
+        let a1 = (i + 1) as f32 / sides as f32 * std::f32::consts::TAU;
+        let (s0, c0) = a0.sin_cos();
+        let (s1, c1) = a1.sin_cos();
+        let b = (verts.len() / 6) as u16;
+        let n0 = {
+            let l = (1.0 + slope * slope).sqrt();
+            [c0 / l, slope / l, s0 / l]
+        };
+        let n1 = {
+            let l = (1.0 + slope * slope).sqrt();
+            [c1 / l, slope / l, s1 / l]
+        };
+        for (p, n) in [
+            ([c0 * rb, -h, s0 * rb], n0),
+            ([c1 * rb, -h, s1 * rb], n1),
+            ([c1 * rt, h, s1 * rt], n1),
+            ([c0 * rt, h, s0 * rt], n0),
+        ] {
+            verts.extend_from_slice(&p);
+            verts.extend_from_slice(&n);
+        }
+        idx.extend_from_slice(&[b, b + 1, b + 2, b, b + 2, b + 3]);
+    }
+    // The open ends are filled so the shade is solid from below and above.
+    for (y, r, ny) in [(h, rt, 1.0f32), (-h, rb, -1.0f32)] {
+        let centre = (verts.len() / 6) as u16;
+        verts.extend_from_slice(&[0.0, y, 0.0]);
+        verts.extend_from_slice(&[0.0, ny, 0.0]);
+        for i in 0..=sides {
+            let a = i as f32 / sides as f32 * std::f32::consts::TAU;
+            let (s, c) = a.sin_cos();
+            verts.extend_from_slice(&[c * r, y, s * r]);
+            verts.extend_from_slice(&[0.0, ny, 0.0]);
+        }
+        for i in 0..sides as u16 {
+            let i0 = centre + 1 + i;
+            let i1 = i0 + 1;
+            if ny > 0.0 {
+                idx.extend_from_slice(&[centre, i0, i1]);
+            } else {
+                idx.extend_from_slice(&[centre, i1, i0]);
+            }
+        }
+    }
+    (verts, idx)
+}
+
 fn torus(big: f32, small: f32, around: usize, through: usize) -> (Vec<f32>, Vec<u16>) {
     let mut verts = Vec::new();
     let mut idx: Vec<u16> = Vec::new();
@@ -258,4 +315,276 @@ fn torus(big: f32, small: f32, around: usize, through: usize) -> (Vec<f32>, Vec<
         }
     }
     (verts, idx)
+}
+
+// ---------------------------------------------------------------- the library
+//
+// Objects, not primitives. Each one is a handful of the generators above,
+// placed and merged into a single mesh, so from the moment it lands it picks,
+// drags, turns, sizes, undoes, casts a shadow and exports exactly like a cube.
+// The test they are built for is a scene that looks like a place: a table with
+// chairs round it, a lamp, a plant, a tree by a house.
+
+/// How many objects the library holds.
+pub const LIBRARY_COUNT: usize = 8;
+
+pub fn library_name(slot: usize) -> &'static str {
+    match slot {
+        0 => "TABLE",
+        1 => "CHAIR",
+        2 => "LAMP",
+        3 => "TREE",
+        4 => "HOUSE",
+        5 => "CAR",
+        6 => "BENCH",
+        _ => "PLANT",
+    }
+}
+
+/// The surface each object arrives with. Wood, stone and leaves are matte,
+/// the lamp and the car are metal, the plant's pot is plastic.
+pub fn library_material(slot: usize) -> u8 {
+    match slot {
+        2 | 5 => 2,
+        7 => 1,
+        _ => 0,
+    }
+}
+
+struct Part {
+    geo: (Vec<f32>, Vec<u16>),
+    at: [f32; 3],
+    /// Turn about Y, then about X, applied to the part before it is placed.
+    ry: f32,
+    rx: f32,
+}
+
+fn part(geo: (Vec<f32>, Vec<u16>), at: [f32; 3]) -> Part {
+    Part { geo, at, ry: 0.0, rx: 0.0 }
+}
+
+fn turned(geo: (Vec<f32>, Vec<u16>), at: [f32; 3], rx: f32) -> Part {
+    Part { geo, at, ry: 0.0, rx }
+}
+
+/// Merges the parts into one mesh, centres it on its own height, and reports
+/// the half height (for standing it on the floor) and the half extent (for
+/// picking, which wants a box that contains the whole object).
+fn merge(parts: &[Part]) -> (Vec<f32>, Vec<u16>, f32, f32) {
+    let mut verts: Vec<f32> = Vec::new();
+    let mut idx: Vec<u16> = Vec::new();
+    let mut top = 0.0f32;
+    let mut wide = 0.0f32;
+    for p in parts {
+        let (v, i) = &p.geo;
+        let base = (verts.len() / 6) as u16;
+        let (sx, cx) = p.rx.sin_cos();
+        let (sy, cy) = p.ry.sin_cos();
+        for vv in v.chunks(6) {
+            let (mut x, mut y, mut z) = (vv[0], vv[1], vv[2]);
+            let (mut nx, mut ny, mut nz) = (vv[3], vv[4], vv[5]);
+            if p.rx != 0.0 {
+                let (y2, z2) = (y * cx - z * sx, y * sx + z * cx);
+                y = y2;
+                z = z2;
+                let (ny2, nz2) = (ny * cx - nz * sx, ny * sx + nz * cx);
+                ny = ny2;
+                nz = nz2;
+            }
+            if p.ry != 0.0 {
+                let (x2, z2) = (x * cy + z * sy, -x * sy + z * cy);
+                x = x2;
+                z = z2;
+                let (nx2, nz2) = (nx * cy + nz * sy, -nx * sy + nz * cy);
+                nx = nx2;
+                nz = nz2;
+            }
+            x += p.at[0];
+            y += p.at[1];
+            z += p.at[2];
+            verts.extend_from_slice(&[x, y, z, nx, ny, nz]);
+            top = top.max(y);
+            wide = wide.max(x.abs()).max(z.abs());
+        }
+        for k in i {
+            idx.push(base + k);
+        }
+    }
+    let half = top * 0.5;
+    for v in verts.chunks_mut(6) {
+        v[1] -= half;
+    }
+    (verts, idx, half, wide.max(half))
+}
+
+/// A box with its own half extents on each axis. Furniture is boxes: a table
+/// top is wide and thin, a chair leg is a stick.
+fn box3(hx: f32, hy: f32, hz: f32) -> (Vec<f32>, Vec<u16>) {
+    let faces: [([f32; 3], [[f32; 3]; 4]); 6] = [
+        ([0.0, 0.0, 1.0], [[-1.0, -1.0, 1.0], [1.0, -1.0, 1.0], [1.0, 1.0, 1.0], [-1.0, 1.0, 1.0]]),
+        ([0.0, 0.0, -1.0], [[1.0, -1.0, -1.0], [-1.0, -1.0, -1.0], [-1.0, 1.0, -1.0], [1.0, 1.0, -1.0]]),
+        ([1.0, 0.0, 0.0], [[1.0, -1.0, 1.0], [1.0, -1.0, -1.0], [1.0, 1.0, -1.0], [1.0, 1.0, 1.0]]),
+        ([-1.0, 0.0, 0.0], [[-1.0, -1.0, -1.0], [-1.0, -1.0, 1.0], [-1.0, 1.0, 1.0], [-1.0, 1.0, -1.0]]),
+        ([0.0, 1.0, 0.0], [[-1.0, 1.0, 1.0], [1.0, 1.0, 1.0], [1.0, 1.0, -1.0], [-1.0, 1.0, -1.0]]),
+        ([0.0, -1.0, 0.0], [[-1.0, -1.0, -1.0], [1.0, -1.0, -1.0], [1.0, -1.0, 1.0], [-1.0, -1.0, 1.0]]),
+    ];
+    let mut verts = Vec::new();
+    let mut idx: Vec<u16> = Vec::new();
+    for (f, (normal, corners)) in faces.iter().enumerate() {
+        for c in corners {
+            verts.extend_from_slice(&[c[0] * hx, c[1] * hy, c[2] * hz]);
+            verts.extend_from_slice(normal);
+        }
+        let b = (f * 4) as u16;
+        idx.extend_from_slice(&[b, b + 1, b + 2, b, b + 2, b + 3]);
+    }
+    (verts, idx)
+}
+
+/// A gable roof: ridge along X at the top, eaves at the bottom, two slopes,
+/// two triangular ends. Its normals are pushed away from the centre of the
+/// part, so the winding cannot put the light inside the roof.
+fn roof(hx: f32, hy: f32, hz: f32) -> (Vec<f32>, Vec<u16>) {
+    let a = [-hx, -hy, -hz];
+    let b = [hx, -hy, -hz];
+    let c = [hx, -hy, hz];
+    let d = [-hx, -hy, hz];
+    let r1 = [-hx, hy, 0.0];
+    let r2 = [hx, hy, 0.0];
+    let mut verts = Vec::new();
+    let mut idx: Vec<u16> = Vec::new();
+    let mut tri = |p0: [f32; 3], p1: [f32; 3], p2: [f32; 3]| {
+        let ab = [p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]];
+        let ac = [p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2]];
+        let mut n = [
+            ac[1] * ab[2] - ac[2] * ab[1],
+            ac[2] * ab[0] - ac[0] * ab[2],
+            ac[0] * ab[1] - ac[1] * ab[0],
+        ];
+        let len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt().max(1.0e-6);
+        n = [n[0] / len, n[1] / len, n[2] / len];
+        // Outward means away from the middle of the roof, whatever the winding.
+        let mid = [
+            (p0[0] + p1[0] + p2[0]) / 3.0,
+            (p0[1] + p1[1] + p2[1]) / 3.0,
+            (p0[2] + p1[2] + p2[2]) / 3.0,
+        ];
+        if n[0] * mid[0] + n[1] * mid[1] + n[2] * mid[2] < 0.0 {
+            n = [-n[0], -n[1], -n[2]];
+        }
+        let base = (verts.len() / 6) as u16;
+        for p in [p0, p1, p2] {
+            verts.extend_from_slice(&p);
+            verts.extend_from_slice(&n);
+        }
+        idx.extend_from_slice(&[base, base + 1, base + 2]);
+    };
+    // The two slopes.
+    tri(d, c, r2);
+    tri(d, r2, r1);
+    tri(b, a, r1);
+    tri(b, r1, r2);
+    // The two ends.
+    tri(a, d, r1);
+    tri(c, b, r2);
+    // The underside.
+    tri(a, b, c);
+    tri(a, c, d);
+    (verts, idx)
+}
+
+/// The parts of one object, in its own frame with the floor at y = 0.
+fn library_parts(slot: usize) -> Vec<Part> {
+    match slot {
+        0 => vec![
+            // TABLE: a top and four legs.
+            part(box3(0.55, 0.035, 0.36), [0.0, 0.75, 0.0]),
+            part(box3(0.035, 0.36, 0.035), [-0.48, 0.36, -0.30]),
+            part(box3(0.035, 0.36, 0.035), [0.48, 0.36, -0.30]),
+            part(box3(0.035, 0.36, 0.035), [-0.48, 0.36, 0.30]),
+            part(box3(0.035, 0.36, 0.035), [0.48, 0.36, 0.30]),
+        ],
+        1 => vec![
+            // CHAIR: seat, back, four legs.
+            part(box3(0.22, 0.030, 0.22), [0.0, 0.44, 0.0]),
+            part(box3(0.22, 0.24, 0.030), [0.0, 0.68, -0.19]),
+            part(box3(0.025, 0.22, 0.025), [-0.19, 0.22, -0.19]),
+            part(box3(0.025, 0.22, 0.025), [0.19, 0.22, -0.19]),
+            part(box3(0.025, 0.22, 0.025), [-0.19, 0.22, 0.19]),
+            part(box3(0.025, 0.22, 0.025), [0.19, 0.22, 0.19]),
+        ],
+        2 => vec![
+            // LAMP: a weighted base, a thin stem, a shade.
+            part(cylinder(0.15, 0.02, 20), [0.0, 0.02, 0.0]),
+            part(cylinder(0.026, 0.60, 12), [0.0, 0.62, 0.0]),
+            part(frustum(0.20, 0.12, 0.13, 20), [0.0, 1.28, 0.0]),
+        ],
+        3 => vec![
+            // TREE: a trunk and a canopy in three clumps.
+            part(cylinder(0.07, 0.55, 12), [0.0, 0.55, 0.0]),
+            part(sphere(0.42, 16, 12), [0.0, 1.34, 0.0]),
+            part(sphere(0.28, 12, 10), [0.16, 1.72, 0.06]),
+            part(sphere(0.24, 12, 10), [-0.18, 1.12, 0.14]),
+        ],
+        4 => vec![
+            // HOUSE: walls and a gable roof.
+            part(box3(0.45, 0.35, 0.35), [0.0, 0.35, 0.0]),
+            part(roof(0.50, 0.22, 0.40), [0.0, 0.92, 0.0]),
+        ],
+        5 => vec![
+            // CAR: body, cabin, four wheels lying on their sides.
+            part(box3(0.58, 0.11, 0.27), [0.0, 0.32, 0.0]),
+            part(box3(0.30, 0.13, 0.23), [-0.04, 0.56, 0.0]),
+            turned(cylinder(0.15, 0.055, 16), [-0.36, 0.15, -0.24], std::f32::consts::FRAC_PI_2),
+            turned(cylinder(0.15, 0.055, 16), [0.36, 0.15, -0.24], std::f32::consts::FRAC_PI_2),
+            turned(cylinder(0.15, 0.055, 16), [-0.36, 0.15, 0.24], std::f32::consts::FRAC_PI_2),
+            turned(cylinder(0.15, 0.055, 16), [0.36, 0.15, 0.24], std::f32::consts::FRAC_PI_2),
+        ],
+        6 => vec![
+            // BENCH: a seat, a back, two solid ends.
+            part(box3(0.60, 0.030, 0.19), [0.0, 0.42, 0.0]),
+            part(box3(0.60, 0.17, 0.030), [0.0, 0.62, -0.17]),
+            part(box3(0.035, 0.21, 0.16), [-0.52, 0.21, 0.0]),
+            part(box3(0.035, 0.21, 0.16), [0.52, 0.21, 0.0]),
+        ],
+        _ => vec![
+            // PLANT: a pot and three clumps of leaves.
+            part(cylinder(0.16, 0.14, 16), [0.0, 0.14, 0.0]),
+            part(sphere(0.26, 14, 10), [0.0, 0.52, 0.0]),
+            part(sphere(0.17, 12, 8), [0.13, 0.74, 0.05]),
+            part(sphere(0.15, 12, 8), [-0.10, 0.68, -0.09]),
+        ],
+    }
+}
+
+/// One object, merged and ready to upload.
+pub fn library_geometry(slot: usize) -> (Vec<f32>, Vec<u16>) {
+    let (verts, idx, _, _) = merge(&library_parts(slot.min(LIBRARY_COUNT - 1)));
+    (verts, idx)
+}
+
+/// Half height and half extent of each object. Built once: the app asks for
+/// these on every pick, and rebuilding the meshes there would be silly.
+pub fn library_metrics(slot: usize) -> (f32, f32) {
+    use std::sync::OnceLock;
+    static CACHE: OnceLock<Vec<(f32, f32)>> = OnceLock::new();
+    let table = CACHE.get_or_init(|| {
+        (0..LIBRARY_COUNT)
+            .map(|i| {
+                let (_, _, half, wide) = merge(&library_parts(i));
+                (half, wide)
+            })
+            .collect()
+    });
+    table[slot.min(LIBRARY_COUNT - 1)]
+}
+
+/// The half extent used for picking and for standing an object on the floor.
+/// Primitives are all the same box; a library object is as big as it looks.
+pub fn half_of(packed: u8) -> f32 {
+    if shape_of(packed) == SHAPE_LIBRARY {
+        library_metrics(slot_of(packed)).1
+    } else {
+        HALF
+    }
 }

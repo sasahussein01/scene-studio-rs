@@ -487,10 +487,10 @@ pub struct Camera {
 impl Camera {
     pub fn new() -> Camera {
         Camera {
-            yaw: 0.52,
-            pitch: 0.44,
-            distance: 8.6,
-            target: Vec3::new(0.0, 0.70, 0.0),
+            yaw: 0.48,
+            pitch: 0.34,
+            distance: 6.6,
+            target: Vec3::new(0.0, 0.52, 0.0),
         }
     }
 
@@ -519,6 +519,8 @@ pub struct Renderer {
     shadow_prog: glow::Program,
     shadow: Option<Shadow>,
     meshes: Vec<Mesh>,
+    /// The built-in objects, by slot.
+    library: Vec<Mesh>,
     /// Models read from files, by slot. A slot with no file behind it draws
     /// nothing, so a scene that lost its model shows an empty space rather
     /// than the wrong object.
@@ -674,6 +676,13 @@ impl Renderer {
                 mesh(&gl, &v, &idx)
             })
             .collect();
+        // The objects built into the app. One mesh each, uploaded once.
+        let library: Vec<Mesh> = (0..shapes::LIBRARY_COUNT)
+            .map(|i| {
+                let (v, idx) = shapes::library_geometry(i);
+                mesh(&gl, &v, &idx)
+            })
+            .collect();
         let (empty_vao, ui_vao, ui_vbo) = unsafe {
             let empty = gl.create_vertex_array().expect("empty vao");
             let uvao = gl.create_vertex_array().expect("ui vao");
@@ -708,6 +717,7 @@ impl Renderer {
             shadow_prog,
             shadow,
             meshes,
+            library,
             imported: Vec::new(),
             ground,
             empty_vao,
@@ -733,6 +743,8 @@ impl Renderer {
         let shape = shapes::shape_of(packed);
         if shape == shapes::SHAPE_IMPORTED {
             self.imported.get(shapes::slot_of(packed))?.as_ref()
+        } else if shape == shapes::SHAPE_LIBRARY {
+            self.library.get(shapes::slot_of(packed))
         } else {
             self.meshes.get(shape as usize)
         }

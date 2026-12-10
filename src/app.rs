@@ -33,7 +33,7 @@ const PROBE_COLOR: [f32; 4] = [0.05, 0.80, 0.30, 1.0];
 const PROBE_MILLIS: u64 = 900;
 
 /// Drawn in the top bar, so a screenshot names the build.
-const VERSION_TEXT: &str = "0.42.1";
+const VERSION_TEXT: &str = "0.43.0";
 
 const EXPORT_W: i32 = 1920;
 const EXPORT_H: i32 = 1080;
@@ -44,13 +44,24 @@ const EXPORT_SECONDS: i32 = 10;
 // like a still life under a studio light, not a set of children's blocks.
 // One saturated accent, used once, does the work five bright colours were
 // failing to do. The colour control is still there for him to use.
-const PALETTE: [[f32; 3]; 6] = [
+const PALETTE: [[f32; 3]; 7] = [
     [0.330, 0.335, 0.345], // grey concrete
     [0.20, 0.135, 0.105], // dark clay
     [0.615, 0.630, 0.660], // brushed steel
     [0.62, 0.145, 0.105], // the one accent
     [0.460, 0.462, 0.470], // pale stone
     [0.15, 0.165, 0.195], // deep slate
+    [0.175, 0.265, 0.155], // sage, the one green: leaves need to be leaves
+];
+
+/// The opening composition: slot, x, z, turn, size, palette index. Kept as
+/// data so the harness renders the same room the app opens with.
+const ROOM: [(usize, f32, f32, f32, f32, usize); 5] = [
+    (0, 0.00, 0.05, 0.16, 1.00, 4),   // table, pale stone, centre
+    (1, -1.02, 0.50, 1.25, 0.95, 1),  // chair, dark clay, facing the table
+    (1, 1.02, 0.54, -1.25, 0.95, 1),  // chair, dark clay, facing the table
+    (2, 1.15, -0.95, 0.00, 1.00, 2),  // lamp, brushed steel, back right
+    (7, -1.62, -1.15, 0.00, 1.00, 6), // plant, sage, back left
 ];
 
 struct Scene {
@@ -92,36 +103,20 @@ impl Scene {
         // instead of two cubes on an empty grid.
         let mut scene = Scene::empty();
         // Tighter than a wide arc: a 9:16 phone frame is narrow, so a
-        // spread-out scene either clips or shrinks. This fits with margin.
-        // A still life with air between the pieces: one clearly in front, the
-        // rest stepping back, none of them touching. A 9:16 frame is narrow,
-        // so the spacing is in depth as much as across.
-        // A still life with air between the pieces: one clearly in front, the
-        // rest stepping back, none of them touching, and nothing running off
-        // the side of a narrow phone frame. Every shape and every surface
-        // preset appears once, so the first thing he sees is the range.
-        // x, y, z, turn in radians, size.
-        let layout = [
-            (-1.15, 0.51, 0.45, 0.16, 0.85),  // concrete cube, left
-            (-0.10, 1.15, -0.60, 0.00, 0.80), // clay sphere, centre, raised
-            (0.85, 0.51, 0.30, 0.00, 0.85),   // steel cylinder, right
-            (1.05, 0.70, -1.10, 0.00, 0.72),  // accent cone, back right
-            (-0.15, 0.42, 1.35, 0.00, 0.70),  // stone torus, front centre
-        ];
-        for (x, y, z, yaw, scale) in layout {
-            let c = PALETTE[scene.next_color % PALETTE.len()];
-            scene.next_color += 1;
-            // Shape and material preset together, so the opening frame shows
-            // matte, plastic, metal and polished surfaces next to each other.
-            let shape = match scene.cubes.len() {
-                0 => crate::shapes::pack(crate::shapes::SHAPE_CUBE, 0),
-                1 => crate::shapes::pack(crate::shapes::SHAPE_SPHERE, 1),
-                2 => crate::shapes::pack(crate::shapes::SHAPE_CYLINDER, 2),
-                3 => crate::shapes::pack(crate::shapes::SHAPE_CONE, 0),
-                _ => crate::shapes::pack(crate::shapes::SHAPE_TORUS, 3),
-            };
+        // A corner of a room rather than a parade of primitives: the first
+        // thing he sees should look like a place, because that is what he
+        // judges before he touches anything.
+        for (slot, x, z, yaw, scale, colour) in ROOM {
+            let (half, _) = crate::shapes::library_metrics(slot);
+            let c = PALETTE[colour % PALETTE.len()];
+            scene.next_color = colour + 1;
+            let shape = crate::shapes::pack_slot(
+                crate::shapes::SHAPE_LIBRARY,
+                crate::shapes::library_material(slot),
+                slot as u8,
+            );
             scene.cubes.push((
-                Vec3::new(x, y, z),
+                Vec3::new(x, half * scale, z),
                 Vec3::new(c[0], c[1], c[2]),
                 shape,
                 yaw,
@@ -138,6 +133,28 @@ impl Scene {
         let angle = n * 1.1;
         let radius = 1.6 + 0.45 * n;
         let pos = Vec3::new(angle.cos() * radius, 0.7, angle.sin() * radius);
+        self.cubes
+            .push((pos, Vec3::new(c[0], c[1], c[2]), shape, 0.0, 1.0));
+        if self.cubes.len() > 24 {
+            self.cubes.remove(0);
+        }
+    }
+
+    /// Puts one of the built-in objects in the scene, standing on the floor,
+    /// with the same stepping round a ring the primitives get.
+    fn add_library(&mut self, slot: usize, color: usize) {
+        let c = PALETTE[color % PALETTE.len()];
+        self.next_color = color + 1;
+        let (half, _) = crate::shapes::library_metrics(slot);
+        let n = self.cubes.len() as f32;
+        let angle = n * 1.1;
+        let radius = 1.7 + 0.5 * n;
+        let pos = Vec3::new(angle.cos() * radius, half, angle.sin() * radius);
+        let shape = crate::shapes::pack_slot(
+            crate::shapes::SHAPE_LIBRARY,
+            crate::shapes::library_material(slot),
+            slot as u8,
+        );
         self.cubes
             .push((pos, Vec3::new(c[0], c[1], c[2]), shape, 0.0, 1.0));
         if self.cubes.len() > 24 {
@@ -168,6 +185,9 @@ enum Action {
     Length,
     Scenes,
     Still,
+    /// The built-in object library: opens the picker.
+    Objects,
+    /// A model read from a file, from the row inside that picker.
     Import,
     /// Not a target: a bar or a divider behind the buttons.
     None,
@@ -255,6 +275,52 @@ fn scene_ui(w: f32, h: f32, list: &[String]) -> SceneUi {
             ("DUPLICATE", [x0 + bw + gap, by, bw, bh]),
             ("CLOSE", [x0 + 2.0 * (bw + gap), by, bw, bh]),
         ],
+    }
+}
+
+/// The object picker: eight built-in objects in two columns, and a row for a
+/// model read from a file, which is where the old MODELS button now lives.
+struct ObjectUi {
+    panel: [f32; 4],
+    slots: Vec<(usize, [f32; 4])>,
+    from_file: [f32; 4],
+    close: [f32; 4],
+}
+
+fn objects_ui(w: f32, h: f32) -> ObjectUi {
+    let pw = (w * 0.90).min(920.0);
+    let px = (w - pw) * 0.5;
+    let row_h = (h * 0.062).clamp(58.0, 112.0);
+    let head = row_h * 1.30;
+    let foot = row_h * 1.30;
+    let rows = (crate::shapes::LIBRARY_COUNT as f32 / 2.0).ceil();
+    let ph = head + row_h * rows + foot;
+    let py = ((h - ph) * 0.40).max(h * 0.07);
+    let inner = pw * 0.92;
+    let gap = inner * 0.045;
+    let bw = (inner - gap) * 0.5;
+    let mut slots = Vec::new();
+    for i in 0..crate::shapes::LIBRARY_COUNT {
+        let col = (i % 2) as f32;
+        let row = (i / 2) as f32;
+        slots.push((
+            i,
+            [
+                px + pw * 0.04 + col * (bw + gap),
+                py + head + row * row_h,
+                bw,
+                row_h * 0.86,
+            ],
+        ));
+    }
+    let by = py + head + row_h * rows + foot * 0.16;
+    let bh = foot * 0.66;
+    let fw = (inner - gap) * 0.62;
+    ObjectUi {
+        panel: [px, py, pw, ph],
+        slots,
+        from_file: [px + pw * 0.04, by, fw, bh],
+        close: [px + pw * 0.04 + fw + gap, by, inner - fw - gap, bh],
     }
 }
 
@@ -416,14 +482,14 @@ fn build_buttons(width: f32, height: f32) -> Vec<Button> {
         lpx: (key * 0.82 * 0.034).clamp(2.4, 6.0),
         mid: false,
     });
-    // Models read from files, under the scene list: one tap adds one to the
-    // scene, and tapping again adds the next file.
+    // The object library, under the scene list: opens the picker, which holds
+    // the objects built into the app and the row for a model read from a file.
     out.push(Button {
         x: width - pad - chip_w,
         y: chip_y + key + gap + key * 0.82 + gap,
         w: chip_w,
         h: key * 0.82,
-        action: Action::Import,
+        action: Action::Objects,
         label: "MODELS",
         shape: 0.0,
         tint: [0.09, 0.11, 0.15, 0.92],
@@ -452,13 +518,13 @@ fn remember(
 /// Ray against the axis aligned box of each primitive; nearest hit wins.
 fn pick(origin: Vec3, dir: Vec3, cubes: &[crate::gfx::Prim]) -> Option<usize> {
     let mut best: Option<(f32, usize)> = None;
-    for (i, (pos, _, _, yaw, scale)) in cubes.iter().enumerate() {
+    for (i, (pos, _, packed, yaw, scale)) in cubes.iter().enumerate() {
         // Into the primitive's own frame, so a turned or resized object is
         // still a box test: un-rotate the ray and shrink it by the size.
         let inv = Mat3::from_rotation_y(-*yaw);
         let lo = inv * (origin - *pos);
         let ld = inv * dir;
-        let half = Vec3::splat(crate::shapes::HALF * 1.2 * scale + 0.02);
+        let half = Vec3::splat(crate::shapes::half_of(*packed) * 1.2 * scale + 0.02);
         let min = -half;
         let max = half;
         let origin = lo;
@@ -1186,6 +1252,55 @@ fn build_backend(gl: std::rc::Rc<glow::Context>, w: i32, h: i32, es3: bool) -> O
     }
 }
 
+/// Adds the next model read from a file, and says what happened. Shared by the
+/// MODELS chip and the picker's FROM FILE row, so the two cannot drift.
+fn import_model(
+    app: &AndroidApp,
+    models: &[(String, Vec<f32>, Vec<u16>)],
+    next_model: &mut usize,
+    next_material: u8,
+    scene: &mut Scene,
+    history: &mut Vec<Vec<crate::gfx::Prim>>,
+    redo: &mut Vec<Vec<crate::gfx::Prim>>,
+) -> Option<String> {
+    if models.is_empty() {
+        trace::line("import: no model files found");
+        return Some(model_hint(app));
+    }
+    let slot = *next_model % models.len();
+    *next_model = next_model.wrapping_add(1);
+    remember(history, redo, &scene.cubes);
+    // A model lands in front of the composition, where the eye already is;
+    // the ones after it step around a small ring so they do not stack.
+    let k = scene
+        .cubes
+        .iter()
+        .filter(|p| crate::shapes::shape_of(p.2) == crate::shapes::SHAPE_IMPORTED)
+        .count();
+    let front = Vec3::new(0.9, 0.7, 1.4);
+    let at = if k == 0 {
+        front
+    } else {
+        let a = 0.7 + 1.4 * (k as f32 - 1.0);
+        Vec3::new(
+            front.x + a.cos() * 0.55,
+            0.7,
+            front.z + a.sin() * 0.55,
+        )
+    };
+    scene.add_shape(crate::shapes::pack_slot(
+        crate::shapes::SHAPE_IMPORTED,
+        next_material,
+        slot as u8,
+    ));
+    if let Some(entry) = scene.cubes.last_mut() {
+        entry.0 = at;
+    }
+    save_scene(app, scene);
+    trace::line(&format!("model added: {}", models[slot].0));
+    Some(format!("MODEL ADDED {}/{}", slot + 1, models.len()))
+}
+
 /// Takes the window and puts a colour on screen before anything that can fail.
 ///
 /// This is not politeness, it is the order the framework needs. The Java main
@@ -1316,8 +1431,9 @@ pub fn run(app: AndroidApp) {
     let mut note: Option<(Instant, String)> = None;
     let mut dial_drag = false;
     let mut warm_drag = false;
-    // The scene list: whether it is up.
+    // The scene list and the object picker: whether they are up.
     let mut scenes_open = false;
+    let mut objects_open = false;
     let mut probe_deadline: Option<Instant> = None;
     // When to try the window surface again, and when to repaint a failure
     // colour with no GL. Both are rate limits, not deadlines.
@@ -1419,6 +1535,49 @@ pub fn run(app: AndroidApp) {
                                 hint_mark(&app);
                                 trace::line("first-run hint dismissed");
                                 return InputStatus::Handled;
+                            }
+                            if objects_open {
+                                if m.pointer_count() > 0 {
+                                    let p = m.pointer_at_index(0);
+                                    let (x, y) = (p.x(), p.y());
+                                    let (sw, sh) = match renderer.as_ref() {
+                                        Some(r) => {
+                                            let (a, b) = r.dims();
+                                            (a as f32, b as f32)
+                                        }
+                                        None => (0.0, 0.0),
+                                    };
+                                    let ui = objects_ui(sw, sh);
+                                    let mut added = false;
+                                    for (slot, rect) in ui.slots.iter() {
+                                        if inside(*rect, x, y) {
+                                            remember(&mut history, &mut redo, &scene.cubes);
+                                            let colour = scene.next_color;
+                                            scene.add_library(*slot, colour);
+                                            save_scene(&app, &scene);
+                                            trace::line(&format!(
+                                                "object added: {}",
+                                                crate::shapes::library_name(*slot)
+                                            ));
+                                            added = true;
+                                            break;
+                                        }
+                                    }
+                                    if !added && inside(ui.from_file, x, y) {
+                                        note = import_model(
+                                            &app,
+                                            &models,
+                                            &mut next_model,
+                                            next_material,
+                                            &mut scene,
+                                            &mut history,
+                                            &mut redo,
+                                        )
+                                        .map(|t| (Instant::now(), t));
+                                    }
+                                    objects_open = false;
+                                    return InputStatus::Handled;
+                                }
                             }
                             if scenes_open {
                                 if m.pointer_count() > 0 {
@@ -1659,62 +1818,16 @@ pub fn run(app: AndroidApp) {
                                                 trace::line("primitive added");
                                             }
                                             Action::Import => {
-                                                if models.is_empty() {
-                                                    note = Some((
-                                                        Instant::now(),
-                                                        model_hint(&app),
-                                                    ));
-                                                    trace::line("import: no model files found");
-                                                } else {
-                                                    let slot = next_model % models.len();
-                                                    next_model = next_model.wrapping_add(1);
-                                                    remember(&mut history, &mut redo, &scene.cubes);
-                                                    // A model lands in front of the
-                                                    // composition, where the eye already
-                                                    // is; the ones after it step around a
-                                                    // small ring so they do not stack.
-                                                    let k = scene
-                                                        .cubes
-                                                        .iter()
-                                                        .filter(|p| {
-                                                            crate::shapes::shape_of(p.2)
-                                                                == crate::shapes::SHAPE_IMPORTED
-                                                        })
-                                                        .count();
-                                                    let front = Vec3::new(0.9, 0.7, 1.4);
-                                                    let at = if k == 0 {
-                                                        front
-                                                    } else {
-                                                        let a =
-                                                            0.7 + 1.4 * (k as f32 - 1.0);
-                                                        Vec3::new(
-                                                            front.x + a.cos() * 0.55,
-                                                            0.7,
-                                                            front.z + a.sin() * 0.55,
-                                                        )
-                                                    };
-                                                    scene.add_shape(crate::shapes::pack_slot(
-                                                        crate::shapes::SHAPE_IMPORTED,
-                                                        next_material,
-                                                        slot as u8,
-                                                    ));
-                                                    if let Some(entry) = scene.cubes.last_mut() {
-                                                        entry.0 = at;
-                                                    }
-                                                    save_scene(&app, &scene);
-                                                    note = Some((
-                                                        Instant::now(),
-                                                        format!(
-                                                            "MODEL ADDED {}/{}",
-                                                            slot + 1,
-                                                            models.len()
-                                                        ),
-                                                    ));
-                                                    trace::line(&format!(
-                                                        "model added: {}",
-                                                        models[slot].0
-                                                    ));
-                                                }
+                                                note = import_model(
+                                                    &app,
+                                                    &models,
+                                                    &mut next_model,
+                                                    next_material,
+                                                    &mut scene,
+                                                    &mut history,
+                                                    &mut redo,
+                                                )
+                                                .map(|t| (Instant::now(), t));
                                             }
                                             Action::SetColor => {
                                                 if let Some(i) = selected {
@@ -1912,6 +2025,10 @@ pub fn run(app: AndroidApp) {
                                                 } else {
                                                     trace::line("export already running");
                                                 }
+                                            }
+                                            Action::Objects => {
+                                                objects_open = true;
+                                                trace::line("object picker opened");
                                             }
                                             Action::Scenes => {
                                                 scene_list = scene_files(&app);
@@ -2611,6 +2728,88 @@ pub fn run(app: AndroidApp) {
                                 foot_px,
                                 [0.95, 0.72, 0.32, 0.95],
                             );
+                        }
+                        if objects_open {
+                            let ui = objects_ui(w, h);
+                            push_rect(
+                                &mut verts,
+                                -w * 0.1,
+                                -h * 0.1,
+                                w * 1.2,
+                                h * 1.2,
+                                6.0,
+                                [0.02, 0.03, 0.05, 0.88],
+                            );
+                            push_rect(
+                                &mut verts,
+                                ui.panel[0],
+                                ui.panel[1],
+                                ui.panel[2],
+                                ui.panel[3],
+                                0.0,
+                                [0.07, 0.08, 0.11, 0.98],
+                            );
+                            let tpx = (h * 0.0075).clamp(4.0, 9.0);
+                            let tw = crate::font::width("MODELS", tpx);
+                            push_text(
+                                &mut verts,
+                                "MODELS",
+                                ui.panel[0] + (ui.panel[2] - tw) * 0.5,
+                                ui.panel[1] + tpx * 4.5,
+                                tpx,
+                                [0.96, 0.97, 1.0, 0.98],
+                            );
+                            for (slot, rect) in ui.slots.iter() {
+                                push_rect(
+                                    &mut verts,
+                                    rect[0],
+                                    rect[1],
+                                    rect[2],
+                                    rect[3],
+                                    0.0,
+                                    [0.12, 0.14, 0.19, 0.95],
+                                );
+                                let name = crate::shapes::library_name(*slot);
+                                let lpx = (rect[3] * 0.30).clamp(3.0, 8.0);
+                                let lw = crate::font::width(name, lpx);
+                                push_text(
+                                    &mut verts,
+                                    name,
+                                    rect[0] + (rect[2] - lw) * 0.5,
+                                    rect[1] + (rect[3] - 7.0 * lpx) * 0.5,
+                                    lpx,
+                                    [0.93, 0.95, 1.0, 0.97],
+                                );
+                            }
+                            for (label, rect, tint) in [
+                                ("FROM FILE", ui.from_file, [0.14, 0.17, 0.24, 0.95]),
+                                ("CLOSE", ui.close, [0.22, 0.15, 0.15, 0.95]),
+                            ] {
+                                push_rect(
+                                    &mut verts,
+                                    rect[0],
+                                    rect[1],
+                                    rect[2],
+                                    rect[3],
+                                    0.0,
+                                    tint,
+                                );
+                                // Never wider than the button: a label that
+                                // spills into its neighbour is worse than a
+                                // smaller one.
+                                let lpx = (rect[3] * 0.30)
+                                    .min(rect[2] / (6.2 * label.chars().count() as f32))
+                                    .clamp(2.6, 8.0);
+                                let lw = crate::font::width(label, lpx);
+                                push_text(
+                                    &mut verts,
+                                    label,
+                                    rect[0] + (rect[2] - lw) * 0.5,
+                                    rect[1] + (rect[3] - 7.0 * lpx) * 0.5,
+                                    lpx,
+                                    [0.93, 0.95, 1.0, 0.97],
+                                );
+                            }
                         }
                         if scenes_open {
                             let ui = scene_ui(w, h, &scene_list);
