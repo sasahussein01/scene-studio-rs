@@ -50,12 +50,19 @@ pub fn repack_old(packed: u8) -> u8 {
 }
 
 /// Roughness and metalness for each material preset.
+/// Roughness and metalness for each of the four material slots.
+///
+/// Roughness is the number that makes a surface read as what it is: a painted
+/// chair and a steel stem under the same light differ almost entirely in how
+/// tight their highlight is. These are spread across the range rather than
+/// bunched at the smooth end, which is what made everything look like the same
+/// plastic.
 pub fn material(m: u8) -> (f32, f32) {
     match m {
-        1 => (0.30, 0.10), // plastic
-        2 => (0.24, 0.90), // metal
-        3 => (0.06, 0.45), // polished
-        _ => (0.82, 0.00), // matte
+        1 => (0.46, 0.00), // satin: painted wood, cloth, leaves
+        2 => (0.28, 0.92), // metal: brass, steel
+        3 => (0.10, 0.16), // polished: ceramic, glazed, glassy
+        _ => (0.68, 0.00), // wood: unfinished timber, stone
     }
 }
 
@@ -343,10 +350,21 @@ pub fn library_name(slot: usize) -> &'static str {
 
 /// The surface each object arrives with. Wood, stone and leaves are matte,
 /// the lamp and the car are metal, the plant's pot is plastic.
+/// Which material slot each built-in object is made of.
+///
+/// 0 wood, 1 satin, 2 metal, 3 polished. A table and a bench are timber, a
+/// chair is painted, a lamp is a shade over a metal stem, a plant is leaves in
+/// a glazed pot, a house is painted walls with a tiled roof, a car is metal.
 pub fn library_material(slot: usize) -> u8 {
     match slot {
-        2 | 5 => 2,
-        7 => 1,
+        0 => 0, // table: timber
+        1 => 1, // chair: painted
+        2 => 2, // lamp: metal stem, satin shade
+        3 => 1, // tree: leaves and bark
+        4 => 1, // house: painted walls
+        5 => 2, // car: metal
+        6 => 0, // bench: timber
+        7 => 3, // plant: glazed pot
         _ => 0,
     }
 }

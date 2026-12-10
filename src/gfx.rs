@@ -936,7 +936,13 @@ impl Renderer {
                 let Some(m) = self.mesh_for(*packed) else {
                     continue;
                 };
-                let (rough, metal) = shapes::material(shapes::material_of(*packed));
+                // A little variation per object, from where it stands: two
+                // chairs of the same material never come out of the same
+                // factory, and an exactly repeated highlight is what makes a
+                // scene read as a render rather than a room.
+                let (rough0, metal) = shapes::material(shapes::material_of(*packed));
+                let j = ((pos[0] * 12.9898 + pos[2] * 78.233).sin() * 43758.5453).fract();
+                let rough = (rough0 * (0.92 + j.abs() * 0.16)).clamp(0.03, 1.0);
                 gl.bind_vertex_array(Some(m.vao));
                 let model = prim_model(*pos, *yaw, *scale);
                 gl.uniform_matrix_4_f32_slice(
