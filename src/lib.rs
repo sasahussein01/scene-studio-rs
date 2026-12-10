@@ -47,7 +47,18 @@ pub fn android_main(app: android_activity::AndroidApp) {
 
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| app::run(app)));
     match result {
+        // The loop only returns when the activity is being destroyed, which is
+        // the one time the app is supposed to go away.
         Ok(()) => trace::line("main loop returned"),
-        Err(_) => trace::line("main loop caught a panic and stayed up"),
+        Err(_) => {
+            trace::line("main loop caught a panic and stayed up");
+            // Returning from android_main finishes the activity, which the
+            // person sees as the app closing. So this thread parks instead:
+            // the window keeps its last frame, the crash file has the reason,
+            // and nothing here can take the app down.
+            loop {
+                std::thread::sleep(std::time::Duration::from_millis(500));
+            }
+        }
     }
 }
