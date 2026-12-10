@@ -3,6 +3,8 @@
 use std::ffi::c_void;
 use std::fs::File;
 use std::os::unix::io::{AsRawFd, FromRawFd};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use android_activity::input::{InputEvent, MotionAction};
@@ -14,6 +16,7 @@ use crate::egl::{self, Egl, EGLSurface};
 use crate::export::ExportJob;
 use crate::gfx::{self, Camera, Renderer};
 use crate::paint::Failure;
+use crate::scenes;
 use crate::trace;
 
 /// Failure classes. Each one paints the whole screen a single colour, so a
@@ -904,21 +907,19 @@ fn hit(buttons: &[Button], x: f32, y: f32) -> Option<Action> {
 ///
 /// A file rather than an intent extra: the editor is android.app.NativeActivity
 /// itself, so there is no Java activity of ours in the process to read an
-/// intent and pass it on. The marker is removed the first time it is seen, so
-/// it can only ever affect one launch, and a launch that never reaches here
-/// leaves it for the next one rather than losing the tap.
+/// intent and pass it on. The home screen clears this marker on every launch
+/// that is not New Project, so a tap whose editor never started cannot be
+/// picked up by a later Open last scene: the marker exists only for the launch
+/// that followed the tap, and taking it here means one tap starts one project.
 fn take_new_project(app: &AndroidApp) -> bool {
-    let dir = match app.internal_data_path() {
-        Some(dir) => dir,
-        None => return false,
+    let taken = match app.internal_data_path() {
+        Some(dir) => scenes::Store::new(dir).take_new_project(),
+        None => false,
     };
-    let marker = dir.join("new_project");
-    if !marker.exists() {
-        return false;
+    if taken {
+        trace::line("home screen: new project");
     }
-    let _ = std::fs::remove_file(&marker);
-    trace::line("home screen: new project");
-    true
+    taken
 }
 
 /// The scene lives in the app's own files directory: no permission, and it
@@ -977,99 +978,104 @@ fn scene_text(scene: &Scene) -> String {
     text
 }
 
-/// Writes the whole file beside the real one and renames it into place, so a
-/// phone that dies mid-write - a low-memory kill, a flat battery - leaves the
-/// previous scene intact instead of a truncated file that reads as "no scene"
-/// and silently starts him on the default one.
-fn write_atomic(path: &std::path::Path, text: &str) -> std::io::Result<()> {
-    let tmp = path.with_extension("tmp");
-    std::fs::write(&tmp, text)?;
-    std::fs::rename(&tmp, path)
-}
+/// Whether a new project is open whose first save has not happened yet. Until
+/// that save, the scene on disk belongs to the project he was working on
+/// before, and must be left alone.
+static NEW_PROJECT_PENDING: AtomicBool = AtomicBool::new(false);
+/// The name the first save of a new project gave itself, waiting for the loop
+/// to show it in the scene list.
+static SAVED_AS: Mutex<Option<String>> = Mutex::new(None);
+/// Set when a save was held back because the scene it would replace could not
+/// be kept, so the loop can say so instead of losing it quietly.
+static SAVE_HELD: AtomicBool = AtomicBool::new(false);
 
 fn save_scene(app: &AndroidApp, scene: &Scene) {
-    let text = scene_text(scene);
-    if let Some(path) = scene_path(app) {
-        match write_atomic(&path, &text) {
-            Ok(_) => log::info!("scene saved: {} primitives", scene.cubes.len()),
-            Err(e) => log::error!("scene save failed: {}", e),
-        }
-    }
-    // The working scene is also the named scene he is editing, so the named
-    // copy follows every change without a second thing to remember.
-    if let Some(name) = current_name(app) {
-        if let Some(dir) = scenes_dir(app) {
-            let _ = write_atomic(&dir.join(format!("{}.txt", name)), &text);
-        }
-    }
-}
-
-/// Named scenes live in a directory beside the working scene. A scene is one
-/// file in the same format, so a named scene is just a copy.
-fn scenes_dir(app: &AndroidApp) -> Option<std::path::PathBuf> {
-    let dir = app.internal_data_path()?.join("scenes");
-    let _ = std::fs::create_dir_all(&dir);
-    Some(dir)
-}
-
-fn scene_files(app: &AndroidApp) -> Vec<String> {
-    let mut out = Vec::new();
-    if let Some(dir) = scenes_dir(app) {
-        if let Ok(entries) = std::fs::read_dir(dir) {
-            for entry in entries.flatten() {
-                if let Some(name) = entry.file_name().to_str() {
-                    if let Some(stem) = name.strip_suffix(".txt") {
-                        out.push(stem.to_string());
+    let dir = match app.internal_data_path() {
+        Some(dir) => dir,
+        None => return,
+    };
+    let pending = NEW_PROJECT_PENDING.load(Ordering::SeqCst);
+    match scenes::Store::new(dir).save(&scene_text(scene), pending) {
+        scenes::Saved::Done(name) => {
+            if pending {
+                NEW_PROJECT_PENDING.store(false, Ordering::SeqCst);
+                if let Some(name) = name {
+                    if let Ok(mut slot) = SAVED_AS.lock() {
+                        *slot = Some(name);
                     }
                 }
             }
+            log::info!("scene saved: {} primitives", scene.cubes.len());
         }
+        scenes::Saved::Held => {
+            // The scene he was working on could not be kept under a name, so
+            // nothing was written: the change stays in memory and the next
+            // save tries again. Saying so is the only way he finds out.
+            log::error!("scene save held: the previous scene could not be kept");
+            SAVE_HELD.store(true, Ordering::SeqCst);
+        }
+        scenes::Saved::Failed => log::error!("scene save failed"),
     }
-    out.sort();
-    out
 }
 
-fn current_name_path(app: &AndroidApp) -> Option<std::path::PathBuf> {
-    app.internal_data_path().map(|dir| dir.join("current.txt"))
+/// Every scene question - which file, which name, what happens when a save
+/// cannot be made safe - is answered in `scenes`, where it can be run on a
+/// desktop. These are the app's thin way in.
+fn scene_store(app: &AndroidApp) -> Option<scenes::Store> {
+    app.internal_data_path().map(scenes::Store::new)
+}
+
+fn scene_files(app: &AndroidApp) -> Vec<String> {
+    match scene_store(app) {
+        Some(store) => store.files(),
+        None => Vec::new(),
+    }
 }
 
 fn current_name(app: &AndroidApp) -> Option<String> {
-    let text = std::fs::read_to_string(current_name_path(app)?).ok()?;
-    let name = text.trim().to_string();
-    if name.is_empty() { None } else { Some(name) }
+    scene_store(app)?.current()
 }
 
 fn set_current_name(app: &AndroidApp, name: &str) {
-    if let Some(path) = current_name_path(app) {
-        let _ = std::fs::write(path, name);
+    if let Some(store) = scene_store(app) {
+        store.set_current(name);
     }
 }
 
+/// A scene action he took by hand settles which scene is which: the working
+/// scene is kept if nothing on disk holds it, and the new project that was
+/// pending from the home screen stops being pending, because from here on the
+/// scene on disk is the one he chose.
+fn settle_scene(app: &AndroidApp, scene_list: &mut Vec<String>) {
+    if let Some(store) = scene_store(app) {
+        if let Some(kept) = store.keep() {
+            trace::line(&format!("previous scene kept as {}", kept));
+        }
+    }
+    NEW_PROJECT_PENDING.store(false, Ordering::SeqCst);
+    *scene_list = scene_files(app);
+}
+
 fn save_named(app: &AndroidApp, scene: &Scene, name: &str) {
-    if let Some(dir) = scenes_dir(app) {
-        match write_atomic(&dir.join(format!("{}.txt", name)), &scene_text(scene)) {
-            Ok(_) => trace::line(&format!("scene written: {}", name)),
-            Err(e) => trace::line(&format!("scene write failed: {}", e)),
+    if let Some(store) = scene_store(app) {
+        if store.write_named(name, &scene_text(scene)) {
+            trace::line(&format!("scene written: {}", name));
+        } else {
+            trace::line(&format!("scene write failed: {}", name));
         }
     }
 }
 
 fn load_named(app: &AndroidApp, name: &str) -> Option<Scene> {
-    let dir = scenes_dir(app)?;
-    let text = std::fs::read_to_string(dir.join(format!("{}.txt", name))).ok()?;
+    let text = scene_store(app)?.read_named(name)?;
     scene_from_text(&text)
 }
 
 /// The next free name, so nothing is ever overwritten by accident.
 fn next_scene_name(app: &AndroidApp, list: &[String]) -> String {
-    let _ = app;
-    let mut n = 1;
-    loop {
-        let candidate = format!("SCENE {}", n);
-        if !list.iter().any(|s| s == &candidate) {
-            return candidate;
-        }
-        n += 1;
+    match scene_store(app) {
+        Some(store) => store.next_name(list),
+        None => String::from("SCENE 1"),
     }
 }
 
@@ -1715,25 +1721,16 @@ pub fn run(app: AndroidApp) {
                 (Scene::new(), Vec::new(), false, None, Vec::new())
             }
         };
-    // New Project from the home screen. Nothing here writes over what the last
-    // session had: a working scene that was never given a name is copied to one
-    // of its own first, because the new project's first save would otherwise
-    // replace the only copy of it. The new project itself is not written to
-    // disk at all until he changes something, so opening one and backing out of
-    // it leaves the editor exactly as it was.
+    // New Project from the home screen. Nothing is written here at all: the
+    // new project is only given a name, and only keeps the scene it replaced,
+    // at its first save. Opening one and backing out, or a tap whose editor
+    // never got this far, therefore leaves the working scene, its name and the
+    // scene list exactly as they were.
     if take_new_project(&app) {
-        if !scene.cubes.is_empty() && current.is_none() {
-            let kept = next_scene_name(&app, &scene_list);
-            save_named(&app, &scene, &kept);
-            scene_list = scene_files(&app);
-            trace::line(&format!("previous scene kept as {}", kept));
-        }
         scene = Scene::new();
-        current = Some(next_scene_name(&app, &scene_files(&app)));
-        if let Some(name) = &current {
-            set_current_name(&app, name);
-            trace::line(&format!("new project: starting empty as {}", name));
-        }
+        current = None;
+        NEW_PROJECT_PENDING.store(true, Ordering::SeqCst);
+        trace::line("new project: empty until it changes, nothing written yet");
     }
 
     let mut export_state = ExportState::Idle;
@@ -1812,6 +1809,23 @@ pub fn run(app: AndroidApp) {
                 }
             }
         });
+
+        // The first save of a new project is the one that makes room for it and
+        // names it, on the disk side. The name comes back here so the scene
+        // list and the highlighted row agree with what was written, and a held
+        // save says so on screen rather than losing the change quietly.
+        if let Ok(mut slot) = SAVED_AS.lock() {
+            if let Some(name) = slot.take() {
+                current = Some(name);
+                scene_list = scene_files(&app);
+            }
+        }
+        if SAVE_HELD.swap(false, Ordering::SeqCst) {
+            note = Some((
+                Instant::now(),
+                String::from("COULD NOT KEEP THE LAST SCENE\nNOTHING SAVED YET"),
+            ));
+        }
 
         // The window can arrive without the event, because first_light has
         // already taken it, and a resize replaces it, so this looks at the
@@ -2029,6 +2043,11 @@ pub fn run(app: AndroidApp) {
                                     let mut opened = false;
                                     for (name, rect) in ui.rows.iter() {
                                         if inside(*rect, x, y) {
+                                            // Opening a scene by hand settles
+                                            // which scene is which: whatever
+                                            // the working scene holds that no
+                                            // file holds is kept first.
+                                            settle_scene(&app, &mut scene_list);
                                             if let Some(loaded) = load_named(&app, name) {
                                                 scene = loaded;
                                                 current = Some(name.clone());
@@ -2044,6 +2063,12 @@ pub fn run(app: AndroidApp) {
                                         }
                                     }
                                     if !opened && inside(ui.actions[0].1, x, y) {
+                                        // A new scene replaces the working
+                                        // one, so the working one is kept first
+                                        // if it was never given a name. The new
+                                        // name is taken after that, so it cannot
+                                        // land on the name just used.
+                                        settle_scene(&app, &mut scene_list);
                                         let name = next_scene_name(&app, &scene_list);
                                         scene = Scene::empty();
                                         current = Some(name.clone());
@@ -2056,6 +2081,11 @@ pub fn run(app: AndroidApp) {
                                         redo.clear();
                                         trace::line(&format!("scene new: {}", name));
                                     } else if !opened && inside(ui.actions[1].1, x, y) {
+                                        // Duplicating writes the working scene
+                                        // to a name of its own, which is the
+                                        // same promise kept: no pending new
+                                        // project may rename it afterwards.
+                                        NEW_PROJECT_PENDING.store(false, Ordering::SeqCst);
                                         let name = next_scene_name(&app, &scene_list);
                                         save_named(&app, &scene, &name);
                                         current = Some(name.clone());

@@ -73,6 +73,11 @@ public class HomeActivity extends Activity {
     protected void onCreate(Bundle state) {
         super.onCreate(state);
         dp = getResources().getDisplayMetrics().density;
+        // A marker that is still here was left by a launch that never reached
+        // the editor's own startup, so it is stale by definition: the tap it
+        // belongs to is long gone, and honouring it would start an empty
+        // project on a launch that did not ask for one.
+        clearMarker();
         Window window = getWindow();
         window.setBackgroundDrawableResource(android.R.color.black);
         window.setStatusBarColor(BLACK);
@@ -90,7 +95,10 @@ public class HomeActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
-        // Coming back from the editor: a scene may exist now that did not.
+        // Coming back from the editor: a scene may exist now that did not. A
+        // marker still here means the editor finished without ever acting on
+        // the tap, so it is cleared before anything else can read it.
+        clearMarker();
         if (open != null) {
             open.setVisibility(hasScene() ? View.VISIBLE : View.GONE);
         }
@@ -215,11 +223,16 @@ public class HomeActivity extends Activity {
     /**
      * Starts the editor. New Project leaves a marker behind and takes it away
      * again if the editor will not start, so a launch that fails cannot change
-     * what the next launch does.
+     * what the next launch does. Any other launch clears the marker first: the
+     * marker means "the tap that started this launch was New Project", and it
+     * must never be read by a launch that was not.
      */
     private void openEditor(boolean newProject) {
         File marker = new File(getFilesDir(), NEW_PROJECT);
         boolean marked = false;
+        if (!newProject) {
+            clearMarker();
+        }
         try {
             if (newProject && !marker.exists()) {
                 marked = marker.createNewFile();
@@ -230,6 +243,14 @@ public class HomeActivity extends Activity {
                 Log.e(TAG, "could not clear the new project marker");
             }
             Log.e(TAG, "the editor would not start", t);
+        }
+    }
+
+    /** Takes the new project marker away, whoever left it. */
+    private void clearMarker() {
+        File marker = new File(getFilesDir(), NEW_PROJECT);
+        if (marker.exists() && !marker.delete()) {
+            Log.e(TAG, "could not clear the new project marker");
         }
     }
 

@@ -16,6 +16,7 @@ mod mediastore;
 mod obj;
 mod paint;
 mod png;
+mod scenes;
 mod shapes;
 mod stage;
 mod trace;

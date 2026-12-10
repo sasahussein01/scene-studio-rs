@@ -1,0 +1,429 @@
+//! Runs the scene-store rules against the code the app ships.
+//!
+//! The rules that matter here are about what happens when a new project starts
+//! and when a save cannot be made safe, and those are not things to reason
+//! about: they are things to run. This includes `src/scenes.rs` itself, the
+//! same file the app compiles, and drives it through the sequences that can
+//! cost him a scene.
+//!
+//!     rustc --edition 2021 -o /tmp/storecheck tools/scene-store-check.rs
+//!     /tmp/storecheck
+//!
+//! Exit code 0 means every check passed.
+
+#![allow(dead_code)]
+
+#[path = "../src/scenes.rs"]
+mod scenes;
+
+use scenes::{Saved, Store};
+use std::fs;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::path::{Path, PathBuf};
+
+/// The home screen, read as it will ship: the marker rules on that side are
+/// part of the same promise, so the file is checked here too.
+const HOME: &str = include_str!("../android/HomeActivity.java");
+
+const OLD: &str = "scenestudio 2\n0.0 0.0 0.0 1.0 0.0 0.0 0 0.0 1.0\nexport 16 9 6\n";
+const OLD_EDITED: &str = "scenestudio 2\n1.0 0.0 0.0 1.0 0.0 0.0 0 0.0 1.0\nexport 16 9 6\n";
+const NEW: &str = "scenestudio 2\nexport 9 16 3\n";
+
+static PASSED: AtomicU32 = AtomicU32::new(0);
+static FAILED: AtomicU32 = AtomicU32::new(0);
+
+fn check(what: &str, ok: bool, detail: &str) {
+    if ok {
+        PASSED.fetch_add(1, Ordering::SeqCst);
+        println!("  ok   {}", what);
+    } else {
+        FAILED.fetch_add(1, Ordering::SeqCst);
+        println!("  FAIL {} ({})", what, detail);
+    }
+}
+
+/// Every file that is not the same in both snapshots, in either direction, so
+/// a file that disappeared counts as a change.
+fn diff(before: &[(String, String)], after: &[(String, String)]) -> Vec<String> {
+    let mut out = Vec::new();
+    for (name, text) in after {
+        if !before.iter().any(|(n, t)| n == name && t == text) {
+            out.push(name.clone());
+        }
+    }
+    for (name, _) in before {
+        if !after.iter().any(|(n, _)| n == name) {
+            out.push(name.clone());
+        }
+    }
+    out.sort();
+    out
+}
+
+fn dir(tag: &str) -> PathBuf {
+    let d = std::env::temp_dir().join(format!("scene-store-check-{}", tag));
+    let _ = fs::remove_dir_all(&d);
+    fs::create_dir_all(&d).unwrap();
+    d
+}
+
+fn put(path: &Path, text: &str) {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).unwrap();
+    }
+    fs::write(path, text).unwrap();
+}
+
+fn get(path: &Path) -> String {
+    fs::read_to_string(path).unwrap_or_default()
+}
+
+/// Every file under the directory, with its bytes, so "nothing changed" can be
+/// said about the whole layout rather than one file.
+fn snapshot(root: &Path) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    fn walk(base: &Path, at: &Path, out: &mut Vec<(String, String)>) {
+        if let Ok(entries) = fs::read_dir(at) {
+            for entry in entries.flatten() {
+                let p = entry.path();
+                let rel = p.strip_prefix(base).unwrap().display().to_string();
+                if p.is_dir() {
+                    out.push((rel, String::from("<dir>")));
+                    walk(base, &p, out);
+                } else {
+                    out.push((rel, fs::read_to_string(&p).unwrap_or_default()));
+                }
+            }
+        }
+    }
+    walk(root, root, &mut out);
+    out.sort();
+    out
+}
+
+fn marker(d: &Path) {
+    put(&d.join("new_project"), "");
+}
+
+fn main() {
+    println!("scene store: the sequences that can cost a scene\n");
+
+    // 1. A scene that was never named, then New Project, then the first change.
+    //    The old scene is the only copy of itself and the new project's first
+    //    save would otherwise write over it.
+    {
+        println!("1. unnamed scene, new project, first change");
+        let d = dir("unnamed");
+        put(&d.join("scene.txt"), OLD);
+        let store = Store::new(&d);
+        marker(&d);
+
+        check("marker taken", store.take_new_project(), "marker not taken");
+        check(
+            "opening writes nothing",
+            get(&d.join("scene.txt")) == OLD && store.files().is_empty(),
+            &format!("working={:?} files={:?}", get(&d.join("scene.txt")), store.files()),
+        );
+        check("no name yet", store.current().is_none(), "a name was recorded on open");
+
+        match store.save(NEW, true) {
+            Saved::Done(Some(name)) => check(
+                "new project named past the kept scene",
+                name == "SCENE 2",
+                &format!("got {}", name),
+            ),
+            other => check("new project saved", false, &format!("{:?}", other)),
+        }
+        check(
+            "old scene kept",
+            store.read_named("SCENE 1").as_deref() == Some(OLD),
+            &format!("{:?}", store.read_named("SCENE 1")),
+        );
+        check(
+            "new project saved separately",
+            store.read_named("SCENE 2").as_deref() == Some(NEW)
+                && get(&d.join("scene.txt")) == NEW,
+            "the new project is not the working scene and its name",
+        );
+        check(
+            "two files, no duplicates",
+            store.files() == vec![String::from("SCENE 1"), String::from("SCENE 2")],
+            &format!("{:?}", store.files()),
+        );
+        check(
+            "working scene belongs to the new project",
+            store.current().as_deref() == Some("SCENE 2"),
+            &format!("{:?}", store.current()),
+        );
+    }
+
+    // 2. A named scene, New Project opened and backed out of with no change,
+    //    then the old scene edited. Nothing may move, and the edit must not
+    //    leave a second copy of the old scene behind.
+    {
+        println!("\n2. named scene, new project opened then backed out");
+        let d = dir("backout");
+        put(&d.join("scene.txt"), OLD);
+        put(&d.join("scenes/SCENE 1.txt"), OLD);
+        put(&d.join("current.txt"), "SCENE 1");
+        let store = Store::new(&d);
+        marker(&d);
+
+        let before = snapshot(&d);
+        check("marker taken", store.take_new_project(), "marker not taken");
+        let after = snapshot(&d);
+        let changed = diff(&before, &after);
+        check(
+            "backing out changed nothing but the marker",
+            changed == vec![String::from("new_project")],
+            &format!("changed {:?}", changed),
+        );
+
+        match store.save(OLD_EDITED, false) {
+            Saved::Done(Some(name)) => check(
+                "the old scene is edited under its own name",
+                name == "SCENE 1",
+                &format!("got {}", name),
+            ),
+            other => check("edit saved", false, &format!("{:?}", other)),
+        }
+        check(
+            "no duplicate scene",
+            store.files() == vec![String::from("SCENE 1")],
+            &format!("{:?}", store.files()),
+        );
+        check(
+            "the edit is in the old scene",
+            store.read_named("SCENE 1").as_deref() == Some(OLD_EDITED),
+            &format!("{:?}", store.read_named("SCENE 1")),
+        );
+    }
+
+    // 3. A named scene, New Project, first change: exactly one copy of the old
+    //    scene, the new project in a file of its own.
+    {
+        println!("\n3. named scene, new project, first change");
+        let d = dir("named");
+        put(&d.join("scene.txt"), OLD);
+        put(&d.join("scenes/SCENE 1.txt"), OLD);
+        put(&d.join("current.txt"), "SCENE 1");
+        let store = Store::new(&d);
+        marker(&d);
+        store.take_new_project();
+
+        match store.save(NEW, true) {
+            Saved::Done(Some(name)) => check(
+                "new project takes the next free name",
+                name == "SCENE 2",
+                &format!("got {}", name),
+            ),
+            other => check("new project saved", false, &format!("{:?}", other)),
+        }
+        check(
+            "old scene untouched",
+            store.read_named("SCENE 1").as_deref() == Some(OLD),
+            &format!("{:?}", store.read_named("SCENE 1")),
+        );
+        check(
+            "old scene not copied a second time",
+            store.files() == vec![String::from("SCENE 1"), String::from("SCENE 2")],
+            &format!("{:?}", store.files()),
+        );
+    }
+
+    // 4. Changes the old scene never saved. Starting a new project must keep
+    //    those too, not just the last saved state.
+    {
+        println!("\n4. unsaved changes, then new project");
+        let d = dir("unsaved");
+        put(&d.join("scene.txt"), OLD_EDITED);
+        put(&d.join("scenes/SCENE 1.txt"), OLD);
+        put(&d.join("current.txt"), "SCENE 1");
+        let store = Store::new(&d);
+        store.take_new_project();
+
+        store.save(NEW, true);
+        let kept: Vec<String> = store
+            .files()
+            .into_iter()
+            .filter(|n| store.read_named(n).as_deref() == Some(OLD_EDITED))
+            .collect();
+        check(
+            "the unsaved change is kept under a name",
+            kept.len() == 1,
+            &format!("kept as {:?}", kept),
+        );
+        check(
+            "the last saved version is still there",
+            store.read_named("SCENE 1").as_deref() == Some(OLD),
+            &format!("{:?}", store.read_named("SCENE 1")),
+        );
+        check(
+            "the new project is in the working scene",
+            get(&d.join("scene.txt")) == NEW,
+            "the working scene was not written",
+        );
+    }
+
+    // 5. The backup cannot be written. Nothing may be written over the only
+    //    copy of the old scene, and the next save must succeed once the
+    //    obstacle is gone.
+    {
+        println!("\n5. backup cannot be written");
+        let d = dir("nobackup");
+        put(&d.join("scene.txt"), OLD);
+        // A file where the scenes directory has to go: no named scene can be
+        // written at all.
+        put(&d.join("scenes"), "not a directory");
+        let store = Store::new(&d);
+        store.take_new_project();
+
+        match store.save(NEW, true) {
+            Saved::Held => check("the save is held", true, ""),
+            other => check("the save is held", false, &format!("{:?}", other)),
+        }
+        check(
+            "the old scene was not overwritten",
+            get(&d.join("scene.txt")) == OLD,
+            &format!("working={:?}", get(&d.join("scene.txt"))),
+        );
+        check("no name was recorded", store.current().is_none(), "a name was recorded");
+
+        fs::remove_file(d.join("scenes")).unwrap();
+        match store.save(NEW, true) {
+            Saved::Done(Some(name)) => check(
+                "the retry saves",
+                name == "SCENE 2",
+                &format!("got {}", name),
+            ),
+            other => check("the retry saves", false, &format!("{:?}", other)),
+        }
+        check(
+            "the old scene survived and was kept",
+            store.read_named("SCENE 1").as_deref() == Some(OLD),
+            &format!("{:?}", store.read_named("SCENE 1")),
+        );
+        check(
+            "no duplicate from the retry",
+            store.files() == vec![String::from("SCENE 1"), String::from("SCENE 2")],
+            &format!("{:?}", store.files()),
+        );
+    }
+
+    // 6. The marker is a one-shot: one tap, one new project, and a launch that
+    //    does not take it writes nothing.
+    {
+        println!("\n6. one tap, one new project");
+        let d = dir("marker");
+        put(&d.join("scene.txt"), OLD);
+        let store = Store::new(&d);
+        marker(&d);
+        check("first take", store.take_new_project(), "not taken");
+        check("second take", !store.take_new_project(), "taken twice");
+        check(
+            "no marker, nothing written",
+            get(&d.join("scene.txt")) == OLD && store.files().is_empty(),
+            "taking the marker wrote something",
+        );
+    }
+
+    // 7. The home screen side of the same promise: a marker left by a launch
+    //    whose editor never started must not be honoured later.
+    {
+        println!("\n7. home screen clears a stale marker");
+        let clears = HOME.matches("clearMarker();").count();
+        check(
+            "a non-new-project launch clears it",
+            HOME.contains("if (!newProject) {") && HOME.contains("clearMarker();"),
+            "openEditor does not clear the marker",
+        );
+        check(
+            "a returning home screen clears it",
+            HOME.contains("protected void onResume()"),
+            "no onResume",
+        );
+        check(
+            "and a fresh home screen clears it",
+            HOME.contains("protected void onCreate(Bundle state)"),
+            "no onCreate",
+        );
+        check(
+            "one helper, three callers",
+            clears >= 3,
+            &format!("{} clearMarker() calls", clears),
+        );
+    }
+
+    // 8. The editor's own scene actions. New scene replaces the working one,
+    //    so an unnamed working scene has to be kept first - and the new name
+    //    has to be taken after that, or it lands on the name just used.
+    {
+        println!("\n8. in-editor new scene, unnamed working scene");
+        let d = dir("editor-new");
+        put(&d.join("scene.txt"), OLD);
+        let store = Store::new(&d);
+
+        let kept = store.keep();
+        check("the working scene is kept", kept.as_deref() == Some("SCENE 1"), &format!("{:?}", kept));
+        let name = store.next_name(&store.files());
+        check("the new name clears the kept one", name == "SCENE 2", &format!("got {}", name));
+        store.write_named(&name, "");
+        store.set_current(&name);
+        store.save("", false);
+        check(
+            "the old scene survives the new one",
+            store.read_named("SCENE 1").as_deref() == Some(OLD),
+            &format!("{:?}", store.read_named("SCENE 1")),
+        );
+        check(
+            "one new scene, no extra copies",
+            store.files() == vec![String::from("SCENE 1"), String::from("SCENE 2")],
+            &format!("{:?}", store.files()),
+        );
+    }
+
+    // 9. The same action on a scene that already has a name must not copy it.
+    {
+        println!("\n9. in-editor new scene, named working scene");
+        let d = dir("editor-new-named");
+        put(&d.join("scene.txt"), OLD);
+        put(&d.join("scenes/SCENE 1.txt"), OLD);
+        put(&d.join("current.txt"), "SCENE 1");
+        let store = Store::new(&d);
+        check("nothing to keep", store.keep().is_none(), "a copy was made");
+        check(
+            "still one file",
+            store.files() == vec![String::from("SCENE 1")],
+            &format!("{:?}", store.files()),
+        );
+    }
+
+    // 10. Duplicate is the other way of naming the working scene, and it must
+    //     not leave a second copy of the same content behind.
+    {
+        println!("\n10. duplicate an unnamed working scene");
+        let d = dir("editor-dup");
+        put(&d.join("scene.txt"), OLD);
+        let store = Store::new(&d);
+        let name = store.next_name(&store.files());
+        store.write_named(&name, OLD);
+        store.set_current(&name);
+        check(
+            "one copy under the new name",
+            store.files() == vec![String::from("SCENE 1")]
+                && store.read_named("SCENE 1").as_deref() == Some(OLD),
+            &format!("{:?}", store.files()),
+        );
+        check(
+            "a later save does not copy it again",
+            store.keep().is_none(),
+            "keep made a copy of content already saved",
+        );
+    }
+
+    let (passed, failed) = (PASSED.load(Ordering::SeqCst), FAILED.load(Ordering::SeqCst));
+    println!("\n{} passed, {} failed", passed, failed);
+    if failed > 0 {
+        std::process::exit(1);
+    }
+}
