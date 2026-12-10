@@ -108,6 +108,12 @@ impl ExportJob {
                 ("bitrate", 16_000_000),
                 ("frame-rate", fps),
                 ("i-frame-interval", 1),
+                // A surface-input encoder has to be told that its input is a
+                // surface. MediaCodec.createInputSurface refuses a codec that
+                // was configured without COLOR_FormatSurface ("createInputSurface
+                // requires AndroidOpaque color format"), and the AOSP CTS
+                // encoder test and every sample set it before configure.
+                ("color-format", 0x7F00_0789),
             ] {
                 if let Ok(key) = CString::new(k) {
                     AMediaFormat_setInt32(format, key.as_ptr(), v);

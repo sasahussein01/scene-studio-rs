@@ -8,7 +8,10 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-static LOG_PATH: Mutex<Option<PathBuf>> = Mutex::new(None);
+// Set once, before any thread can panic, and never changed: a panic hook that
+// has to take a mutex can deadlock when the panic happened while that mutex was
+// held, and then there is no crash file and no last frame either.
+static LOG_PATH: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
 static RING: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
 fn stamp() -> u128 {
@@ -22,9 +25,7 @@ fn stamp() -> u128 {
 pub fn start(dir: &std::path::Path) {
     let path = dir.join("startup.txt");
     let _ = std::fs::rename(&path, dir.join("startup-prev.txt"));
-    if let Ok(mut guard) = LOG_PATH.lock() {
-        *guard = Some(path);
-    }
+    let _ = LOG_PATH.set(path);
     line("---- session start ----");
 }
 
@@ -38,31 +39,27 @@ pub fn line(msg: &str) {
             ring.remove(0);
         }
     }
-    if let Ok(guard) = LOG_PATH.lock() {
-        if let Some(path) = guard.as_ref() {
-            if let Ok(mut f) = std::fs::OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(path)
-            {
-                let _ = writeln!(f, "{}", entry);
-            }
+    if let Some(path) = LOG_PATH.get() {
+        if let Ok(mut f) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+        {
+            let _ = writeln!(f, "{}", entry);
         }
     }
 }
 
 /// Writes the message and everything leading up to it to crash.txt.
 pub fn dump(header: &str) {
-    let path = match LOG_PATH.lock() {
-        Ok(guard) => match guard.as_ref() {
-            Some(p) => p.with_file_name("crash.txt"),
-            None => return,
-        },
-        Err(_) => return,
+    let path = match LOG_PATH.get() {
+        Some(p) => p.with_file_name("crash.txt"),
+        None => return,
     };
     let mut text = String::new();
     text.push_str(&format!("{} {}\n\n", stamp(), header));
-    if let Ok(ring) = RING.lock() {
+    // try_lock: the thread that panicked may be the one holding this.
+    if let Ok(ring) = RING.try_lock() {
         for entry in ring.iter() {
             text.push_str(entry);
             text.push('\n');

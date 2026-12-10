@@ -53,7 +53,13 @@ pub fn encode(width: usize, height: usize, rgba: &[u8]) -> Vec<u8> {
             raw.extend_from_slice(&rgba[i..i + 3]);
         }
     }
-    let mut dest = vec![0u8; raw.len() / 4 + 65536];
+    // compress2 cannot tell us how much room it needs: too small a buffer is
+    // a Z_BUF_ERROR and a lost still. A quarter of the raw size is not enough
+    // headroom for a busy frame at phone resolution, where the grain and the
+    // grid lines defeat the compressor. The full raw size plus 64 KB is always
+    // above zlib's compressBound, and costs nothing next to the frame that is
+    // already in memory.
+    let mut dest = vec![0u8; raw.len() + 65536];
     let mut dest_len = dest.len() as c_ulong;
     let rc = unsafe {
         compress2(

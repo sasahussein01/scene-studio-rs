@@ -29,7 +29,7 @@ const PROBE_COLOR: [f32; 4] = [0.05, 0.80, 0.30, 1.0];
 const PROBE_MILLIS: u64 = 2200;
 
 /// Drawn in the top bar, so a screenshot names the build.
-const VERSION_TEXT: &str = "0.40.0";
+const VERSION_TEXT: &str = "0.41.0";
 
 const EXPORT_W: i32 = 1920;
 const EXPORT_H: i32 = 1080;
@@ -708,10 +708,20 @@ fn scene_text(scene: &Scene) -> String {
     text
 }
 
+/// Writes the whole file beside the real one and renames it into place, so a
+/// phone that dies mid-write - a low-memory kill, a flat battery - leaves the
+/// previous scene intact instead of a truncated file that reads as "no scene"
+/// and silently starts him on the default one.
+fn write_atomic(path: &std::path::Path, text: &str) -> std::io::Result<()> {
+    let tmp = path.with_extension("tmp");
+    std::fs::write(&tmp, text)?;
+    std::fs::rename(&tmp, path)
+}
+
 fn save_scene(app: &AndroidApp, scene: &Scene) {
     let text = scene_text(scene);
     if let Some(path) = scene_path(app) {
-        match std::fs::write(&path, &text) {
+        match write_atomic(&path, &text) {
             Ok(_) => log::info!("scene saved: {} primitives", scene.cubes.len()),
             Err(e) => log::error!("scene save failed: {}", e),
         }
@@ -720,7 +730,7 @@ fn save_scene(app: &AndroidApp, scene: &Scene) {
     // copy follows every change without a second thing to remember.
     if let Some(name) = current_name(app) {
         if let Some(dir) = scenes_dir(app) {
-            let _ = std::fs::write(dir.join(format!("{}.txt", name)), &text);
+            let _ = write_atomic(&dir.join(format!("{}.txt", name)), &text);
         }
     }
 }
@@ -768,7 +778,7 @@ fn set_current_name(app: &AndroidApp, name: &str) {
 
 fn save_named(app: &AndroidApp, scene: &Scene, name: &str) {
     if let Some(dir) = scenes_dir(app) {
-        match std::fs::write(dir.join(format!("{}.txt", name)), scene_text(scene)) {
+        match write_atomic(&dir.join(format!("{}.txt", name)), &scene_text(scene)) {
             Ok(_) => trace::line(&format!("scene written: {}", name)),
             Err(e) => trace::line(&format!("scene write failed: {}", e)),
         }
@@ -1239,7 +1249,7 @@ pub fn run(app: AndroidApp) {
     // A still is captured at the end of the frame that was already drawn, so
     // what he gets is the frame he was looking at.
     let mut still_wanted = false;
-    let mut still_note: Option<(Instant, String)> = None;
+    let mut note: Option<(Instant, String)> = None;
     let mut dial_drag = false;
     let mut warm_drag = false;
     // One overlay on the very first launch, dismissed by any tap.
@@ -1578,7 +1588,7 @@ pub fn run(app: AndroidApp) {
                                             }
                                             Action::Import => {
                                                 if models.is_empty() {
-                                                    still_note = Some((
+                                                    note = Some((
                                                         Instant::now(),
                                                         model_hint(&app),
                                                     ));
@@ -1620,7 +1630,7 @@ pub fn run(app: AndroidApp) {
                                                         entry.0 = at;
                                                     }
                                                     save_scene(&app, &scene);
-                                                    still_note = Some((
+                                                    note = Some((
                                                         Instant::now(),
                                                         format!(
                                                             "MODEL ADDED {}/{}",
@@ -1801,14 +1811,31 @@ pub fn run(app: AndroidApp) {
                                                                         ExportState::Running(job);
                                                                     trace::line("export started");
                                                                 }
-                                                                None => trace::line(
-                                                                    "export could not start",
-                                                                ),
+                                                                None => {
+                                                                    // Silence here reads as a
+                                                                    // dead button: the encoder
+                                                                    // refused, or the gallery
+                                                                    // refused, and the reason is
+                                                                    // in the trace only.
+                                                                    trace::line(
+                                                                        "export could not start",
+                                                                    );
+                                                                    note = Some((
+                                                                        Instant::now(),
+                                                                        "EXPORT FAILED".to_string(),
+                                                                    ));
+                                                                }
                                                             }
                                                         }
-                                                        None => trace::line(
-                                                            "export needs a GL context",
-                                                        ),
+                                                        None => {
+                                                            trace::line(
+                                                                "export needs a GL context",
+                                                            );
+                                                            note = Some((
+                                                                Instant::now(),
+                                                                "EXPORT FAILED".to_string(),
+                                                            ));
+                                                        }
                                                     }
                                                 } else {
                                                     trace::line("export already running");
@@ -2072,7 +2099,7 @@ pub fn run(app: AndroidApp) {
                                 let png = crate::png::encode(dw as usize, dh as usize, &px);
                                 if png.is_empty() {
                                     trace::line("still: encoding failed");
-                                    still_note =
+                                    note =
                                         Some((Instant::now(), "STILL FAILED".to_string()));
                                 } else {
                                     let wrote = match crate::mediastore::create_image(&name) {
@@ -2092,13 +2119,13 @@ pub fn run(app: AndroidApp) {
                                         None => false,
                                     };
                                     if wrote {
-                                        still_note = Some((
+                                        note = Some((
                                             Instant::now(),
                                             format!("SAVED {:.0} KB", png.len() as f32 / 1024.0),
                                         ));
                                     } else {
                                         trace::line("still: could not publish to the gallery");
-                                        still_note =
+                                        note =
                                             Some((Instant::now(), "STILL FAILED".to_string()));
                                     }
                                 }
@@ -2375,7 +2402,7 @@ pub fn run(app: AndroidApp) {
                                 [0.97, 0.98, 1.0, 0.99],
                             );
                         }
-                        if let Some((at, note)) = &still_note {
+                        if let Some((at, note)) = &note {
                             if at.elapsed() < Duration::from_secs(9) {
                                 // A note can be several lines: a path to put
                                 // files in does not fit on one, and shrinking
