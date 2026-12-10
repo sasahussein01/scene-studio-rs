@@ -75,14 +75,20 @@ float sun_visibility(vec3 world, vec3 n) {
     // was worth about a quarter of a unit and this one is worth enough to
     // keep a curved surface clean.
     float bias = 0.0006 + 0.0026 * (1.0 - clamp(dot(n, l_dir()), 0.0, 1.0));
+    // Twelve taps on a golden-angle spiral inside the penumbra, rotated per
+    // pixel so the pattern reads as grain instead of as rings. The 3x3 box it
+    // replaces gave every shadow a hard, stair-stepped edge, and a hard edge is
+    // the single thing that says "shadow map" rather than "light".
+    float rot = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453)
+              * 6.2831853;
     float sum = 0.0;
-    for (int y = -1; y <= 1; ++y) {
-        for (int x = -1; x <= 1; ++x) {
-            vec2 offset = vec2(float(x), float(y)) * SHADOW_TEXEL * 2.2;
-            sum += texture(u_shadow, vec3(p.xy + offset, p.z - bias));
-        }
+    for (int i = 0; i < 12; ++i) {
+        float a = float(i) * 2.39996323 + rot;
+        float r = sqrt((float(i) + 0.5) / 12.0);
+        vec2 offset = vec2(cos(a), sin(a)) * (r * SHADOW_TEXEL * 18.0);
+        sum += texture(u_shadow, vec3(p.xy + offset, p.z - bias));
     }
-    return sum / 9.0;
+    return sum / 12.0;
 }
 
 void main() {
@@ -144,10 +150,20 @@ void main() {
     float up = n.y * 0.5 + 0.5;
     col += albedo * mix(vec3(0.005, 0.007, 0.010), vec3(0.032, 0.042, 0.064), up) * pool;
     vec3 f0 = mix(vec3(0.05), base, metal);
+    // GGX instead of a Blinn-Phong power: one number, roughness, then controls
+    // how wide a highlight is and how it falls off at the edge. The power term
+    // could only ever make a pinprick or a smear.
     vec3 h = normalize(l + v);
-    float shin = mix(10.0, 460.0, pow(1.0 - rough, 2.0));
-    float spec = pow(max(dot(n, h), 0.0), shin) * (shin + 8.0) / 46.0;
-    col += f0 * spec * 3.4 * vis * ndl;
+    float ndh = max(dot(n, h), 0.0);
+    float ndv = max(dot(n, v), 1.0e-4);
+    float a = max(rough * rough, 0.002);
+    float a2 = a * a;
+    float dd = ndh * ndh * (a2 - 1.0) + 1.0;
+    float D = a2 / (3.14159265 * dd * dd);
+    float k = (rough + 1.0) * (rough + 1.0) * 0.125;
+    float G = (ndl / (ndl * (1.0 - k) + k)) * (ndv / (ndv * (1.0 - k) + k));
+    vec3 F = f0 + (vec3(1.0) - f0) * pow(1.0 - max(dot(h, v), 0.0), 5.0);
+    col += F * (D * G / (4.0 * ndl * ndv + 1.0e-4)) * 2.9 * vis * ndl;
     vec3 hf = normalize(fl + v);
     col += f0 * pow(max(dot(n, hf), 0.0), 48.0) * 0.30 * ndf;
     // Kicker: a point light close to the scene. A directional light alone
@@ -161,9 +177,20 @@ void main() {
     col += albedo * vec3(1.00, 0.97, 0.92) * kndl * 5.2 / (1.0 + kd2 * 0.55);
     // Sky reflection: edges pick up the sky, so shapes separate from the
     // background and glossy presets get a highlight without a probe.
+    // A small sky to reflect: cool above, warm at the horizon, a sun disc, and
+    // a dim floor bounce below. A two-tone gradient could not tell a metal
+    // anything about the room it is standing in, which is why every metal
+    // preset read as the same grey.
     vec3 R = reflect(-v, n);
-    float fy = clamp(R.y * 0.5 + 0.5, 0.0, 1.0);
-    vec3 env = mix(vec3(0.040, 0.050, 0.070), vec3(0.230, 0.270, 0.350), fy);
+    vec3 Rr = normalize(mix(R, n, rough * 0.85));
+    float upr = clamp(Rr.y * 0.5 + 0.5, 0.0, 1.0);
+    vec3 sky_h = mix(vec3(0.34, 0.35, 0.38), vec3(0.62, 0.50, 0.38), u_warm);
+    vec3 sky_z = mix(vec3(0.13, 0.16, 0.24), vec3(0.20, 0.21, 0.26), u_warm);
+    vec3 env = mix(sky_h, sky_z, smoothstep(0.46, 1.0, upr));
+    env = mix(env, vec3(0.045, 0.045, 0.050), smoothstep(0.46, 0.05, upr));
+    float sdisc = max(dot(Rr, l), 0.0);
+    env += mix(vec3(0.80, 0.88, 1.00), vec3(1.00, 0.90, 0.72), u_warm)
+         * pow(sdisc, 220.0) * 2.4;
     float fres = pow(1.0 - max(dot(n, v), 0.0), 4.0);
     // Metals take their colour from what they reflect, so the sky term is
     // tinted by the base colour: without this a metal preset reads as a
