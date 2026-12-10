@@ -1,21 +1,19 @@
-A still button. STILL in the second row saves the frame you are looking at as a
-PNG, at full screen resolution, into Pictures/Scene Studio in the gallery, and
-shows SAVED with the size for a few seconds. It captures the scene only, not the
-toolbar, so what you post is the picture and nothing else.
+You can move the light. The round dial under the title bar is the sun: drag it
+and the whole scene relights, shadows included. Around the dial is the direction,
+out from the middle is how high the sun is. It is saved with the scene, so a
+scene reopens with the light you set.
 
-Shadows on big objects are sharp now. The shadow map used to be fitted to a
-fixed area much larger than the scene, so a large object got few texels and its
-shadow edge stepped. The map now fits what is actually in the scene, which is
-several times the texel density for a normal composition, and it refits as
-objects move or grow.
+While wiring it up I found that the light and the shadows had been pointing in
+different directions since the first lit build: the shading used one sun angle
+and the shadow map used another. They now use the same one, which is why the
+default frame looks a little different from the last build, and why a shadow
+lands where the light says it should.
 
-Move, turn and size with one and two fingers, from 0.18.0, is unchanged: drag an
-object to slide it across the floor, pinch to size it, twist to turn it, one
-finger on empty space to orbit, and undo puts it back.
+The light also has a warmth setting, cool through amber, saved with the scene. It
+has a sane default and no control of its own yet.
 
-The still is written by the platform's own zlib, so the app carries no image
-library and the file stays small.
-
-Still in: the studio light and palette, contact darkening, the one-piece
-toolbar, shapes, material presets, colour, delete, camera keys, save and load,
-undo, and the 10 second video export.
+Everything from the last two builds is in: move, turn and size any object with
+one and two fingers, the STILL key that saves the frame as a PNG into the
+gallery, sharp shadows fitted to the scene, the studio palette and backdrop, the
+one-piece toolbar, shapes, material presets, colour, delete, camera keys, save
+and load, undo, and the 10 second video export.

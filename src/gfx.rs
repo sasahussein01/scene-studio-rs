@@ -45,6 +45,8 @@ uniform float u_rough;
 uniform float u_metal;
 uniform float u_kind;
 uniform float u_shadow_on;
+uniform vec3 u_sun_dir;
+uniform float u_warm;
 uniform mat4 u_light_vp;
 uniform sampler2DShadow u_shadow;
 // Up to 24 primitives as (centre xyz, radius), so the ground can darken
@@ -115,8 +117,9 @@ void main() {
         metal = 0.0;
     }
     // Key: warm, hard shadow, so every surface has a lit side and a dark one.
-    vec3 l = normalize(vec3(0.35, 0.9, 0.25));
-    vec3 key_col = vec3(1.00, 0.99, 0.96) * 1.15;
+    vec3 l = u_sun_dir;
+    // Warm at one end, cool at the other: the same light, two moods.
+    vec3 key_col = mix(vec3(0.80, 0.88, 1.10), vec3(1.18, 1.02, 0.80), u_warm) * 1.20;
     // Fill: cool, from the opposite side, no shadow, low.
     vec3 fl = normalize(vec3(-0.62, 0.28, -0.72));
     vec3 fill_col = vec3(0.42, 0.56, 0.88) * 0.26;
@@ -692,6 +695,8 @@ impl Renderer {
         vignette: f32,
         dst_w: i32,
         dst_h: i32,
+        sun_dir: Vec3,
+        warm: f32,
     ) {
         let dst_w = dst_w.max(1);
         let dst_h = dst_h.max(1);
@@ -700,7 +705,7 @@ impl Renderer {
         unsafe {
             let gl = &self.gl;
             // ---- shadow pass (depth only, front faces pushed back)
-            let light_vp = light_view_proj(cubes);
+            let light_vp = light_view_proj(cubes, sun_dir);
             let mut shadow_on = 0.0f32;
             if let Some(sh) = &self.shadow {
                 gl.bind_framebuffer(glow::FRAMEBUFFER, Some(sh.fbo));
@@ -823,6 +828,16 @@ impl Renderer {
             gl.uniform_1_f32(
                 gl.get_uniform_location(self.scene_prog, "u_kind").as_ref(),
                 1.0,
+            );
+            gl.uniform_3_f32(
+                gl.get_uniform_location(self.scene_prog, "u_sun_dir").as_ref(),
+                sun_dir.x,
+                sun_dir.y,
+                sun_dir.z,
+            );
+            gl.uniform_1_f32(
+                gl.get_uniform_location(self.scene_prog, "u_warm").as_ref(),
+                warm,
             );
             gl.draw_elements(glow::TRIANGLES, self.ground.count, glow::UNSIGNED_SHORT, 0);
 
@@ -1114,8 +1129,13 @@ pub const SUN_DIR: [f32; 3] = [-0.55, 0.62, 0.55];
 /// A fixed extent spreads the map over ground nobody is looking at, so a big
 /// object gets few texels and its shadow edge steps. Fitting the extent to the
 /// scene bounds keeps the texel density up wherever the objects are.
-fn light_view_proj(cubes: &[Prim]) -> Mat4 {
-    let dir = Vec3::new(SUN_DIR[0], SUN_DIR[1], SUN_DIR[2]).normalize();
+/// The sun's direction from an azimuth and an elevation in radians.
+pub fn sun_dir(az: f32, el: f32) -> Vec3 {
+    Vec3::new(el.cos() * az.sin(), el.sin(), el.cos() * az.cos()).normalize()
+}
+
+fn light_view_proj(cubes: &[Prim], dir: Vec3) -> Mat4 {
+    let dir = dir.normalize();
     let eye = dir * 30.0;
     let mut reach: f32 = 3.0;
     for (pos, _, _, _, scale) in cubes {

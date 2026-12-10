@@ -240,6 +240,8 @@ impl SimpleRenderer {
         _exposure: f32,
         w: i32,
         h: i32,
+        _sun_dir: Vec3,
+        _warm: f32,
     ) {
         self.width = w.max(1);
         self.height = h.max(1);

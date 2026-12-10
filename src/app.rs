@@ -29,7 +29,7 @@ const PROBE_COLOR: [f32; 4] = [0.05, 0.80, 0.30, 1.0];
 const PROBE_MILLIS: u64 = 2200;
 
 /// Drawn in the top bar, so a screenshot names the build.
-const VERSION_TEXT: &str = "0.19.0";
+const VERSION_TEXT: &str = "0.20.0";
 
 const EXPORT_W: i32 = 1920;
 const EXPORT_H: i32 = 1080;
@@ -52,6 +52,11 @@ const PALETTE: [[f32; 3]; 6] = [
 struct Scene {
     cubes: Vec<crate::gfx::Prim>,
     next_color: usize,
+    /// Where the sun is: azimuth and elevation in radians, and how warm it
+    /// is, from cool at 0 to amber at 1.
+    sun_az: f32,
+    sun_el: f32,
+    sun_warm: f32,
     /// Camera poses the export flies between, saved with the scene so a
     /// move survives closing the app.
     key_a: Option<Pose>,
@@ -61,6 +66,9 @@ struct Scene {
 impl Scene {
     fn empty() -> Scene {
         Scene {
+            sun_az: -0.78,
+            sun_el: 0.67,
+            sun_warm: 0.35,
             cubes: Vec::new(),
             next_color: 0,
             key_a: None,
@@ -446,6 +454,20 @@ fn plane_hit(camera: &Camera, x: f32, y: f32, w: f32, h: f32, plane_y: f32) -> O
     Some(o + d * t)
 }
 
+/// The sun dial: a small circle under the title bar. Dragging inside it sets
+/// the sun's azimuth (around) and elevation (out from the middle).
+fn dial_centre(w: f32, h: f32) -> (f32, f32, f32) {
+    let bar_h = (h * 0.075).max(72.0);
+    let r = (h * 0.055).clamp(48.0, 96.0);
+    (30.0 + r, bar_h + 24.0 + r, r)
+}
+
+fn in_dial(w: f32, h: f32, x: f32, y: f32) -> bool {
+    let (cx, cy, r) = dial_centre(w, h);
+    let (dx, dy) = (x - cx, y - cy);
+    dx * dx + dy * dy <= r * r * 1.35
+}
+
 fn hit(buttons: &[Button], x: f32, y: f32) -> Option<Action> {
     for b in buttons {
         if b.action == Action::None {
@@ -477,6 +499,10 @@ fn save_scene(app: &AndroidApp, scene: &Scene) {
             pos.x, pos.y, pos.z, color.x, color.y, color.z, shape, yaw, scale
         ));
     }
+    text.push_str(&format!(
+        "sun {:.4} {:.4} {:.4}\n",
+        scene.sun_az, scene.sun_el, scene.sun_warm
+    ));
     if let Some(k) = scene.key_a {
         text.push_str(&format!(
             "key a {:.4} {:.4} {:.4} {:.4} {:.4} {:.4}\n",
@@ -506,6 +532,15 @@ fn load_scene(app: &AndroidApp) -> Option<Scene> {
     let mut scene = Scene::empty();
     for line in lines {
         let mut words = line.split_whitespace();
+        if let (Some("sun"), Some(_)) = (words.next(), words.next()) {
+            let nums: Vec<f32> = words.filter_map(|t| t.parse().ok()).collect();
+            if nums.len() >= 3 {
+                scene.sun_az = nums[0];
+                scene.sun_el = nums[1].clamp(0.08, 1.45);
+                scene.sun_warm = nums[2].clamp(0.0, 1.0);
+            }
+            continue;
+        }
         if let (Some("key"), Some(which)) = (words.next(), words.next()) {
             let nums: Vec<f32> = words.filter_map(|t| t.parse().ok()).collect();
             if nums.len() == 6 {
@@ -641,10 +676,12 @@ impl Backend {
         exposure: f32,
         w: i32,
         h: i32,
+        sun_dir: Vec3,
+        warm: f32,
     ) {
         match self {
-            Backend::Full(r) => r.draw(cam, cubes, selected, exposure, w, h),
-            Backend::Simple(r) => r.draw(cam, cubes, selected, exposure, w, h),
+            Backend::Full(r) => r.draw(cam, cubes, selected, exposure, w, h, sun_dir, warm),
+            Backend::Simple(r) => r.draw(cam, cubes, selected, exposure, w, h, sun_dir, warm),
         }
     }
 
@@ -725,6 +762,7 @@ pub fn run(app: AndroidApp) {
     // what he gets is the frame he was looking at.
     let mut still_wanted = false;
     let mut still_note: Option<(Instant, String)> = None;
+    let mut dial_drag = false;
     let mut probe_deadline: Option<Instant> = None;
 
     trace::line("entering the main loop");
@@ -814,7 +852,20 @@ pub fn run(app: AndroidApp) {
                                 last_touch = (p.x(), p.y());
                                 tap_start = Some(last_touch);
                                 tap_moved = 0.0;
-                                active_button = hit(&buttons, last_touch.0, last_touch.1);
+                                let (sw, sh) = match renderer.as_ref() {
+                                    Some(r) => {
+                                        let (a, b) = r.dims();
+                                        (a as f32, b as f32)
+                                    }
+                                    None => (0.0, 0.0),
+                                };
+                                dial_drag =
+                                    sw > 0.0 && in_dial(sw, sh, last_touch.0, last_touch.1);
+                                active_button = if dial_drag {
+                                    None
+                                } else {
+                                    hit(&buttons, last_touch.0, last_touch.1)
+                                };
                                 // A finger on an object takes hold of it; a
                                 // finger on empty space orbits the camera.
                                 grab = None;
@@ -847,7 +898,8 @@ pub fn run(app: AndroidApp) {
                                         }
                                     }
                                 }
-                                dragging = active_button.is_none() && grab.is_none();
+                                dragging =
+                                    active_button.is_none() && grab.is_none() && !dial_drag;
                             }
                             pinch_distance = None;
                         }
@@ -858,7 +910,21 @@ pub fn run(app: AndroidApp) {
                             }
                         }
                         MotionAction::Move => {
-                            if m.pointer_count() >= 2 && grab.is_some() {
+                            if dial_drag && m.pointer_count() > 0 {
+                                let p = m.pointer_at_index(0);
+                                if let Some(r) = renderer.as_ref() {
+                                    let (dw, dh) = r.dims();
+                                    let (cx, cy, rad) = dial_centre(dw as f32, dh as f32);
+                                    let (dx, dy) = (p.x() - cx, cy - p.y());
+                                    let len = (dx * dx + dy * dy).sqrt().max(1.0);
+                                    let reach = (len / rad).clamp(0.0, 1.0);
+                                    // Around the dial is the azimuth; distance
+                                    // from the middle is the height.
+                                    scene.sun_az = dy.atan2(dx);
+                                    scene.sun_el = (reach * 1.35).clamp(0.10, 1.35);
+                                }
+                                tap_moved += 40.0;
+                            } else if m.pointer_count() >= 2 && grab.is_some() {
                                 // Two fingers on a grabbed object: pinch sizes
                                 // it, twist turns it.
                                 let (dist, ang) = two_finger(m);
@@ -1131,10 +1197,15 @@ pub fn run(app: AndroidApp) {
                                     selected = picked;
                                 }
                             }
+                            if dial_drag {
+                                save_scene(&app, &scene);
+                                trace::line("sun moved");
+                            }
                             if grab_dirty {
                                 save_scene(&app, &scene);
                                 trace::line("primitive moved");
                             }
+                            dial_drag = false;
                             grab = None;
                             obj_pinch = None;
                             grab_dirty = false;
@@ -1153,6 +1224,7 @@ pub fn run(app: AndroidApp) {
                             active_button = None;
                             dragging = false;
                             pinch_distance = None;
+                            dial_drag = false;
                         }
                         _ => {}
                     }
@@ -1184,7 +1256,16 @@ pub fn run(app: AndroidApp) {
                                 target: camera.target,
                             },
                         };
-                        r.draw(&cam, &scene.cubes, selected, 0.18, job.width, job.height);
+                        r.draw(
+                            &cam,
+                            &scene.cubes,
+                            selected,
+                            0.18,
+                            job.width,
+                            job.height,
+                            crate::gfx::sun_dir(scene.sun_az, scene.sun_el),
+                            scene.sun_warm,
+                        );
                         e.presentation_time(job.surface, job.presentation_time_ns());
                         e.swap(job.surface);
                         job.drain(0);
@@ -1274,7 +1355,16 @@ pub fn run(app: AndroidApp) {
                     match &mut renderer {
                     Some(r) => {
                         let (dw, dh) = r.dims();
-                        r.draw(&camera, &scene.cubes, selected, 0.35, dw, dh);
+                        r.draw(
+                            &camera,
+                            &scene.cubes,
+                            selected,
+                            0.35,
+                            dw,
+                            dh,
+                            crate::gfx::sun_dir(scene.sun_az, scene.sun_el),
+                            scene.sun_warm,
+                        );
                         if still_wanted {
                             still_wanted = false;
                             if let Some(gl) = &gl {
@@ -1362,6 +1452,42 @@ pub fn run(app: AndroidApp) {
                             px,
                             [0.72, 0.80, 0.98, 0.96],
                         );
+                        {
+                            // The sun dial, under the title bar.
+                            let (cx, cy, rad) = dial_centre(w, h);
+                            push_rect(
+                                &mut verts,
+                                cx - rad,
+                                cy - rad,
+                                rad * 2.0,
+                                rad * 2.0,
+                                1.0,
+                                [0.07, 0.08, 0.11, 0.55],
+                            );
+                            // A name under the dial, so it reads as a
+                            // control and not a smudge.
+                            let lpx = (rad * 0.16).clamp(2.4, 7.0);
+                            let lw = crate::font::width("SUN", lpx);
+                            push_text(
+                                &mut verts,
+                                "SUN",
+                                (cx - lw * 0.5).max(6.0),
+                                cy + rad + lpx * 2.0,
+                                lpx,
+                                [0.92, 0.93, 0.97, 0.90],
+                            );
+                            let dpx = (rad * 0.05).max(2.0);
+                            let dot = rad * (scene.sun_el / 1.35).clamp(0.0, 0.92);
+                            push_rect(
+                                &mut verts,
+                                cx + scene.sun_az.cos() * dot - dpx * 3.0,
+                                cy - scene.sun_az.sin() * dot - dpx * 3.0,
+                                dpx * 6.0,
+                                dpx * 6.0,
+                                1.0,
+                                [1.0, 0.86, 0.45, 0.98],
+                            );
+                        }
                         if let Some(first) = buttons.first() {
                             let tray = first.h + (h * 0.055).max(34.0);
                             push_rect(
