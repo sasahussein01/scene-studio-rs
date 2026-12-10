@@ -29,7 +29,7 @@ const PROBE_COLOR: [f32; 4] = [0.05, 0.80, 0.30, 1.0];
 const PROBE_MILLIS: u64 = 2200;
 
 /// Drawn in the top bar, so a screenshot names the build.
-const VERSION_TEXT: &str = "0.32.0";
+const VERSION_TEXT: &str = "0.33.0";
 
 const EXPORT_W: i32 = 1920;
 const EXPORT_H: i32 = 1080;
@@ -162,6 +162,7 @@ enum Action {
     Dup,
     Aspect,
     Length,
+    Scenes,
     Still,
     /// Not a target: a bar or a divider behind the buttons.
     None,
@@ -195,6 +196,56 @@ enum ExportState {
     Idle,
     Running(ExportJob),
     Finished(Instant, String),
+}
+
+/// Where the scene list sits, shared by the drawing code and the hit test so
+/// the two can never disagree about which row a finger landed on.
+struct SceneUi {
+    panel: [f32; 4],
+    rows: Vec<(String, [f32; 4])>,
+    actions: [(&'static str, [f32; 4]); 3],
+}
+
+fn inside(r: [f32; 4], x: f32, y: f32) -> bool {
+    x >= r[0] && x <= r[0] + r[2] && y >= r[1] && y <= r[1] + r[3]
+}
+
+fn scene_ui(w: f32, h: f32, list: &[String]) -> SceneUi {
+    let pw = (w * 0.88).min(900.0);
+    let px = (w - pw) * 0.5;
+    let row_h = (h * 0.056).clamp(54.0, 104.0);
+    let shown = list.len().min(7);
+    let head = row_h * 1.35;
+    let foot = row_h * 1.35;
+    let ph = head + row_h * shown as f32 + foot;
+    let py = ((h - ph) * 0.42).max(h * 0.09);
+    let mut rows = Vec::new();
+    for (i, name) in list.iter().take(shown).enumerate() {
+        rows.push((
+            name.clone(),
+            [
+                px + pw * 0.05,
+                py + head + row_h * i as f32,
+                pw * 0.90,
+                row_h * 0.88,
+            ],
+        ));
+    }
+    let inner = pw * 0.90;
+    let gap = inner * 0.07;
+    let bw = (inner - gap * 2.0) / 3.0;
+    let by = py + head + row_h * shown as f32 + foot * 0.16;
+    let bh = foot * 0.68;
+    let x0 = px + pw * 0.05;
+    SceneUi {
+        panel: [px, py, pw, ph],
+        rows,
+        actions: [
+            ("NEW", [x0, by, bw, bh]),
+            ("DUPLICATE", [x0 + bw + gap, by, bw, bh]),
+            ("CLOSE", [x0 + 2.0 * (bw + gap), by, bw, bh]),
+        ],
+    }
 }
 
 fn build_buttons(width: f32, height: f32) -> Vec<Button> {
@@ -309,6 +360,19 @@ fn build_buttons(width: f32, height: f32) -> Vec<Button> {
             bg: 0.0,
         });
     }
+    // The scene list: one chip under the export options.
+    out.push(Button {
+        x: width - pad - chip_w,
+        y: chip_y + key + gap,
+        w: chip_w,
+        h: key * 0.82,
+        action: Action::Scenes,
+        label: "SCENES",
+        shape: 0.0,
+        tint: [0.09, 0.11, 0.15, 0.92],
+        icon: [0.0; 4],
+        bg: 0.0,
+    });
     // Hairlines between the keys, drawn after the bar.
     let dw = (key * 0.035).max(2.0);
     for i in 1..keys.len() {
@@ -572,11 +636,9 @@ fn hint_mark(app: &AndroidApp) {
     }
 }
 
-fn save_scene(app: &AndroidApp, scene: &Scene) {
-    let path = match scene_path(app) {
-        Some(p) => p,
-        None => return,
-    };
+/// The scene as the text that goes in a file. One writer, so the working
+/// scene and a named copy can never disagree about the format.
+fn scene_text(scene: &Scene) -> String {
     let mut text = String::from("scenestudio 2\n");
     for (pos, color, shape, yaw, scale) in &scene.cubes {
         text.push_str(&format!(
@@ -604,15 +666,102 @@ fn save_scene(app: &AndroidApp, scene: &Scene) {
             k.yaw, k.pitch, k.distance, k.target.x, k.target.y, k.target.z
         ));
     }
-    match std::fs::write(&path, text) {
-        Ok(_) => log::info!("scene saved: {} primitives", scene.cubes.len()),
-        Err(e) => log::error!("scene save failed: {}", e),
+    text
+}
+
+fn save_scene(app: &AndroidApp, scene: &Scene) {
+    let text = scene_text(scene);
+    if let Some(path) = scene_path(app) {
+        match std::fs::write(&path, &text) {
+            Ok(_) => log::info!("scene saved: {} primitives", scene.cubes.len()),
+            Err(e) => log::error!("scene save failed: {}", e),
+        }
+    }
+    // The working scene is also the named scene he is editing, so the named
+    // copy follows every change without a second thing to remember.
+    if let Some(name) = current_name(app) {
+        if let Some(dir) = scenes_dir(app) {
+            let _ = std::fs::write(dir.join(format!("{}.txt", name)), &text);
+        }
+    }
+}
+
+/// Named scenes live in a directory beside the working scene. A scene is one
+/// file in the same format, so a named scene is just a copy.
+fn scenes_dir(app: &AndroidApp) -> Option<std::path::PathBuf> {
+    let dir = app.internal_data_path()?.join("scenes");
+    let _ = std::fs::create_dir_all(&dir);
+    Some(dir)
+}
+
+fn scene_files(app: &AndroidApp) -> Vec<String> {
+    let mut out = Vec::new();
+    if let Some(dir) = scenes_dir(app) {
+        if let Ok(entries) = std::fs::read_dir(dir) {
+            for entry in entries.flatten() {
+                if let Some(name) = entry.file_name().to_str() {
+                    if let Some(stem) = name.strip_suffix(".txt") {
+                        out.push(stem.to_string());
+                    }
+                }
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+fn current_name_path(app: &AndroidApp) -> Option<std::path::PathBuf> {
+    app.internal_data_path().map(|dir| dir.join("current.txt"))
+}
+
+fn current_name(app: &AndroidApp) -> Option<String> {
+    let text = std::fs::read_to_string(current_name_path(app)?).ok()?;
+    let name = text.trim().to_string();
+    if name.is_empty() { None } else { Some(name) }
+}
+
+fn set_current_name(app: &AndroidApp, name: &str) {
+    if let Some(path) = current_name_path(app) {
+        let _ = std::fs::write(path, name);
+    }
+}
+
+fn save_named(app: &AndroidApp, scene: &Scene, name: &str) {
+    if let Some(dir) = scenes_dir(app) {
+        match std::fs::write(dir.join(format!("{}.txt", name)), scene_text(scene)) {
+            Ok(_) => trace::line(&format!("scene written: {}", name)),
+            Err(e) => trace::line(&format!("scene write failed: {}", e)),
+        }
+    }
+}
+
+fn load_named(app: &AndroidApp, name: &str) -> Option<Scene> {
+    let dir = scenes_dir(app)?;
+    let text = std::fs::read_to_string(dir.join(format!("{}.txt", name))).ok()?;
+    scene_from_text(&text)
+}
+
+/// The next free name, so nothing is ever overwritten by accident.
+fn next_scene_name(app: &AndroidApp, list: &[String]) -> String {
+    let _ = app;
+    let mut n = 1;
+    loop {
+        let candidate = format!("SCENE {}", n);
+        if !list.iter().any(|s| s == &candidate) {
+            return candidate;
+        }
+        n += 1;
     }
 }
 
 fn load_scene(app: &AndroidApp) -> Option<Scene> {
     let path = scene_path(app)?;
     let text = std::fs::read_to_string(&path).ok()?;
+    scene_from_text(&text)
+}
+
+fn scene_from_text(text: &str) -> Option<Scene> {
     let mut lines = text.lines();
     let header = lines.next()?;
     // Version 1 packed four shapes into a byte; version 2 has six. The old
@@ -897,6 +1046,10 @@ pub fn run(app: AndroidApp) {
     let mut warm_drag = false;
     // One overlay on the very first launch, dismissed by any tap.
     let mut hint = !hint_seen(&app);
+    // The scene list: which named scene is open, and whether the list is up.
+    let mut current = current_name(&app);
+    let mut scene_list = scene_files(&app);
+    let mut scenes_open = false;
     let mut probe_deadline: Option<Instant> = None;
 
     trace::line("entering the main loop");
@@ -985,6 +1138,59 @@ pub fn run(app: AndroidApp) {
                                 hint = false;
                                 hint_mark(&app);
                                 trace::line("first-run hint dismissed");
+                                return InputStatus::Handled;
+                            }
+                            if scenes_open {
+                                if m.pointer_count() > 0 {
+                                    let p = m.pointer_at_index(0);
+                                    let (x, y) = (p.x(), p.y());
+                                    let (sw, sh) = match renderer.as_ref() {
+                                        Some(r) => {
+                                            let (a, b) = r.dims();
+                                            (a as f32, b as f32)
+                                        }
+                                        None => (0.0, 0.0),
+                                    };
+                                    let ui = scene_ui(sw, sh, &scene_list);
+                                    let mut opened = false;
+                                    for (name, rect) in ui.rows.iter() {
+                                        if inside(*rect, x, y) {
+                                            if let Some(loaded) = load_named(&app, name) {
+                                                scene = loaded;
+                                                current = Some(name.clone());
+                                                set_current_name(&app, name);
+                                                selected = None;
+                                                history.clear();
+                                                redo.clear();
+                                                save_scene(&app, &scene);
+                                                trace::line(&format!("scene opened: {}", name));
+                                            }
+                                            opened = true;
+                                            break;
+                                        }
+                                    }
+                                    if !opened && inside(ui.actions[0].1, x, y) {
+                                        let name = next_scene_name(&app, &scene_list);
+                                        scene = Scene::empty();
+                                        current = Some(name.clone());
+                                        set_current_name(&app, &name);
+                                        save_named(&app, &scene, &name);
+                                        save_scene(&app, &scene);
+                                        scene_list = scene_files(&app);
+                                        selected = None;
+                                        history.clear();
+                                        redo.clear();
+                                        trace::line(&format!("scene new: {}", name));
+                                    } else if !opened && inside(ui.actions[1].1, x, y) {
+                                        let name = next_scene_name(&app, &scene_list);
+                                        save_named(&app, &scene, &name);
+                                        current = Some(name.clone());
+                                        set_current_name(&app, &name);
+                                        scene_list = scene_files(&app);
+                                        trace::line(&format!("scene duplicated: {}", name));
+                                    }
+                                }
+                                scenes_open = false;
                                 return InputStatus::Handled;
                             }
                             if m.pointer_count() > 0 {
@@ -1351,6 +1557,14 @@ pub fn run(app: AndroidApp) {
                                                 } else {
                                                     trace::line("export already running");
                                                 }
+                                            }
+                                            Action::Scenes => {
+                                                scene_list = scene_files(&app);
+                                                scenes_open = true;
+                                                trace::line(&format!(
+                                                    "scene list opened: {} scenes",
+                                                    scene_list.len()
+                                                ));
                                             }
                                             Action::Aspect => {
                                                 scene.export_aspect =
@@ -1972,6 +2186,102 @@ pub fn run(app: AndroidApp) {
                                 foot_px,
                                 [0.95, 0.72, 0.32, 0.95],
                             );
+                        }
+                        if scenes_open {
+                            let ui = scene_ui(w, h, &scene_list);
+                            push_rect(
+                                &mut verts,
+                                -w * 0.1,
+                                -h * 0.1,
+                                w * 1.2,
+                                h * 1.2,
+                                6.0,
+                                [0.02, 0.03, 0.05, 0.86],
+                            );
+                            push_rect(
+                                &mut verts,
+                                ui.panel[0],
+                                ui.panel[1],
+                                ui.panel[2],
+                                ui.panel[3],
+                                0.0,
+                                [0.07, 0.08, 0.11, 0.97],
+                            );
+                            let tpx = (h * 0.0075).clamp(4.0, 9.0);
+                            let tw = crate::font::width("SCENES", tpx);
+                            push_text(
+                                &mut verts,
+                                "SCENES",
+                                ui.panel[0] + (ui.panel[2] - tw) * 0.5,
+                                ui.panel[1] + tpx * 4.5,
+                                tpx,
+                                [0.96, 0.97, 1.0, 0.98],
+                            );
+                            if scene_list.is_empty() {
+                                let msg = "NO SAVED SCENES";
+                                let mpx = (h * 0.0050).clamp(3.0, 7.0);
+                                let mw = crate::font::width(msg, mpx);
+                                push_text(
+                                    &mut verts,
+                                    msg,
+                                    ui.panel[0] + (ui.panel[2] - mw) * 0.5,
+                                    ui.panel[1] + ui.panel[3] * 0.42,
+                                    mpx,
+                                    [0.70, 0.75, 0.85, 0.95],
+                                );
+                            }
+                            for (name, rect) in ui.rows.iter() {
+                                let open = current.as_deref() == Some(name.as_str());
+                                let bg = if open {
+                                    [0.20, 0.29, 0.44, 0.96]
+                                } else {
+                                    [0.12, 0.14, 0.19, 0.92]
+                                };
+                                push_rect(&mut verts, rect[0], rect[1], rect[2], rect[3], 0.0, bg);
+                                let lpx = (rect[3] * 0.30).clamp(3.0, 8.0);
+                                let lw = crate::font::width(name, lpx);
+                                push_text(
+                                    &mut verts,
+                                    name,
+                                    rect[0] + (rect[2] - lw) * 0.5,
+                                    rect[1] + (rect[3] - 7.0 * lpx) * 0.5,
+                                    lpx,
+                                    [0.93, 0.95, 1.0, 0.97],
+                                );
+                            }
+                            // One size for all three actions, set by the
+                            // longest label, so the row reads as one bar.
+                            let widest_action = ui
+                                .actions
+                                .iter()
+                                .map(|(l, _)| l.chars().count())
+                                .max()
+                                .unwrap_or(1) as f32;
+                            let apx = ((ui.actions[0].1[2] * 0.86)
+                                / (widest_action * 6.0))
+                                .min(ui.actions[0].1[3] * 0.34)
+                                .clamp(2.2, 7.0);
+                            for (label, rect) in ui.actions.iter() {
+                                push_rect(
+                                    &mut verts,
+                                    rect[0],
+                                    rect[1],
+                                    rect[2],
+                                    rect[3],
+                                    0.0,
+                                    [0.17, 0.20, 0.27, 0.97],
+                                );
+                                let lpx = apx;
+                                let lw = crate::font::width(label, lpx);
+                                push_text(
+                                    &mut verts,
+                                    label,
+                                    rect[0] + (rect[2] - lw) * 0.5,
+                                    rect[1] + (rect[3] - 7.0 * lpx) * 0.5,
+                                    lpx,
+                                    [0.92, 0.94, 1.0, 0.97],
+                                );
+                            }
                         }
                         let progress = match &export_state {
                             ExportState::Running(job) => job.progress(),
