@@ -615,12 +615,15 @@ fn build_buttons(width: f32, height: f32, open: bool, scroll: f32, move_label: &
     // The caption sets the height: a key is as tall as a five-letter word
     // across it plus the same air the action row gives its label, so the two
     // rows cost only what the words need.
-    let key_lpx = ((kw * 0.74) / 29.0).clamp(3.0, 8.0);
+    // The keys are labels, not the main controls: the action row under them is
+    // what he taps while framing a shot. Capping the caption smaller keeps the
+    // whole block to about a quarter of the frame instead of a third.
+    let key_lpx = ((kw * 0.74) / 29.0).clamp(3.0, 5.6);
     // A card is drawn a little inside its rect, so the row has to be taller
     // than the caption by more than it looks.
     let krow = 12.0 * key_lpx;
     let key_y = y - krow - gap * 0.8;
-    let row_gap = gap * 0.55;
+    let row_gap = gap * 0.42;
     for row in 0..4usize {
         let row_y = key_y - (3.0 - row as f32) * (krow + row_gap);
         // One continuous bar behind each row, so the pair reads as a toolbar

@@ -847,10 +847,10 @@ def build_buttons(width, height):
     per_row = 3
     kw = (bar_w - gap * (per_row - 1)) / per_row
     key = size * 0.62
-    key_lpx = min(max((kw * 0.74) / 29.0, 3.0), 8.0)
+    key_lpx = min(max((kw * 0.74) / 29.0, 3.0), 5.6)
     krow = 12.0 * key_lpx
     key_y = y - krow - gap * 0.8
-    row_gap = gap * 0.55
+    row_gap = gap * 0.42
     _keys = ["SHAPE", "MAT", "DUP", "UNDO", "REDO", "STILL", "KEY A",
              "ADD SHOT", os.environ.get("MOVE", "MOVE"),
              "DEL SHOT", os.environ.get("EASE", "SMOOTH")]
