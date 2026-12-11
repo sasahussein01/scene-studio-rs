@@ -25,7 +25,7 @@ enum ExportState { Idle, Running(Job), Finished(()) }
 // The parts of the scene the UI reads. The app keeps everything saved in a
 // SceneFile; the harness only needs the fields the buttons look at.
 #[derive(Default)]
-struct SceneFile { sun_el:f32, sun_az:f32, sun_warm:f32, export_aspect:u8, export_seconds:i32, export_quality:u8, backdrop:u8, floor_grid:bool, shots:Vec<()>, title:Option<Title> }
+struct SceneFile { sun_el:f32, sun_az:f32, sun_warm:f32, export_aspect:u8, export_seconds:i32, export_quality:u8, backdrop:u8, floor_grid:bool, shots:Vec<()>, title:Option<Title>, lights:Vec<()> }
 #[derive(Default)]
 struct Title { text:String, place:u8 }
 struct Scene{ file: SceneFile, menu_open:bool, panel_scroll:f32, playing:bool }
@@ -40,7 +40,7 @@ fn main() {
     let _playing_env = std::env::var("PLAYING").is_ok();
     // SCROLL moves the sheet, so a row below the fold can be looked at.
     let scroll:f32 = std::env::var("SCROLL").ok().and_then(|v| v.parse().ok()).unwrap_or(0.0);
-    let scene = Scene { file: SceneFile { sun_az:args[3].parse().unwrap(), sun_el:args[4].parse().unwrap(), sun_warm:args[5].parse().unwrap(), export_aspect:0, export_seconds:10, shots:Vec::new(), title:None, export_quality:0, backdrop:0, floor_grid:true }, menu_open:open, panel_scroll:scroll, playing:_playing_env };
+    let scene = Scene { file: SceneFile { sun_az:args[3].parse().unwrap(), sun_el:args[4].parse().unwrap(), sun_warm:args[5].parse().unwrap(), export_aspect:0, export_seconds:10, shots:Vec::new(), title:None, export_quality:0, backdrop:0, floor_grid:true, lights:Vec::new() }, menu_open:open, panel_scroll:scroll, playing:_playing_env };
     let path_note = "GLES3";
     let export_state=ExportState::Idle;
     let note: Option<(Instant, String)> = None;

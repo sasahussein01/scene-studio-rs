@@ -414,6 +414,9 @@ enum Action {
     Title,
     /// Where the title sits: bottom, middle or top.
     TitlePlace,
+    /// Another light, and taking one away again.
+    LightAdd,
+    LightDel,
     /// Opens and closes the control panel.
     Menu,
     /// Not a target: a bar or a divider behind the buttons.
@@ -1026,6 +1029,8 @@ fn build_buttons_landscape(width: f32, height: f32, open: bool, scene_scroll: f3
         (Action::Length, "LENGTH"),
         (Action::Title, "TITLE"),
         (Action::TitlePlace, "PLACE"),
+        (Action::LightAdd, "LIGHT +"),
+        (Action::LightDel, "LIGHT -"),
     ];
     let file_rows = [(Action::Scenes, "SCENES"), (Action::Objects, "MODELS")];
     // The scroll distance is computed from PANEL_ROWS, so a row that is not
@@ -1419,7 +1424,7 @@ fn panel_view(w: f32, h: f32) -> (f32, f32) {
 /// the row count was a stale 12, the rows added after it could not be scrolled
 /// to at all and simply never appeared.
 const PANEL_SECTIONS: f32 = 3.0;
-const PANEL_ROWS: f32 = 18.0;
+const PANEL_ROWS: f32 = 20.0;
 
 fn panel_content_h(w: f32, h: f32) -> f32 {
     panel_sect_h(w, h) * PANEL_SECTIONS + (panel_row_h(w, h) + 3.0) * PANEL_ROWS + 6.0
@@ -3846,6 +3851,42 @@ pub fn run(app: AndroidApp) {
                                                     scene.file.export_seconds
                                                 ));
                                             }
+                                            Action::LightAdd => {
+                                                // A fill from the side the sun
+                                                // is not on, warm, softer than
+                                                // the sun: the light that makes
+                                                // an object read without
+                                                // flattening it.
+                                                if scene.file.lights.len() < 2 {
+                                                    let az = scene.file.sun_az + 3.14159;
+                                                    scene.file.lights.push(
+                                                        scene_format::Light {
+                                                            az,
+                                                            el: 0.30,
+                                                            warm: 0.75,
+                                                            power: 0.80,
+                                                        },
+                                                    );
+                                                    save_scene(&app, &scene);
+                                                    trace::line(&format!(
+                                                        "lights {}",
+                                                        scene.file.lights.len()
+                                                    ));
+                                                } else {
+                                                    trace::line("two lights is the limit");
+                                                }
+                                            }
+                                            Action::LightDel => {
+                                                if scene.file.lights.pop().is_some() {
+                                                    save_scene(&app, &scene);
+                                                    trace::line(&format!(
+                                                        "lights {}",
+                                                        scene.file.lights.len()
+                                                    ));
+                                                } else {
+                                                    trace::line("no light to remove");
+                                                }
+                                            }
                                             Action::TitlePlace => {
                                                 // Bottom, middle, top. The
                                                 // place is stored on the title
@@ -4706,6 +4747,7 @@ pub fn run(app: AndroidApp) {
                                 }
                                 if b.action == Action::Aspect
                                     || b.action == Action::TitlePlace
+                                    || b.action == Action::LightAdd
                                     || b.action == Action::Length
                                     || b.action == Action::Quality
                                     || b.action == Action::Backdrop
@@ -4727,6 +4769,9 @@ pub fn run(app: AndroidApp) {
                                             } else {
                                                 "CLEAN".to_string()
                                             }
+                                        }
+                                        Action::LightAdd => {
+                                            format!("{}", scene.file.lights.len())
                                         }
                                         Action::TitlePlace => place_name(
                                             scene.file.title.as_ref().map(|t| t.place).unwrap_or(0),
