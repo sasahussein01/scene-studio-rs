@@ -2256,6 +2256,35 @@ fn startup_lines(
     ]
 }
 
+/// Draws the launch line at the place and size it is meant to occupy. The
+/// harness calls this same function, so a frame of it is the app's own drawing
+/// and not a second implementation of the same thing.
+#[allow(clippy::too_many_arguments)]
+fn push_startup(
+    verts: &mut Vec<f32>,
+    h: f32,
+    px: f32,
+    y: f32,
+    step: f32,
+    version: &str,
+    path: &str,
+    scene_name: &str,
+    objects: usize,
+    failure: &str,
+) {
+    let mut y = y;
+    let px = px.min((h / 175.0).clamp(2.0, 3.4));
+    // Clear of a camera cutout rather than centred in the safe area: the phone
+    // is held either way up in landscape, so the hole is on one edge on one
+    // rotation and the other edge on the other. An inset wide enough for the
+    // punch hole keeps the line readable whichever way round it is.
+    let left = (h * 0.075).max(px * 3.2);
+    for text in startup_lines(version, path, scene_name, objects, failure) {
+        push_text(verts, &text, left, y, px, [0.88, 0.93, 1.0, 0.96]);
+        y += step;
+    }
+}
+
 fn aspect_name(aspect: u8) -> &'static str {
     match aspect {
         1 => "9:16",
@@ -5201,23 +5230,18 @@ pub fn run(app: AndroidApp) {
                                 "NONE".to_string()
                             };
                             let name = current.clone().unwrap_or_else(|| "NEW".to_string());
-                            for text in startup_lines(
+                            push_startup(
+                                &mut verts,
+                                h,
+                                px,
+                                y,
+                                step,
                                 VERSION_TEXT,
                                 path_note,
                                 &name,
                                 scene.file.prims.len(),
                                 &failure,
-                            ) {
-                                push_text(
-                                    &mut verts,
-                                    &text,
-                                    px * 3.2,
-                                    y,
-                                    px,
-                                    [0.88, 0.93, 1.0, 0.96],
-                                );
-                                y += step;
-                            }
+                            );
                         }
                         if demo_card {
                             // The credits for the models that ship in the app.
