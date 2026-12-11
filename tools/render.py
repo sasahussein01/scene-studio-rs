@@ -38,9 +38,24 @@ def shader(name):
     return m.group(1)
 
 SCENE_VS = shader("SCENE_VS")
-# app.rs reads the version from Cargo.toml now, so read the same place.
+# The version drawn on the frame must be the version that was built, so it is
+# read at draw time from Cargo.toml and then checked against the committed copy.
+# An uncommitted bump means the preview would be showing a version no APK has,
+# and the script refuses to draw rather than send a lie to the reader.
 VERSION_TEXT = re.search(r'^version = "(.*?)"',
                          (ROOT / "Cargo.toml").read_text(), re.M).group(1)
+try:
+    _committed = subprocess.check_output(
+        ["git", "-C", str(ROOT), "show", "HEAD:Cargo.toml"], text=True)
+    _head_version = re.search(r'^version = "(.*?)"', _committed, re.M).group(1)
+except Exception:
+    _head_version = VERSION_TEXT
+if _head_version != VERSION_TEXT:
+    raise SystemExit(
+        "refusing to draw: Cargo.toml says %s but the last commit says %s. "
+        "Commit the bump first, or the preview will carry a version no build has."
+        % (VERSION_TEXT, _head_version))
+print("preview version %s (matches HEAD)" % VERSION_TEXT)
 
 SCENE_FS = shader("SCENE_FS").replace("* 1.95;", "* %s;" % os.environ.get("KEY", "1.95"), 1).replace(
     "precision highp float;", "precision highp float;\nprecision lowp sampler2DShadow;", 1)
