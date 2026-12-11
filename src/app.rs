@@ -3833,7 +3833,7 @@ pub fn run(app: AndroidApp) {
                                 .unwrap_or(1) as f32;
                             // Sized from the longest line, so it always fits.
                             let px = ((w * 0.76) / (widest * 6.0)).min(h * 0.0075);
-                            let line_h = 7.0 * px;
+                            let line_h = 5.6 * px;
                             let gap = px * 4.0;
                             let title_px = px * 1.5;
                             let foot_px = px * 0.85;
@@ -3882,7 +3882,20 @@ pub fn run(app: AndroidApp) {
                             // The credits for the models that ship in the app.
                             // Two lines along the foot of the screen over a dim
                             // wash, and a tap anywhere puts them away.
-                            let band = (h * 0.11).max(54.0);
+                            // Size the text so the longest credit line fits
+                            // the width with a margin, and make the band tall
+                            // enough to hold every line.
+                            let n = crate::demo::CREDITS.len() as f32;
+                            let mut px = (w / 108.0).clamp(7.0, 15.0);
+                            while px > 5.0
+                                && crate::demo::CREDITS
+                                    .iter()
+                                    .any(|l| crate::font::width(l, px) > w * 0.92)
+                            {
+                                px -= 0.25;
+                            }
+                            let line_h = 7.0 * px;
+                            let band = (line_h * n + px * 2.0).max(h * 0.11);
                             push_rect(
                                 &mut verts,
                                 -w * 0.05,
@@ -3892,9 +3905,7 @@ pub fn run(app: AndroidApp) {
                                 6.0,
                                 [0.02, 0.03, 0.05, 0.82],
                             );
-                            let px = (w / 108.0).clamp(7.0, 15.0);
-                            let line_h = 7.0 * px;
-                            let mut y = h - band + (band - line_h * 2.0) * 0.5;
+                            let mut y = h - band + (band - line_h * n) * 0.5;
                             for line in crate::demo::CREDITS.iter() {
                                 let lw = crate::font::width(line, px);
                                 push_text(

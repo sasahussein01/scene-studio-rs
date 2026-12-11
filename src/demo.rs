@@ -32,7 +32,9 @@ pub const MODELS: [DemoModel; 2] = [
 ];
 
 /// The credit lines, exactly as approved.
-pub const CREDITS: [&str; 2] = [
-    "MODELS FROM THE KHRONOS GLTF SAMPLE ASSETS.",
-    "DUCK: SCEA, CC BY 4.0. MILK TRUCK: CESIUM, CC BY 4.0.",
+pub const CREDITS: [&str; 4] = [
+    "MODELS FROM THE KHRONOS",
+    "GLTF SAMPLE ASSETS.",
+    "DUCK: SCEA, CC BY 4.0.",
+    "MILK TRUCK: CESIUM, CC BY 4.0.",
 ];
