@@ -34,7 +34,8 @@ import android.widget.TextView;
  * the native view afterwards, so it survives whatever the framework does with
  * the content view.
  */
-public class SceneActivity extends NativeActivity implements Runnable {
+public class SceneActivity extends NativeActivity implements Runnable,
+        android.text.TextWatcher, TextView.OnEditorActionListener {
     private static final String[] STEPS = {
         "activity up",
         "library loaded",
@@ -132,13 +133,26 @@ public class SceneActivity extends NativeActivity implements Runnable {
     private EditText titleField;
     private volatile String titleText = "";
     private volatile boolean titleOpen;
+    private volatile String titleInitial = "";
+    // 0 readout, 1 open the title field, 2 close it. The activity is the
+    // Runnable, so there are no anonymous classes anywhere in this file: a
+    // development build of d8 threw inside its dex writer on the second
+    // anonymous class in the file, and the plainest way past a toolchain bug
+    // is not to need the shape it cannot compile.
+    private volatile int pendingAction;
 
     /** Shows the field with the current title in it and raises the keyboard.
      * Called from the native thread; everything view-shaped happens on the UI
      * thread. */
     public void openTitleEditor(final String initial) {
-        handler.post(new Runnable() {
-            public void run() {
+        titleInitial = initial == null ? "" : initial;
+        pendingAction = 1;
+        handler.post(this);
+    }
+
+    private void doOpenTitleEditor() {
+        {
+            {
                 if (titleField == null) {
                     titleField = new EditText(SceneActivity.this);
                     titleField.setSingleLine(true);
@@ -151,22 +165,8 @@ public class SceneActivity extends NativeActivity implements Runnable {
                     titleField.setHint("TITLE");
                     titleField.setBackgroundColor(0xF210141C);
                     titleField.setPadding(px(14), px(10), px(14), px(10));
-                    titleField.addTextChangedListener(new TextWatcher() {
-                        public void beforeTextChanged(CharSequence s, int a, int b, int c) { }
-                        public void onTextChanged(CharSequence s, int a, int b, int c) { }
-                        public void afterTextChanged(Editable e) {
-                            titleText = e.toString();
-                        }
-                    });
-                    titleField.setOnEditorActionListener(new TextView.OnEditorActionListener() {
-                        public boolean onEditorAction(TextView v, int action, android.view.KeyEvent e) {
-                            if (action == EditorInfo.IME_ACTION_DONE) {
-                                closeTitleEditor();
-                                return true;
-                            }
-                            return false;
-                        }
-                    });
+                    titleField.addTextChangedListener(this);
+                    titleField.setOnEditorActionListener(this);
                     FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
                             ViewGroup.LayoutParams.MATCH_PARENT,
                             ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -176,7 +176,7 @@ public class SceneActivity extends NativeActivity implements Runnable {
                     lp.rightMargin = px(16);
                     addContentView(titleField, lp);
                 }
-                titleField.setText(initial == null ? "" : initial);
+                titleField.setText(titleInitial);
                 titleText = titleField.getText().toString();
                 titleField.setSelection(titleField.getText().length());
                 titleField.setVisibility(View.VISIBLE);
@@ -188,7 +188,21 @@ public class SceneActivity extends NativeActivity implements Runnable {
                 }
                 titleOpen = true;
             }
-        });
+        }
+    }
+
+    // TextWatcher
+    public void beforeTextChanged(CharSequence s, int a, int b, int c) { }
+    public void onTextChanged(CharSequence s, int a, int b, int c) { }
+    public void afterTextChanged(Editable e) { titleText = e.toString(); }
+
+    // TextView.OnEditorActionListener: DONE puts the keyboard away.
+    public boolean onEditorAction(TextView v, int action, android.view.KeyEvent e) {
+        if (action == EditorInfo.IME_ACTION_DONE) {
+            closeTitleEditor();
+            return true;
+        }
+        return false;
     }
 
     /** What he has typed so far, or null when the field is not open. Safe to
@@ -200,8 +214,13 @@ public class SceneActivity extends NativeActivity implements Runnable {
     /** Hides the field and the keyboard. The text stays readable until the
      * next open, so the native side can read it after dismissing. */
     public void closeTitleEditor() {
-        handler.post(new Runnable() {
-            public void run() {
+        pendingAction = 2;
+        handler.post(this);
+    }
+
+    private void doCloseTitleEditor() {
+        {
+            {
                 if (titleField != null) {
                     InputMethodManager imm = (InputMethodManager)
                             getSystemService(INPUT_METHOD_SERVICE);
@@ -212,7 +231,7 @@ public class SceneActivity extends NativeActivity implements Runnable {
                 }
                 titleOpen = false;
             }
-        });
+        }
     }
 
     private int versionCode() {
@@ -290,6 +309,16 @@ public class SceneActivity extends NativeActivity implements Runnable {
      * needs no second class at all.
      */
     public void run() {
+        int action = pendingAction;
+        if (action != 0) {
+            pendingAction = 0;
+            if (action == 1) {
+                doOpenTitleEditor();
+            } else {
+                doCloseTitleEditor();
+            }
+            return;
+        }
         String text = pendingReadout;
         if (text != null) {
             pendingReadout = null;
