@@ -570,7 +570,7 @@ vp = proj @ view
 # A knob set under the wrong name silently renders the same picture, which has
 # already cost two round trips. Any environment variable that matches a knob
 # case-insensitively but not exactly is a typo, and it is loud from here.
-_KNOBS = ["OUT", "HINT", "SCENES", "PICKER", "LAND", "NOTE", "OBJ", "PRIM0", "SHAPES", "MOVE", "ANIM",
+_KNOBS = ["OUT", "HINT", "SCENES", "PICKER", "LAND", "NOTE", "OBJ", "PRIM0", "SHAPES", "MOVE", "ANIM", "SHOT", "EASE",
           "SUN_AZ", "SUN_EL", "SUN_WARM", "SEL", "KEY", "POSTSAT", "AO", "MAT", "YAW",
           "PITCH", "DIST", "W", "H"]
 _upper = {k.upper(): k for k in _KNOBS}
@@ -851,15 +851,19 @@ def build_buttons(width, height):
     krow = 12.0 * key_lpx
     key_y = y - krow - gap * 0.8
     row_gap = gap * 0.55
-    _keys = ["SHAPE", "MAT", "DUP", "UNDO", "REDO", "STILL", "KEY A", "KEY B",
-             os.environ.get("MOVE", "MOVE")]
-    for row in range(3):
-        row_y = key_y - (2 - row) * (krow + row_gap)
+    _keys = ["SHAPE", "MAT", "DUP", "UNDO", "REDO", "STILL", "KEY A",
+             os.environ.get("SHOT", "SHOT 3"), os.environ.get("MOVE", "MOVE"),
+             "SHOT -", os.environ.get("EASE", "SMOOTH")]
+
+    for row in range(4):
+        row_y = key_y - (3 - row) * (krow + row_gap)
         out.append({"x": x0, "y": row_y, "w": bar_w, "h": krow, "label": "",
                     "shape": 0.0, "tint": [0.09, 0.11, 0.15, 0.92],
                     "icon": [0.0, 0.0, 0.0, 0.0], "export": False, "bg": 0.0,
                     "lpx": 0.0, "mid": False})
         for i in range(per_row):
+            if row * per_row + i >= len(_keys):
+                continue  # the app draws no key in the last empty slot
             label = _keys[row * per_row + i]
             out.append({"x": x0 + (kw + gap) * i, "y": row_y, "w": kw, "h": krow,
                         "label": label, "shape": 4.0, "tint": [0.20, 0.22, 0.29, 0.98],

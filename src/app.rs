@@ -358,6 +358,10 @@ enum Action {
     /// The selected object's end pose: MOVE, MOVING while it is being set,
     /// MOVES once it has one.
     Move,
+    /// Remove the last shot, so a mistaken add costs one tap.
+    ShotDel,
+    /// Cycle the last shot's ease.
+    EaseNext,
     Shape,
     Material,
     Undo,
@@ -516,12 +520,12 @@ fn objects_ui(w: f32, h: f32) -> ObjectUi {
     }
 }
 
-fn build_buttons(width: f32, height: f32, open: bool, scroll: f32, move_label: &'static str) -> Vec<Button> {
+fn build_buttons(width: f32, height: f32, open: bool, scroll: f32, move_label: &'static str, shot_label: &'static str, ease_label: &'static str) -> Vec<Button> {
     // A wider-than-tall screen gets its own arrangement rather than a squeezed
     // copy of the portrait one: the rail down the left, the keys in one row
     // along the bottom, the chips in a row across the top right.
     if width > height * 1.15 {
-        return build_buttons_landscape(width, height, open, scroll, move_label);
+        return build_buttons_landscape(width, height, open, scroll, move_label, shot_label, ease_label);
     }
     // Big controls with real hit targets: the toolbar is the thing he
     // complained was too small, so it is sized from the screen.
@@ -588,15 +592,21 @@ fn build_buttons(width: f32, height: f32, open: bool, scroll: f32, move_label: &
         (Action::Redo, "REDO"),
         (Action::Still, "STILL"),
         (Action::KeyA, "KEY A"),
-        (Action::KeyB, "KEY B"),
+        (Action::KeyB, shot_label),
         (Action::Move, move_label),
+        (Action::ShotDel, "SHOT -"),
+        (Action::EaseNext, ease_label),
+        (Action::ShotDel, "SHOT -"),
+        (Action::EaseNext, ease_label),
     ];
     // Two rows of four. Eight keys in one row left each label about a third of
     // the width it needed, and a caption nobody can read is decoration: these
     // are the words that explain the control above them, so they get the room.
     // They read left to right then down, the order they were in as one row, so
     // the first key he ever learned is still the first one he meets.
-    // Nine keys: three rows of three, so every label keeps the room it had.
+    // Twelve keys: four rows of three, so every label keeps the room it
+    // had. The count and the ease are on the keys themselves, because the key
+    // word is the state everywhere else in this app.
     let per_row = 3usize;
     let bar_w = total;
     let kw = (bar_w - gap * (per_row as f32 - 1.0)) / per_row as f32;
@@ -609,8 +619,8 @@ fn build_buttons(width: f32, height: f32, open: bool, scroll: f32, move_label: &
     let krow = 12.0 * key_lpx;
     let key_y = y - krow - gap * 0.8;
     let row_gap = gap * 0.55;
-    for row in 0..3usize {
-        let row_y = key_y - (2.0 - row as f32) * (krow + row_gap);
+    for row in 0..4usize {
+        let row_y = key_y - (3.0 - row as f32) * (krow + row_gap);
         // One continuous bar behind each row, so the pair reads as a toolbar
         // and not as eight loose chips.
         out.push(Button {
@@ -780,7 +790,7 @@ fn push_row(out: &mut Vec<Button>, x: f32, y: f32, w: f32, h: f32, action: Actio
     });
 }
 
-fn build_buttons_landscape(width: f32, height: f32, open: bool, scene_scroll: f32, move_label: &'static str) -> Vec<Button> {
+fn build_buttons_landscape(width: f32, height: f32, open: bool, scene_scroll: f32, move_label: &'static str, shot_label: &'static str, ease_label: &'static str) -> Vec<Button> {
     let pad = (width * 0.014).clamp(16.0, 34.0);
     let rail = rail_width(width);
     let gap = 10.0;
@@ -1904,6 +1914,16 @@ fn scene_from_text(text: &str) -> Option<Scene> {
     Some(scene)
 }
 
+/// The word for a shot's ease, so the key and the log say the same thing.
+fn ease_name(e: u8) -> &'static str {
+    match e {
+        1 => "LINEAR",
+        2 => "IN",
+        3 => "OUT",
+        _ => "SMOOTH",
+    }
+}
+
 /// The camera `t` of the way through the clip, flying through the shots in
 /// order. Each segment is the same length, and the ease it uses is the one on
 /// the shot it arrives at, so adding a shot never changes how the shots before
@@ -2737,6 +2757,27 @@ pub fn run(app: AndroidApp) {
                             // What the move key says about the selection: MOVE
                             // when it has no end pose, MOVING while he is
                             // placing one, MOVES once it has one.
+                            // How many shots the clip has, on the key that
+                            // adds one: he can count his shots without
+                            // exporting. The ease key says the last shot's
+                            // ease in the same words the log uses.
+                            let shot_label: &'static str = match scene.file.shots.len() {
+                                0 => "SHOT 0",
+                                1 => "SHOT 1",
+                                2 => "SHOT 2",
+                                3 => "SHOT 3",
+                                4 => "SHOT 4",
+                                5 => "SHOT 5",
+                                6 => "SHOT 6",
+                                7 => "SHOT 7",
+                                8 => "SHOT 8",
+                                _ => "SHOT 9+",
+                            };
+                            let ease_label: &'static str =
+                                match scene.file.shots.last().map(|s| s.ease) {
+                                    None => "EASE",
+                                    Some(e) => ease_name(e),
+                                };
                             let move_label: &'static str = match selected.and_then(|i| scene.cubes.get(i)) {
                                 None => "MOVE",
                                 Some(p) => match (p.anim.is_some(), scene.move_mode) {
@@ -2751,6 +2792,8 @@ pub fn run(app: AndroidApp) {
                                 scene.menu_open,
                                 scene.panel_scroll,
                                 move_label,
+                                shot_label,
+                                ease_label,
                             );
                         }
                     }
@@ -3325,6 +3368,26 @@ pub fn run(app: AndroidApp) {
                                                 }
                                                 _ => trace::line("select an object first"),
                                             },
+                                            Action::ShotDel => {
+                                                if scene.file.shots.len() > 2 {
+                                                    let n = scene.file.shots.len();
+                                                    scene.file.shots.pop();
+                                                    save_scene(&app, &scene);
+                                                    trace::line(&format!("shot {} removed", n));
+                                                } else {
+                                                    trace::line("the clip keeps its first two shots");
+                                                }
+                                            }
+                                            Action::EaseNext => {
+                                                if let Some(last) = scene.file.shots.last_mut() {
+                                                    last.ease = (last.ease + 1) % 4;
+                                                    let name = ease_name(last.ease);
+                                                    save_scene(&app, &scene);
+                                                    trace::line(&format!("shot ease {}", name));
+                                                } else {
+                                                    trace::line("no shot to ease yet");
+                                                }
+                                            }
                                             Action::KeyA => {
                                                 let shot = scene_format::Shot {
                                                     yaw: camera.yaw,
@@ -3349,10 +3412,10 @@ pub fn run(app: AndroidApp) {
                                                     target: camera.target.to_array(),
                                                     ease: 0,
                                                 };
-                                                // Every press adds the shot
-                                                // the camera is looking at
-                                                // now, so a clip can fly
-                                                // through more than two.
+                                                // Each press adds the shot the
+                                                // camera is looking at now, so
+                                                // a mistaken press is one tap of
+                                                // SHOT - away from gone.
                                                 scene.file.shots.push(shot);
                                                 let n = scene.file.shots.len();
                                                 save_scene(&app, &scene);
