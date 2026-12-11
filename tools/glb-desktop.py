@@ -54,6 +54,36 @@ fn main() {
                 g.material.base_color[3], g.material.metallic, g.material.roughness, g.material.normal_scale,
                 g.material.alpha_mode, g.material.alpha_cutoff,
                 if g.material.double_sided { 1 } else { 0 })).unwrap();
+            println!("parts {}", g.parts.len());
+            for (k, part) in g.parts.iter().enumerate() {
+                let mut w: Vec<f32> = Vec::new();
+                for v in part.verts.chunks(8) {
+                    w.extend_from_slice(&v[0..6]);
+                    w.extend_from_slice(&[1.0, 1.0, 1.0]);
+                    w.extend_from_slice(&v[6..8]);
+                }
+                std::fs::write(format!("/tmp/glb_p{}_verts.bin", k), bytemuck_ish(&w)).unwrap();
+                std::fs::write(format!("/tmp/glb_p{}_idx.bin", k), bytemuck_ish_u16(&part.idx)).unwrap();
+                std::fs::write(format!("/tmp/glb_p{}_mat.txt", k), format!("{} {} {} {} {} {} {} {} {} {}",
+                    part.material.base_color[0], part.material.base_color[1],
+                    part.material.base_color[2], part.material.base_color[3],
+                    part.material.metallic, part.material.roughness, part.material.normal_scale,
+                    part.material.alpha_mode, part.material.alpha_cutoff,
+                    if part.material.double_sided { 1 } else { 0 })).unwrap();
+                for (suffix, data) in [("image", &part.image), ("normal", &part.normal), ("mr", &part.mr)] {
+                    let path = format!("/tmp/glb_p{}_{}.png", k, suffix);
+                    match data {
+                        Some((bytes, _mime)) => { std::fs::write(&path, bytes).unwrap(); }
+                        None => { let _ = std::fs::remove_file(&path); }
+                    }
+                }
+            }
+            for (k, part) in g.parts.iter().enumerate() {
+                println!("  part {} verts {} tris {} metallic {:.2} roughness {:.2} alpha {} colour {:?}",
+                    k, part.verts.len() / 8, part.idx.len() / 3,
+                    part.material.metallic, part.material.roughness,
+                    part.material.alpha_mode, part.material.base_color);
+            }
             println!("verts {} tris {} uv u[{:.3},{:.3}] v[{:.3},{:.3}]",
                 g.verts_count(), g.tris(), uv.0, uv.1, uv.2, uv.3);
             match &g.image {

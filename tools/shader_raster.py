@@ -14,6 +14,8 @@ import numpy as np
 from PIL import Image
 
 ROOT = Path(__file__).resolve().parent.parent
+import os as _os
+PART = _os.environ.get('PART')   # set to render one primitive of a file
 SRC = (ROOT / 'src/gfx.rs').read_text()
 FS = re.search(r'const SCENE_FS: &str = r#"(.*?)"#;', SRC, re.S).group(1)
 
@@ -89,7 +91,7 @@ FLAT_FILL_POW = need(r'pow\(max\(dot\(n, hf\), 0\.0\), ([\d\.]+)\)', 'fill highl
 FLAT_FILL_SCALE = need(r'pow\(max\(dot\(n, hf\), 0\.0\), [\d\.]+\) \* ([\d\.]+) \* ndf;', 'fill highlight scale')
 
 # ---- uniforms this frame uses (the app's defaults) ------------------------
-_mat = [float(x) for x in open('/tmp/glb_mat.txt').read().split()]
+_mat = [float(x) for x in open('/tmp/glb_p%s_mat.txt' % PART if PART else '/tmp/glb_mat.txt').read().split()]
 U_BASE = np.array(_mat[0:3])      # baseColorFactor rgb, straight from the file
 U_ROUGH = _mat[5]                 # roughnessFactor
 U_METAL = _mat[4]                 # metallicFactor
@@ -108,6 +110,34 @@ model, out_path = sys.argv[1], sys.argv[2]
 
 # ---- geometry and texture, from the app's own reader ----------------------
 ROW = model == '--row'
+if PART is not None:
+    _mat = [float(x) for x in open('/tmp/glb_p%s_mat.txt' % PART).read().split()]
+    verts = np.fromfile('/tmp/glb_p%s_verts.bin' % PART, np.float32).reshape(-1, 11).astype(np.float64)
+    idx = np.fromfile('/tmp/glb_p%s_idx.bin' % PART, np.uint16).reshape(-1, 3)
+    _ip = Path('/tmp/glb_p%s_image.png' % PART)
+    _rp = Path('/tmp/glb_p%s_normal.png' % PART)
+    _mp = Path('/tmp/glb_p%s_mr.png' % PART)
+    if _ip.exists():
+        _rgba0 = np.asarray(Image.open(_ip).convert('RGBA'), dtype=np.float64) / 255.0
+        _rgba0[..., :3] = np.where(_rgba0[..., :3] <= 0.04045, _rgba0[..., :3] / 12.92,
+                                   ((_rgba0[..., :3] + 0.055) / 1.055) ** 2.4)
+        tex = _rgba0[..., :3]
+        tex_a = _rgba0[..., 3]
+    else:
+        tex = np.ones((2, 2, 3))
+        tex_a = np.ones((2, 2))
+    if _rp.exists():
+        nmap = np.asarray(Image.open(_rp).convert('RGB'), dtype=np.float64) / 255.0
+        NMH, NMW = nmap.shape[:2]
+    else:
+        nmap, NMH, NMW = None, 1, 1
+    if _mp.exists():
+        mrmap = np.asarray(Image.open(_mp).convert('RGB'), dtype=np.float64) / 255.0
+        MRH, MRW = mrmap.shape[:2]
+    else:
+        mrmap, MRH, MRW = None, 1, 1
+    TH, TW = tex.shape[:2]
+    ROW = False
 
 
 def sphere(cx, cy, cz, r, mat, lat=48, lon=96):
@@ -127,7 +157,7 @@ def sphere(cx, cy, cz, r, mat, lat=48, lon=96):
     return verts, idx
 
 
-if ROW:
+if ROW and PART is None:
     # Three spheres, one material each, so the environment has to show itself:
     # a mirror, a brushed metal, and a matte dielectric.
     ROW_MATERIALS = [
@@ -144,7 +174,7 @@ if ROW:
     verts = np.array(all_v, np.float64).reshape(-1, 11)
     idx = np.array(all_i, np.uint16).reshape(-1, 3)
     tex = np.ones((2, 2, 3))
-else:
+elif PART is None:
     run = subprocess.run([sys.executable, str(ROOT / 'tools/glb-desktop.py'), model],
                      capture_output=True, text=True)
     print(run.stdout.strip())
@@ -385,6 +415,22 @@ img = np.empty((H, W, 3), np.uint8)
 img[:, :] = (srgb(np.array([0.055, 0.060, 0.070])) * 255).round()
 img[covered] = (srgb(c) * 255).round().astype(np.uint8)
 Image.fromarray(img).save(out_path)
+if PART is not None:
+    np.save('/tmp/part_%s_rgba.npy' % PART, img)
+    np.save('/tmp/part_%s_depth.npy' % PART, depth)
+    a = np.zeros((H, W))
+    _has_img = Path('/tmp/glb_p%s_image.png' % PART).exists()
+    if covered.any() and _has_img:
+        ii = np.where(covered)
+        cu = tuv[covered][:, 0] % 1.0
+        cv = tuv[covered][:, 1] % 1.0
+        ai = np.clip((cu * TW).astype(int), 0, TW - 1)
+        aj = np.clip(((1.0 - cv) * TH).astype(int), 0, TH - 1)
+        a[ii[0], ii[1]] = tex_a[aj, ai]
+    elif covered.any():
+        # No image: the opacity is the material's base colour alpha.
+        a[covered] = _mat[3]
+    np.save('/tmp/part_%s_alpha.npy' % PART, a)
 print('wrote %s %dx%d covered %.2f%% mean rgb %s' % (
     out_path, W, H, 100.0 * covered.mean(),
     np.round(img[covered].mean(0), 1) if covered.any() else 'none'))

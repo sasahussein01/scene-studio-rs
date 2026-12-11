@@ -23,6 +23,19 @@ pub struct Glb {
     pub mr: Option<(Vec<u8>, String)>,
     /// What the material says about how the surface behaves.
     pub material: Material,
+    /// Every primitive of every mesh in the file, each with its own material.
+    pub parts: Vec<Part>,
+}
+
+/// One drawable piece of a file, with the material and maps it names.
+#[derive(Clone)]
+pub struct Part {
+    pub verts: Vec<f32>,
+    pub idx: Vec<u16>,
+    pub image: Option<(Vec<u8>, String)>,
+    pub normal: Option<(Vec<u8>, String)>,
+    pub mr: Option<(Vec<u8>, String)>,
+    pub material: Material,
 }
 
 /// The metallic-roughness values a glTF material carries. The defaults are the
@@ -362,29 +375,60 @@ pub fn parse(bytes: &[u8]) -> Result<Glb, String> {
         return Err("no binary chunk".into());
     }
 
-    let prim = json
-        .get("meshes")
-        .and_then(|m| m.at(0))
-        .and_then(|m| m.get("primitives"))
-        .and_then(|p| p.at(0))
-        .ok_or("no mesh")?;
+    let mut parts: Vec<Part> = Vec::new();
+    let mut total_tris = 0usize;
+    if let Some(meshes) = json.get("meshes") {
+        let mut mi = 0;
+        while let Some(mesh) = meshes.at(mi) {
+            if let Some(prims) = mesh.get("primitives") {
+                let mut pi = 0;
+                while let Some(prim) = prims.at(pi) {
+                    let part = read_prim(&json, bin, prim)?;
+                    total_tris += part.idx.len() / 3;
+                    if total_tris > MAX_TRIS {
+                        return Err(format!("{} triangles is over the limit", total_tris));
+                    }
+                    parts.push(part);
+                    pi += 1;
+                }
+            }
+            mi += 1;
+        }
+    }
+    if parts.is_empty() {
+        return Err("no mesh".into());
+    }
+    let first = parts[0].clone();
+    Ok(Glb {
+        verts: first.verts,
+        idx: first.idx,
+        image: first.image,
+        normal: first.normal,
+        mr: first.mr,
+        material: first.material,
+        parts,
+    })
+}
+
+/// One drawable piece of a file: a primitive with its own material and maps.
+fn read_prim(json: &Json, bin: &[u8], prim: &Json) -> Result<Part, String> {
     let attr = prim.get("attributes").ok_or("primitive without attributes")?;
     let pos_i = attr.get("POSITION").and_then(|v| v.int()).ok_or("no POSITION")?;
-    let (pos, count) = floats(&json, bin, pos_i, 3)?;
+    let (pos, count) = floats(json, bin, pos_i, 3)?;
     if count > MAX_POSITIONS {
         return Err(format!("{} positions is over the limit", count));
     }
     let nrm = match attr.get("NORMAL").and_then(|v| v.int()) {
-        Some(i) => floats(&json, bin, i, 3)?.0,
+        Some(i) => floats(json, bin, i, 3)?.0,
         None => vec![0.0; count * 3],
     };
     let uv = match attr.get("TEXCOORD_0").and_then(|v| v.int()) {
-        Some(i) => floats(&json, bin, i, 2)?.0,
+        Some(i) => floats(json, bin, i, 2)?.0,
         None => vec![0.0; count * 2],
     };
     let idx: Vec<u16> = match prim.get("indices").and_then(|v| v.int()) {
         Some(i) => {
-            let (v, _) = floats(&json, bin, i, 1)?;
+            let (v, _) = floats(json, bin, i, 1)?;
             v.iter().map(|f| *f as u16).collect()
         }
         None => (0..count as u16).collect(),
@@ -420,13 +464,13 @@ pub fn parse(bytes: &[u8]) -> Result<Glb, String> {
             }
         }
         image = image_of(
-            &json,
+            json,
             bin,
             mat.get("pbrMetallicRoughness")
                 .and_then(|p| p.get("baseColorTexture")),
         )?;
         mr = image_of(
-            &json,
+            json,
             bin,
             mat.get("pbrMetallicRoughness")
                 .and_then(|p| p.get("metallicRoughnessTexture")),
@@ -444,7 +488,7 @@ pub fn parse(bytes: &[u8]) -> Result<Glb, String> {
             .map(|v| matches!(v, Json::Bool(true)))
             .unwrap_or(false);
         if let Some(nt) = mat.get("normalTexture") {
-            normal = image_of(&json, bin, Some(nt))?;
+            normal = image_of(json, bin, Some(nt))?;
             if let Some(sc) = nt.get("scale").and_then(|v| v.num()) {
                 material.normal_scale = sc as f32;
             }
@@ -457,7 +501,7 @@ pub fn parse(bytes: &[u8]) -> Result<Glb, String> {
         verts.extend_from_slice(&[nrm[i * 3], nrm[i * 3 + 1], nrm[i * 3 + 2]]);
         verts.extend_from_slice(&[uv[i * 2], uv[i * 2 + 1]]);
     }
-    Ok(Glb {
+    Ok(Part {
         verts,
         idx,
         image,
@@ -466,6 +510,7 @@ pub fn parse(bytes: &[u8]) -> Result<Glb, String> {
         material,
     })
 }
+
 
 impl Json {
     /// The numbers of an array, if this is one and every entry is a number.
