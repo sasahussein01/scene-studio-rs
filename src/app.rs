@@ -412,6 +412,8 @@ enum Action {
     Demo,
     /// The title: opens the phone's keyboard on a real text field.
     Title,
+    /// Where the title sits: bottom, middle or top.
+    TitlePlace,
     /// Opens and closes the control panel.
     Menu,
     /// Not a target: a bar or a divider behind the buttons.
@@ -1023,6 +1025,7 @@ fn build_buttons_landscape(width: f32, height: f32, open: bool, scene_scroll: f3
         (Action::Aspect, "FRAME"),
         (Action::Length, "LENGTH"),
         (Action::Title, "TITLE"),
+        (Action::TitlePlace, "PLACE"),
     ];
     let file_rows = [(Action::Scenes, "SCENES"), (Action::Objects, "MODELS")];
     // The scroll distance is computed from PANEL_ROWS, so a row that is not
@@ -1058,7 +1061,7 @@ fn build_buttons_landscape(width: f32, height: f32, open: bool, scene_scroll: f3
         }
         *ry += h + row_gap;
     };
-    emit(&mut out, Some("SCENE"), None, &mut ry);
+    emit(&mut out, Some("OBJECT"), None, &mut ry);
     for r in scene_rows {
         emit(&mut out, None, Some(r), &mut ry);
     }
@@ -1416,7 +1419,7 @@ fn panel_view(w: f32, h: f32) -> (f32, f32) {
 /// the row count was a stale 12, the rows added after it could not be scrolled
 /// to at all and simply never appeared.
 const PANEL_SECTIONS: f32 = 3.0;
-const PANEL_ROWS: f32 = 17.0;
+const PANEL_ROWS: f32 = 18.0;
 
 fn panel_content_h(w: f32, h: f32) -> f32 {
     panel_sect_h(w, h) * PANEL_SECTIONS + (panel_row_h(w, h) + 3.0) * PANEL_ROWS + 6.0
@@ -2194,6 +2197,15 @@ fn quality_name(q: u8) -> &'static str {
         1 => "MEDIUM",
         2 => "SMALL",
         _ => "HIGH",
+    }
+}
+
+/// Where a title sits, in the words the log and the sheet use.
+fn place_name(place: u8) -> &'static str {
+    match place {
+        1 => "MIDDLE",
+        2 => "TOP",
+        _ => "BOTTOM",
     }
 }
 
@@ -3833,6 +3845,44 @@ pub fn run(app: AndroidApp) {
                                                     scene.file.export_seconds
                                                 ));
                                             }
+                                            Action::TitlePlace => {
+                                                // Bottom, middle, top. The
+                                                // place is stored on the title
+                                                // line, so a scene keeps the
+                                                // place it was saved with.
+                                                let next = match scene.file.title.as_ref() {
+                                                    None => 0,
+                                                    Some(t) => (t.place + 1) % 3,
+                                                };
+                                                match scene.file.title.as_mut() {
+                                                    None => {
+                                                        scene.file.title =
+                                                            Some(scene_format::Title {
+                                                                text: String::new(),
+                                                                place: next,
+                                                            });
+                                                    }
+                                                    Some(t) => t.place = next,
+                                                }
+                                                if scene
+                                                    .file
+                                                    .title
+                                                    .as_ref()
+                                                    .map(|t| t.text.trim().is_empty())
+                                                    .unwrap_or(false)
+                                                {
+                                                    // A place with no words is
+                                                    // not a title.
+                                                    scene.file.title = None;
+                                                    trace::line("no title to place");
+                                                } else {
+                                                    save_scene(&app, &scene);
+                                                    trace::line(&format!(
+                                                        "title place {}",
+                                                        place_name(next)
+                                                    ));
+                                                }
+                                            }
                                             Action::Title => {
                                                 // The phone's own keyboard, on
                                                 // a real field: what he types
@@ -4652,6 +4702,7 @@ pub fn run(app: AndroidApp) {
                                     );
                                 }
                                 if b.action == Action::Aspect
+                                    || b.action == Action::TitlePlace
                                     || b.action == Action::Length
                                     || b.action == Action::Quality
                                     || b.action == Action::Backdrop
@@ -4674,6 +4725,10 @@ pub fn run(app: AndroidApp) {
                                                 "CLEAN".to_string()
                                             }
                                         }
+                                        Action::TitlePlace => place_name(
+                                            scene.file.title.as_ref().map(|t| t.place).unwrap_or(0),
+                                        )
+                                        .to_string(),
                                         _ => format!("{}s", scene.file.export_seconds),
                                     };
                                     let vw = crate::font::width(&value, lpx);

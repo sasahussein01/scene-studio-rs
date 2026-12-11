@@ -28,3 +28,19 @@ Locally, for a compile check only:
 ```
 cargo check --target aarch64-linux-android
 ```
+
+## The Java in this project
+
+The APK is a `NativeActivity` plus a native library, and the only Java is the
+small amount that has to be Java: the startup panel, the export service and the
+title field. Write it plainly.
+
+- **No anonymous classes and no lambdas.** The dexer this project builds with
+  (`d8` from build-tools 34) dies inside its own writer with a
+  `NullPointerException` naming the class, instead of telling you it cannot
+  compile the shape. `SceneActivity` implements its listeners itself for this
+  reason.
+- **`d8` gets `--min-api 24`**, the level the app supports. Without it the
+  toolchain desugars for API 1 and the same crash can follow.
+- The native side never touches a view: it calls a method on the activity and
+  reads a copy, as `src/title_editor.rs` does.

@@ -91,6 +91,11 @@ jobs:
           javac -source 8 -target 8 -nowarn -classpath "$JAR" -d javaout \
             android/ExportService.java android/HomeActivity.java \
             android/NewProjectMarker.java android/SceneActivity.java
+          # This toolchain cannot take anonymous classes or lambdas: d8 dies
+          # inside its dex writer with a NullPointerException on the class,
+          # instead of telling you. Keep the Java plain - the activity itself
+          # implements its listeners - and pass --min-api 24 so it desugars for
+          # the level the app supports.
           "$BT/d8" --release --min-api 24 --lib "$JAR" --output out/dex $(find javaout -name '*.class')
           ls -l out/dex/classes.dex
 

@@ -25,7 +25,9 @@ enum ExportState { Idle, Running(Job), Finished(()) }
 // The parts of the scene the UI reads. The app keeps everything saved in a
 // SceneFile; the harness only needs the fields the buttons look at.
 #[derive(Default)]
-struct SceneFile { sun_el:f32, sun_az:f32, sun_warm:f32, export_aspect:u8, export_seconds:i32, export_quality:u8, backdrop:u8, floor_grid:bool, shots:Vec<()>, title:Option<()> }
+struct SceneFile { sun_el:f32, sun_az:f32, sun_warm:f32, export_aspect:u8, export_seconds:i32, export_quality:u8, backdrop:u8, floor_grid:bool, shots:Vec<()>, title:Option<Title> }
+#[derive(Default)]
+struct Title { text:String, place:u8 }
 struct Scene{ file: SceneFile, menu_open:bool, panel_scroll:f32, playing:bool }
 mod demo { pub const CREDITS: [&str; 0] = []; }
 '''
@@ -179,6 +181,7 @@ source= (stub+f'#[path="{root}/src/font.rs"] mod font;\n#[path="{root}/src/ui_fo
         +cut('fn preview_box(', '/// The camera `t` of the way through the clip')
         +cut('fn dial_centre(', 'fn hit(')
         +cut('fn hit(', 'fn take_new_project(')
+        +cut('fn place_name(', 'fn aspect_name(')
         +cut('fn aspect_name(', '\n}',s.index('fn aspect_name('))+'\n}\n'
         +cut('fn quality_name(', '\n}',s.index('fn quality_name('))+'\n}\n'
         +cut('fn backdrop_name(', '\n}',s.index('fn backdrop_name('))+'\n}\n'
