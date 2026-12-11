@@ -22,7 +22,7 @@ use std::time::{Duration, Instant};
 struct Job;
 impl Job { fn progress(&self) -> f32 { 0.0 } }
 enum ExportState { Idle, Running(Job), Finished(()) }
-struct Scene{ sun_el:f32, sun_az:f32, sun_warm:f32, export_aspect:u8, export_seconds:i32, menu_open:bool }
+struct Scene{ sun_el:f32, sun_az:f32, sun_warm:f32, export_aspect:u8, export_seconds:i32, menu_open:bool, panel_scroll:f32 }
 '''
 head='''
 fn main() {
@@ -30,18 +30,18 @@ fn main() {
     let w:f32 = args[1].parse().unwrap();
     let h:f32 = args[2].parse().unwrap();
     let open = std::env::args().nth(6).map(|v| v == "1").unwrap_or(true);
-    let scene = Scene { sun_az:args[3].parse().unwrap(), sun_el:args[4].parse().unwrap(), sun_warm:args[5].parse().unwrap(), export_aspect:0, export_seconds:10, menu_open:open };
+    let scene = Scene { sun_az:args[3].parse().unwrap(), sun_el:args[4].parse().unwrap(), sun_warm:args[5].parse().unwrap(), export_aspect:0, export_seconds:10, menu_open:open, panel_scroll:0.0 };
     let export_state=ExportState::Idle;
     let note: Option<(Instant, String)> = None;
     let dw = w as i32;
     let dh = h as i32;
-    let buttons = if w > h * 1.15 { build_buttons_landscape(w,h,open) } else { build_buttons(w,h,open) };
+    let buttons = if w > h * 1.15 { build_buttons_landscape(w,h,open,0.0) } else { build_buttons(w,h,open,0.0) };
     let hit_buttons:Vec<_>=buttons.iter().filter(|b| b.action!=Action::None).collect();
     if w > h * 1.15 {
         // Shut: the bar, the three-dot key, the four rail keys, export. Every
         // one of them is in the bar, the rail or the foot, so nothing of the
         // chrome covers the scene.
-        let closed = build_buttons_landscape(w,h,false);
+        let closed = build_buttons_landscape(w,h,false,0.0);
         let chit:Vec<_>=closed.iter().filter(|b| b.action!=Action::None).collect();
         assert_eq!(chit.len(),6,"closed chrome has {} targets @ {}x{}",chit.len(),w,h);
         let rail = rail_width(w);
@@ -51,7 +51,7 @@ fn main() {
                     "a key sits over the scene while the panel is shut @ {}x{}",w,h);
         }
         if open {
-            assert_eq!(hit_buttons.len(),19,"open chrome has {} targets @ {}x{}",hit_buttons.len(),w,h);
+            assert!(hit_buttons.len()>=7 && hit_buttons.len()<=19,"open chrome has {} targets @ {}x{}",hit_buttons.len(),w,h);
         }
     } else {
         assert_eq!(hit_buttons.len(),17);
@@ -63,6 +63,37 @@ fn main() {
         for b in hit_buttons.iter().filter(|b| b.x >= px - 0.01 && b.y >= py - 0.01) {
             assert!(b.x>=px-0.01 && b.x+b.w<=px+pw+0.01 && b.y>=py-0.01 && b.y+b.h<=py+ph+0.01,
                     "{} leaves the panel @ {}x{}",b.label,w,h);
+        }
+    }
+    if open && w > h * 1.15 {
+        // A row's text has to fit inside the row, height as well as width:
+        // the width check alone passed a sheet whose labels ran into the row
+        // below them.
+        for b in hit_buttons.iter().filter(|b| b.icon[3] <= 0.0 && !b.label.is_empty()) {
+            let lpx = if b.lpx > 0.0 { b.lpx } else { (b.h * 0.024).clamp(2.2, 6.0) };
+            assert!(lpx * 5.5 <= b.h * 0.92,
+                    "{} text is taller than its row @ {}x{}", b.label, w, h);
+        }
+        // Scrolling: at the top of the sheet a row that would sit below the
+        // window is not built at all, and scrolled to the end the ones above
+        // it are gone. Nothing built may sit outside the window.
+        let (vt, vb) = panel_view(w, h);
+        let top_rows: Vec<Action> = build_buttons_landscape(w,h,true,0.0)
+            .into_iter().filter(|b| b.action!=Action::None).map(|b| b.action).collect();
+        let end_rows: Vec<Action> = build_buttons_landscape(w,h,true,panel_max_scroll(w,h))
+            .into_iter().filter(|b| b.action!=Action::None).map(|b| b.action).collect();
+        if panel_max_scroll(w,h) > 0.0 {
+            assert!(top_rows.len() < 19, "scrolling built every row at once @ {}x{}", w, h);
+            assert!(end_rows.len() < 19, "scrolling built every row at once @ {}x{}", w, h);
+            assert!(top_rows != end_rows, "scrolling changed nothing @ {}x{}", w, h);
+        }
+        let is_row = |a: Action| matches!(a, Action::Shape | Action::Material | Action::Dup
+            | Action::Undo | Action::Redo | Action::Still | Action::KeyA | Action::KeyB
+            | Action::Aspect | Action::Length | Action::Scenes | Action::Objects);
+        for b in build_buttons_landscape(w,h,true,panel_max_scroll(w,h)*0.5).iter()
+            .filter(|b| is_row(b.action)) {
+            assert!(b.y >= vt - 0.01 && b.y + b.h <= vb + 0.01,
+                    "{} is outside the row window @ {}x{}", b.label, w, h);
         }
     }
     for (i,b) in hit_buttons.iter().enumerate() {
@@ -118,4 +149,4 @@ if __name__=='__main__':
             for state in ('1','0'):
                 subprocess.run([str(exe),str(w),str(h),'-0.78','0.67','0.35',state],stdout=subprocess.PIPE,check=True)
                 subprocess.run([str(exe),str(w),str(h),'-0.78','0.67','0.35',state],stdout=subprocess.DEVNULL,check=True)
-            print(f'{w}x{h}: open panel 19 targets, shut chrome 6 targets, none over the scene when shut, no overlap, labels fit')
+            print(f'{w}x{h}: open panel: built rows inside the window, shut chrome 6 targets, none over the scene when shut, no overlap, labels fit')

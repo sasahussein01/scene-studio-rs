@@ -112,6 +112,8 @@ struct Scene {
     /// Whether the control panel is open. Closed is the resting state: the
     /// scene gets the whole viewport.
     menu_open: bool,
+    /// How far the panel's rows are scrolled, in pixels.
+    panel_scroll: f32,
 }
 
 impl Scene {
@@ -127,6 +129,7 @@ impl Scene {
             key_a: None,
             key_b: None,
             menu_open: false,
+            panel_scroll: 0.0,
         }
     }
 
@@ -364,12 +367,12 @@ fn objects_ui(w: f32, h: f32) -> ObjectUi {
     }
 }
 
-fn build_buttons(width: f32, height: f32, open: bool) -> Vec<Button> {
+fn build_buttons(width: f32, height: f32, open: bool, scroll: f32) -> Vec<Button> {
     // A wider-than-tall screen gets its own arrangement rather than a squeezed
     // copy of the portrait one: the rail down the left, the keys in one row
     // along the bottom, the chips in a row across the top right.
     if width > height * 1.15 {
-        return build_buttons_landscape(width, height, open);
+        return build_buttons_landscape(width, height, open, scroll);
     }
     // Big controls with real hit targets: the toolbar is the thing he
     // complained was too small, so it is sized from the screen.
@@ -596,7 +599,7 @@ fn push_row(out: &mut Vec<Button>, x: f32, y: f32, w: f32, h: f32, action: Actio
     });
 }
 
-fn build_buttons_landscape(width: f32, height: f32, open: bool) -> Vec<Button> {
+fn build_buttons_landscape(width: f32, height: f32, open: bool, scene_scroll: f32) -> Vec<Button> {
     let pad = (width * 0.014).clamp(16.0, 34.0);
     let rail = rail_width(width);
     let gap = 10.0;
@@ -735,79 +738,40 @@ fn build_buttons_landscape(width: f32, height: f32, open: bool) -> Vec<Button> {
     ];
     let file_rows = [(Action::Scenes, "SCENES"), (Action::Objects, "MODELS")];
 
-    if panel_compact(width, height) {
-        // Two columns: the scene on the left, the frame and the files on the
-        // right. Same rows, same height, half the run of them.
-        let gap = inner * 0.8;
-        let col = (full - gap) * 0.5;
-        let mut ly = y;
-        push_section(&mut out, px + inner, ly, col, sect, "SCENE");
-        let mut ry = y;
-        push_section(&mut out, px + inner + col + gap, ry, col, sect, "FRAME");
-        ly += sect;
-        ry += sect;
-        for (action, label) in scene_rows {
-            push_row(&mut out, px + inner, ly, col, row_h, action, label);
-            ly += row_h + row_gap;
+    // The rows run at their own height and scroll inside the window. Only what
+    // is wholly inside the window is built at all, so nothing outside it is
+    // drawn and nothing outside it can be tapped.
+    let (view_top, view_bottom) = panel_view(width, height);
+    let scroll = scene_scroll.clamp(0.0, panel_max_scroll(width, height));
+    let mut ry = view_top - scroll;
+    let emit = |out: &mut Vec<Button>,
+                heading: Option<&'static str>,
+                row: Option<(Action, &'static str)>,
+                ry: &mut f32| {
+        let h = if heading.is_some() { sect } else { row_h };
+        let inside = *ry >= view_top - 0.01 && *ry + h <= view_bottom + 0.01;
+        if let Some(name) = heading {
+            if inside {
+                push_section(out, px + inner, *ry, full, sect, name);
+            }
+        } else if let Some((action, label)) = row {
+            if inside {
+                push_row(out, px + inner, *ry, full, row_h, action, label);
+            }
         }
-        for (action, label) in frame_rows {
-            push_row(&mut out, px + inner + col + gap, ry, col, row_h, action, label);
-            ry += row_h + row_gap;
-        }
-        push_section(&mut out, px + inner + col + gap, ry, col, sect, "FILES");
-        ry += sect;
-        for (action, label) in file_rows {
-            push_row(&mut out, px + inner + col + gap, ry, col, row_h, action, label);
-            ry += row_h + row_gap;
-        }
-        return out;
+        *ry += h + row_gap;
+    };
+    emit(&mut out, Some("SCENE"), None, &mut ry);
+    for r in scene_rows {
+        emit(&mut out, None, Some(r), &mut ry);
     }
-
-    push_section(&mut out, px + inner, y, full, sect, "SCENE");
-    y += sect;
-    for (action, label) in scene_rows {
-        push_row(&mut out, px + inner, y, full, row_h, action, label);
-        y += row_h + row_gap;
+    emit(&mut out, Some("FRAME"), None, &mut ry);
+    for r in frame_rows {
+        emit(&mut out, None, Some(r), &mut ry);
     }
-    out.push(Button {
-        x: px + inner,
-        y: y - row_gap * 0.5,
-        w: full,
-        h: 1.0,
-        action: Action::None,
-        label: "",
-        shape: 7.0,
-        tint: [0.20, 0.21, 0.24, 0.85],
-        icon: [0.0; 4],
-        bg: 6.0,
-        lpx: 0.0,
-        mid: false,
-    });
-    push_section(&mut out, px + inner, y, full, sect, "FRAME");
-    y += sect;
-    for (action, label) in frame_rows {
-        push_row(&mut out, px + inner, y, full, row_h, action, label);
-        y += row_h + row_gap;
-    }
-    out.push(Button {
-        x: px + inner,
-        y: y - row_gap * 0.5,
-        w: full,
-        h: 1.0,
-        action: Action::None,
-        label: "",
-        shape: 7.0,
-        tint: [0.20, 0.21, 0.24, 0.85],
-        icon: [0.0; 4],
-        bg: 6.0,
-        lpx: 0.0,
-        mid: false,
-    });
-    push_section(&mut out, px + inner, y, full, sect, "FILES");
-    y += sect;
-    for (action, label) in file_rows {
-        push_row(&mut out, px + inner, y, full, row_h, action, label);
-        y += row_h + row_gap;
+    emit(&mut out, Some("FILES"), None, &mut ry);
+    for r in file_rows {
+        emit(&mut out, None, Some(r), &mut ry);
     }
 
     out
@@ -1058,20 +1022,33 @@ fn panel_compact(w: f32, h: f32) -> bool {
     panel_rect(w, h).3 < 520.0
 }
 
-/// One row height, worked out from what is left after the header, the
-/// headings, the light block and the hairlines, so the rows always end inside
-/// the sheet.
+/// A row's own height: a finger's worth whatever the sheet's height, because
+/// the sheet scrolls rather than squeezing the rows flat.
 fn panel_row_h(w: f32, h: f32) -> f32 {
-    let (_, _, _, ph) = panel_rect(w, h);
-    let compact = panel_compact(w, h);
-    let (sections, rows) = if compact { (3.0, 6.0) } else { (4.0, 12.0) };
-    let used = panel_inner(w, h) * 3.0
+    (panel_rect(w, h).3 * 0.055).clamp(28.0, 44.0)
+}
+
+/// The window the rows scroll inside: from under the light block to the
+/// sheet's bottom padding.
+fn panel_view(w: f32, h: f32) -> (f32, f32) {
+    let (_, py, _, ph) = panel_rect(w, h);
+    let top = py + panel_inner(w, h)
         + panel_head_h(w, h)
         + panel_inner(w, h) * 0.5
-        + panel_sect_h(w, h) * sections
-        + panel_light_h(w, h)
-        + 6.0;
-    ((ph - used).max(12.0) - rows * 3.0) / rows
+        + panel_sect_h(w, h)
+        + panel_light_h(w, h);
+    (top, py + ph - panel_inner(w, h))
+}
+
+/// Everything the rows need: three headings, twelve rows, two hairlines.
+fn panel_content_h(w: f32, h: f32) -> f32 {
+    panel_sect_h(w, h) * 3.0 + (panel_row_h(w, h) + 3.0) * 12.0 + 6.0
+}
+
+/// How far the rows can travel before the last one reaches the window's foot.
+fn panel_max_scroll(w: f32, h: f32) -> f32 {
+    let (top, bottom) = panel_view(w, h);
+    (panel_content_h(w, h) - (bottom - top)).max(0.0)
 }
 
 /// The three-dot key in the title bar's right end: a real target, not a dot.
@@ -2039,6 +2016,7 @@ pub fn run(app: AndroidApp) {
     let mut still_wanted = false;
     let mut note: Option<(Instant, String)> = None;
     let mut dial_drag = false;
+    let mut panel_drag = false;
     let mut warm_drag = false;
     // The scene list and the object picker: whether they are up.
     let mut scenes_open = false;
@@ -2211,7 +2189,12 @@ pub fn run(app: AndroidApp) {
                                         Some(Instant::now() + Duration::from_millis(PROBE_MILLIS));
                                 }
                             }
-                            buttons = build_buttons(w as f32, h as f32, scene.menu_open);
+                            buttons = build_buttons(
+                                w as f32,
+                                h as f32,
+                                scene.menu_open,
+                                scene.panel_scroll,
+                            );
                         }
                     }
                     None => {
@@ -2380,6 +2363,15 @@ pub fn run(app: AndroidApp) {
                                     && in_dial(sw, sh, last_touch.0, last_touch.1);
                                 warm_drag = sw > 0.0
                                     && in_warm(sw, sh, last_touch.0, last_touch.1);
+                                // A finger on the sheet scrolls its rows; it
+                                // does not orbit the scene underneath.
+                                panel_drag = scene.menu_open && {
+                                    let (px, py, pw, ph) = panel_rect(sw, sh);
+                                    last_touch.0 >= px
+                                        && last_touch.0 <= px + pw
+                                        && last_touch.1 >= py
+                                        && last_touch.1 <= py + ph
+                                };
                                 active_button = if dial_drag || warm_drag {
                                     None
                                 } else {
@@ -2420,7 +2412,8 @@ pub fn run(app: AndroidApp) {
                                 dragging = active_button.is_none()
                                     && grab.is_none()
                                     && !dial_drag
-                                    && !warm_drag;
+                                    && !warm_drag
+                                    && !panel_drag;
                             }
                             pinch_distance = None;
                         }
@@ -2440,6 +2433,18 @@ pub fn run(app: AndroidApp) {
                                         ((p.x() - wx) / ww.max(1.0)).clamp(0.0, 1.0);
                                 }
                                 tap_moved += 40.0;
+                            } else if panel_drag && m.pointer_count() > 0 {
+                                let p = m.pointer_at_index(0);
+                                let dy = p.y() - last_touch.1;
+                                if let Some(r) = renderer.as_ref() {
+                                    let (dw, dh) = r.dims();
+                                    scene.panel_scroll = (scene.panel_scroll - dy).clamp(
+                                        0.0,
+                                        panel_max_scroll(dw as f32, dh as f32),
+                                    );
+                                }
+                                tap_moved += dy.abs();
+                                last_touch = (p.x(), p.y());
                             } else if dial_drag && m.pointer_count() > 0 {
                                 let p = m.pointer_at_index(0);
                                 if let Some(r) = renderer.as_ref() {
@@ -2831,6 +2836,7 @@ pub fn run(app: AndroidApp) {
                                 trace::line("primitive moved");
                             }
                             dial_drag = false;
+                            panel_drag = false;
                             grab = None;
                             obj_pinch = None;
                             grab_dirty = false;
@@ -3118,6 +3124,37 @@ pub fn run(app: AndroidApp) {
                                 7.0,
                                 [0.055, 0.060, 0.072, 0.985],
                             );
+                            // A track and a thumb down the sheet's right
+                            // edge, so it is visible that the rows move.
+                            let max_scroll = panel_max_scroll(w, h);
+                            if max_scroll > 0.0 {
+                                let (vt, vb) = panel_view(w, h);
+                                let track_w = (pw * 0.012).clamp(2.0, 4.0);
+                                let tx = px + pw - panel_inner(w, h) * 0.45 - track_w;
+                                push_rect(
+                                    &mut verts,
+                                    tx,
+                                    vt,
+                                    track_w,
+                                    vb - vt,
+                                    7.0,
+                                    [0.13, 0.14, 0.17, 0.85],
+                                );
+                                let view = vb - vt;
+                                let thumb = (view * view / panel_content_h(w, h))
+                                    .clamp(view * 0.12, view);
+                                let travel = (view - thumb)
+                                    * (scene.panel_scroll / max_scroll).clamp(0.0, 1.0);
+                                push_rect(
+                                    &mut verts,
+                                    tx,
+                                    vt + travel,
+                                    track_w,
+                                    thumb,
+                                    7.0,
+                                    [0.42, 0.46, 0.56, 0.95],
+                                );
+                            }
                             // The sun dial, in the panel.
                             let (cx, cy, rad) = dial_centre(w, h);
                             push_rect(
@@ -3132,6 +3169,7 @@ pub fn run(app: AndroidApp) {
                             // A name under the dial, so it reads as a
                             // control and not a smudge.
                             let lpx = (rad * 0.09).clamp(1.8, 3.0);
+                            if panel_light_h(w, h) > 110.0 {
                             push_text(
                                 &mut verts,
                                 "DIRECTION",
@@ -3140,6 +3178,7 @@ pub fn run(app: AndroidApp) {
                                 lpx,
                                 [0.92, 0.93, 0.97, 0.90],
                             );
+                            }
                             let dpx = (rad * 0.05).max(2.0);
                             let dot = rad * (scene.sun_el / 1.35).clamp(0.0, 0.92);
                             push_rect(
@@ -3185,6 +3224,7 @@ pub fn run(app: AndroidApp) {
                                 [1.0, 0.90, 0.70, 0.98],
                             );
                             let lpx = (wh * 0.55).clamp(1.8, 3.0);
+                            if panel_light_h(w, h) > 110.0 {
                             push_text(
                                 &mut verts,
                                 "WARMTH",
@@ -3193,6 +3233,7 @@ pub fn run(app: AndroidApp) {
                                 lpx,
                                 [0.92, 0.93, 0.97, 0.90],
                             );
+                            }
                         }
                         // What the selected object is doing, in numbers. A
                         // drag only shows the shape moving, so the readout is
