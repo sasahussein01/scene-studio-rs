@@ -471,6 +471,77 @@ fn main() {
         );
     }
 
+    // 12. Every save keeps the version it replaces, so a save that writes
+    //     something wrong costs one save rather than the scene.
+    {
+        println!("\n12. the save before this one is kept beside the scene");
+        let d = dir("backup");
+        put(&d.join("scene.txt"), OLD);
+        let store = Store::new(&d);
+        store.save(OLD_EDITED, false);
+        check(
+            "the replaced scene is beside it as scene.txt.bak",
+            get(&d.join("scene.txt.bak")) == OLD,
+            &format!("{:?}", get(&d.join("scene.txt.bak"))),
+        );
+        // A second save pushes the first backup to .bak2 and keeps one
+        // generation behind it, so two saves back is still on disk.
+        let third = "scenestudio 2\n0.0 0.0 0.0 1.0 0.0 0.0 0 0.0 1.0\nexport 16 9 8\n";
+        store.save(third, false);
+        check(
+            "the backup follows the saves",
+            get(&d.join("scene.txt.bak")) == OLD_EDITED,
+            &format!("{:?}", get(&d.join("scene.txt.bak"))),
+        );
+        check(
+            "and one generation older is kept too",
+            get(&d.join("scene.txt.bak2")) == OLD,
+            &format!("{:?}", get(&d.join("scene.txt.bak2"))),
+        );
+        check(
+            "the working scene is the newest save",
+            get(&d.join("scene.txt")) == third,
+            &format!("{:?}", get(&d.join("scene.txt"))),
+        );
+        // A file that is not a scene must not push a good backup out.
+        fs::write(d.join("scene.txt"), "half a line, no header").unwrap();
+        store.save(OLD_EDITED, false);
+        check(
+            "a file that is not a scene is not kept as a backup",
+            get(&d.join("scene.txt.bak")) == OLD_EDITED,
+            &format!("{:?}", get(&d.join("scene.txt.bak"))),
+        );
+        check(
+            "and the good one behind it is still there",
+            get(&d.join("scene.txt.bak2")) == OLD,
+            &format!("{:?}", get(&d.join("scene.txt.bak2"))),
+        );
+    }
+
+    // 13. A named scene gets the same treatment, because it is his work too.
+    {
+        println!("\n13. a named scene keeps the version it replaces");
+        let d = dir("backup-named");
+        let store = Store::new(&d);
+        store.write_named("SCENE 1", OLD);
+        store.write_named("SCENE 1", OLD_EDITED);
+        check(
+            "the named copy keeps its previous version",
+            get(&d.join("scenes/SCENE 1.txt.bak")) == OLD,
+            &format!("{:?}", get(&d.join("scenes/SCENE 1.txt.bak"))),
+        );
+        check(
+            "and the named scene is the new one",
+            store.read_named("SCENE 1").as_deref() == Some(OLD_EDITED),
+            &format!("{:?}", store.read_named("SCENE 1")),
+        );
+        check(
+            "the backups are not listed as scenes",
+            store.files() == vec![String::from("SCENE 1")],
+            &format!("{:?}", store.files()),
+        );
+    }
+
     let (passed, failed) = (PASSED.load(Ordering::SeqCst), FAILED.load(Ordering::SeqCst));
     println!("\n{} passed, {} failed", passed, failed);
     if failed > 0 {

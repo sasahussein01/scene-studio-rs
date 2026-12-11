@@ -46,6 +46,13 @@ jobs:
       - name: Scene format tests
         run: cargo test --manifest-path scene-format/Cargo.toml --offline
 
+      # The rules about what happens to a scene when a save goes wrong, run
+      # against the same src/scenes.rs the app compiles.
+      - name: Scene store checks
+        run: |
+          rustc --edition 2021 -o /tmp/storecheck tools/scene-store-check.rs
+          /tmp/storecheck
+
       - name: Build native libraries
         run: |
           set -euo pipefail

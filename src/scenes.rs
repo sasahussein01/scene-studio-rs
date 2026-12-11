@@ -219,8 +219,41 @@ impl Store {
 
 /// Writes through a temporary file and a rename, so a scene is either the old
 /// one or the new one and never half of each.
+///
+/// Before it replaces anything, the file it is about to replace is kept beside
+/// it. Two generations are kept, so a save that writes something wrong costs
+/// one save rather than the scene: `scene.txt.bak` is the save before this one
+/// and `scene.txt.bak2` the one before that, and it takes two bad saves in a
+/// row to push a good copy out. A file that does not look like a scene is not
+/// copied over a good backup, so garbage cannot overwrite the last good one.
 fn write_atomic(path: &Path, text: &str) -> std::io::Result<()> {
+    keep_previous(path);
     let tmp = path.with_extension("tmp");
     fs::write(&tmp, text)?;
     fs::rename(&tmp, path)
+}
+
+/// `<NAME>.txt` -> `<NAME>.txt.bak` and `<NAME>.txt.bak2`.
+fn backup_paths(path: &Path) -> (PathBuf, PathBuf) {
+    let bak = PathBuf::from(format!("{}.bak", path.display()));
+    let bak2 = PathBuf::from(format!("{}.bak2", path.display()));
+    (bak, bak2)
+}
+
+fn keep_previous(path: &Path) {
+    let text = match fs::read_to_string(path) {
+        Ok(t) => t,
+        Err(_) => return,
+    };
+    // Only a file that still says it is a scene is worth keeping: if the last
+    // save wrote something that is not a scene, the good backup behind it is
+    // worth more than this one.
+    if !text.starts_with("scenestudio ") {
+        return;
+    }
+    let (bak, bak2) = backup_paths(path);
+    if bak.exists() {
+        let _ = fs::copy(&bak, &bak2);
+    }
+    let _ = fs::write(&bak, &text);
 }
