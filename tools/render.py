@@ -585,7 +585,10 @@ yaw = float(os.environ.get("YAW", yaw))
 pitch = float(os.environ.get("PITCH", pitch))
 _wide_cam = re.search(r"if w as f32 > h as f32 \* ([.\d]+) && camera.distance > ([.\d]+)", _app)
 assert _wide_cam
-if W > H * float(_wide_cam.group(1)):
+# The app clamps the camera by the FRAME it is drawing into, not by the window:
+# a 9:16 export box inside a 16:9 window is a narrow frame and takes no clamp.
+_frame_aspect = (W / H) if _box is None else (_box[2] / _box[3])
+if _frame_aspect > float(_wide_cam.group(1)):
     dist = min(dist, float(_wide_cam.group(2)))
 dist = float(os.environ.get("DIST", dist))
 target = target + np.array([float(os.environ.get("TGTX", 0.0)),
@@ -657,7 +660,10 @@ if shadow_ok:
     gl.glDisable(GL_POLYGON_OFFSET_FILL)
 
 gl.glBindFramebuffer(GL_FRAMEBUFFER, sc_fbo)
-gl.glViewport(0, 0, W, H)
+# The scene target is the BOX when a box is drawn. Rendering it at the window
+# size wrote only the bottom-left corner of the frame into the texture, so the
+# box showed a corner crop of the scene instead of the scene.
+gl.glViewport(0, 0, W if _box is None else _box[2], H if _box is None else _box[3])
 gl.glClearColor(C.c_float(0.0), C.c_float(0.0), C.c_float(0.0), C.c_float(0.0))
 gl.glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT)
 

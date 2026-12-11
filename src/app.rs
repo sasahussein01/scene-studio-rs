@@ -232,11 +232,11 @@ const PALETTE: [[f32; 3]; 7] = [
 /// The opening composition: slot, x, z, turn, size, palette index. Kept as
 /// data so the harness renders the same room the app opens with.
 const ROOM: [(usize, f32, f32, f32, f32, usize); 5] = [
-    (0, 0.00, 0.05, 0.16, 1.00, 1),   // table, walnut, centre
-    (1, -1.02, 0.50, 1.25, 0.95, 0),  // chair, plaster-painted, facing the table
-    (1, 1.02, 0.54, -1.25, 0.95, 0),  // chair, plaster-painted, facing the table
-    (2, 1.15, -0.95, 0.00, 1.00, 2),  // linen shade, base and stem tinted blackened steel
-    (7, -2.90, -0.34, 0.00, 1.00, 2), // terracotta and leaf tones over a neutral base
+    (0, 0.25, 0.15, 0.00, 1.00, 1),   // table, walnut, nearest the camera
+    (1, 0.00, -0.85, 1.25, 0.95, 0),  // chair, plaster-painted, right behind the table
+    (1, -1.25, -1.55, 1.25, 0.95, 0), // chair, plaster-painted, further back and left
+    (2, 0.75, -2.00, 0.00, 1.00, 2),  // linen shade, base and stem tinted blackened steel
+    (7, -0.95, 1.15, 0.00, 0.75, 2),  // terracotta and leaf tones over a neutral base
 ];
 
 struct Scene {

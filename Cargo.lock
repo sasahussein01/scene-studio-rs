@@ -618,7 +618,7 @@ dependencies = [
 
 [[package]]
 name = "scenestudio"
-version = "0.68.0"
+version = "0.69.0"
 dependencies = [
  "android-activity",
  "android_logger",
