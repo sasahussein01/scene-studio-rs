@@ -17,6 +17,8 @@ pub struct Glb {
     pub idx: Vec<u16>,
     /// The base-colour image bytes exactly as stored, with its mime type.
     pub image: Option<(Vec<u8>, String)>,
+    /// The tangent-space normal map, exactly as stored, with its mime type.
+    pub normal: Option<(Vec<u8>, String)>,
     /// What the material says about how the surface behaves.
     pub material: Material,
 }
@@ -29,6 +31,9 @@ pub struct Material {
     pub base_color: [f32; 4],
     pub metallic: f32,
     pub roughness: f32,
+    /// How strongly the normal map bends the surface. 1.0 when the file says
+    /// nothing, which is the specification's default.
+    pub normal_scale: f32,
 }
 
 impl Default for Material {
@@ -37,6 +42,7 @@ impl Default for Material {
             base_color: [1.0, 1.0, 1.0, 1.0],
             metallic: 1.0,
             roughness: 1.0,
+            normal_scale: 1.0,
         }
     }
 }
@@ -383,6 +389,7 @@ pub fn parse(bytes: &[u8]) -> Result<Glb, String> {
 
     // The base colour image: material -> texture -> image -> bufferView.
     let mut image = None;
+    let mut normal = None;
     let mut material = Material::default();
     if let Some(mat) = prim
         .get("material")
@@ -402,30 +409,16 @@ pub fn parse(bytes: &[u8]) -> Result<Glb, String> {
                 material.roughness = r as f32;
             }
         }
-        if let Some(tex) = mat
-            .get("pbrMetallicRoughness")
-            .and_then(|p| p.get("baseColorTexture"))
-            .and_then(|t| t.get("index"))
-            .and_then(|i| i.int())
-        {
-            let src = json
-                .get("textures")
-                .and_then(|t| t.at(tex))
-                .and_then(|t| t.get("source"))
-                .and_then(|s| s.int());
-            if let Some(img) = src.and_then(|i| json.get("images").and_then(|m| m.at(i))) {
-                let mime = img.text_or("mimeType").unwrap_or("image/png").to_string();
-                if let Some(view_i) = img.get("bufferView").and_then(|v| v.int()) {
-                    let view = json
-                        .get("bufferViews")
-                        .and_then(|v| v.at(view_i))
-                        .ok_or("image bufferView missing")?;
-                    let off = view.get("byteOffset").and_then(|v| v.int()).unwrap_or(0);
-                    let len = view.get("byteLength").and_then(|v| v.int()).unwrap_or(0);
-                    if let Some(slice) = bin.get(off..off + len) {
-                        image = Some((slice.to_vec(), mime));
-                    }
-                }
+        image = image_of(
+            &json,
+            bin,
+            mat.get("pbrMetallicRoughness")
+                .and_then(|p| p.get("baseColorTexture")),
+        )?;
+        if let Some(nt) = mat.get("normalTexture") {
+            normal = image_of(&json, bin, Some(nt))?;
+            if let Some(sc) = nt.get("scale").and_then(|v| v.num()) {
+                material.normal_scale = sc as f32;
             }
         }
     }
@@ -440,6 +433,7 @@ pub fn parse(bytes: &[u8]) -> Result<Glb, String> {
         verts,
         idx,
         image,
+        normal,
         material,
     })
 }
@@ -456,6 +450,37 @@ impl Json {
     fn text_or(&self, key: &str) -> Option<&str> {
         self.get(key).and_then(|v| v.text())
     }
+}
+
+/// Walk a texture reference to the image bytes behind it: texture index ->
+/// image -> bufferView slice. Returns None when the file names no texture.
+fn image_of(
+    json: &Json,
+    bin: &[u8],
+    tex_ref: Option<&Json>,
+) -> Result<Option<(Vec<u8>, String)>, String> {
+    let Some(tex) = tex_ref.and_then(|t| t.get("index")).and_then(|i| i.int()) else {
+        return Ok(None);
+    };
+    let src = json
+        .get("textures")
+        .and_then(|t| t.at(tex))
+        .and_then(|t| t.get("source"))
+        .and_then(|s| s.int());
+    let Some(img) = src.and_then(|i| json.get("images").and_then(|m| m.at(i))) else {
+        return Ok(None);
+    };
+    let mime = img.text_or("mimeType").unwrap_or("image/png").to_string();
+    let Some(view_i) = img.get("bufferView").and_then(|v| v.int()) else {
+        return Ok(None);
+    };
+    let view = json
+        .get("bufferViews")
+        .and_then(|v| v.at(view_i))
+        .ok_or("image bufferView missing")?;
+    let off = view.get("byteOffset").and_then(|v| v.int()).unwrap_or(0);
+    let len = view.get("byteLength").and_then(|v| v.int()).unwrap_or(0);
+    Ok(bin.get(off..off + len).map(|s| (s.to_vec(), mime)))
 }
 
 /// Decode the base-colour image to tightly packed RGBA8.

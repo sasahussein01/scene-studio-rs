@@ -93,6 +93,7 @@ _mat = [float(x) for x in open('/tmp/glb_mat.txt').read().split()]
 U_BASE = np.array(_mat[0:3])      # baseColorFactor rgb, straight from the file
 U_ROUGH = _mat[5]                 # roughnessFactor
 U_METAL = _mat[4]                 # metallicFactor
+U_NORMAL_SCALE = _mat[6] if len(_mat) > 6 else 1.0   # normalTexture.scale
 U_KIND = 0.0
 U_WARM = 0.5
 U_SHADOW_ON = 0.0   # one object, nothing to cast onto it; the ground is not drawn
@@ -154,8 +155,35 @@ else:
 # rasteriser does the same here and the two cannot disagree about midtones.
 tex = np.where(tex <= 0.04045, tex / 12.92, ((tex + 0.055) / 1.055) ** 2.4)
 TH, TW = tex.shape[:2]
+NORMAL_MAP = Path('/tmp/glb_normal.png')
+if NORMAL_MAP.exists():
+    nmap = np.asarray(Image.open(NORMAL_MAP).convert('RGB'), dtype=np.float64) / 255.0
+    NMH, NMW = nmap.shape[:2]
+else:
+    nmap = None
+    NMH, NMW = 1, 1
 
 pos, nrm, col, uv = verts[:, 0:3], verts[:, 3:6], verts[:, 6:9], verts[:, 9:11]
+
+# ---- tangents, from the coordinates themselves ----------------------------
+TAN = np.zeros_like(pos)
+BIT = np.zeros_like(pos)
+for tri in idx:
+    p0, p1, p2 = pos[tri[0]], pos[tri[1]], pos[tri[2]]
+    w0, w1, w2 = uv[tri[0]], uv[tri[1]], uv[tri[2]]
+    e1, e2 = p1 - p0, p2 - p0
+    d1, d2 = w1 - w0, w2 - w0
+    det = d1[0] * d2[1] - d2[0] * d1[1]
+    if abs(det) < 1e-12:
+        continue
+    r = 1.0 / det
+    tv = (e1 * d2[1] - e2 * d1[1]) * r
+    bv = (e2 * d1[0] - e1 * d2[0]) * r
+    for k in tri:
+        TAN[k] += tv
+        BIT[k] += bv
+TAN = norm(TAN)
+BIT = norm(BIT)
 
 # ---- camera ---------------------------------------------------------------
 def look(eye, ctr, up=(0, 1, 0)):
@@ -186,6 +214,8 @@ normal = np.zeros((H, W, 3))
 tcol = np.ones((H, W, 3))
 tuv = np.zeros((H, W, 2))
 tmat = np.zeros((H, W))
+tan_map = np.zeros((H, W, 3))
+bit_map = np.zeros((H, W, 3))
 tmat = np.zeros((H, W))
 for tri in idx:
     x0, y0, z0 = sx[tri], sy[tri], sz[tri]
@@ -214,7 +244,8 @@ for tri in idx:
     sel = np.where(hit)
     tmat[ymin:ymax + 1, xmin:xmax + 1][sel] = (
         p0[sel] * col[tri[0]][0] + p1[sel] * col[tri[1]][0] + p2[sel] * col[tri[2]][0])
-    for src, dest in ((pos, world), (nrm, normal), (col, tcol), (uv, tuv)):
+    for src, dest in ((pos, world), (nrm, normal), (col, tcol), (uv, tuv),
+                      (TAN, tan_map), (BIT, bit_map)):
         dest[ymin:ymax + 1, xmin:xmax + 1][sel] = (
             p0[sel][:, None] * src[tri[0]] + p1[sel][:, None] * src[tri[1]] + p2[sel][:, None] * src[tri[2]])
     sub[sel] = z[sel]
@@ -223,6 +254,16 @@ covered = np.isfinite(depth)
 
 # ---- the shader's maths, on every covered pixel ---------------------------
 n = norm(normal[covered])
+if nmap is not None:
+    nu = tuv[covered][:, 0] % 1.0
+    nv = tuv[covered][:, 1] % 1.0
+    nx_i = np.clip((nu * NMW).astype(int), 0, NMW - 1)
+    ny_i = np.clip(((1.0 - nv) * NMH).astype(int), 0, NMH - 1)
+    samp = nmap[ny_i, nx_i] * 2.0 - 1.0
+    T = norm(tan_map[covered] - n * (tan_map[covered] * n).sum(1)[:, None])
+    B = np.cross(n, T)
+    sc = U_NORMAL_SCALE
+    n = norm(T * (samp[:, 0] * sc)[:, None] + B * (samp[:, 1] * sc)[:, None] + n * samp[:, 2:3])
 wp = world[covered]
 v = norm(U_CAM - wp)
 

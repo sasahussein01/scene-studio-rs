@@ -1,0 +1,120 @@
+"""Write a small CC0 test model: a sphere with a base-colour image and a
+normal map, so the reader and the shader can be proved against a file that
+actually carries one. Everything here is generated, so it is ours to license.
+
+Usage: make-normal-test-glb.py OUT.glb
+"""
+import io, json, math, struct, sys
+import numpy as np
+from PIL import Image
+
+N_LAT, N_LON = 64, 128
+pos, nrm, uv, idx = [], [], [], []
+for i in range(N_LAT + 1):
+    th = math.pi * i / N_LAT
+    for j in range(N_LON + 1):
+        ph = 2.0 * math.pi * j / N_LON
+        x, y, z = math.sin(th) * math.cos(ph), math.cos(th), math.sin(th) * math.sin(ph)
+        pos += [x, y, z]
+        nrm += [x, y, z]
+        uv += [j / N_LON, 1.0 - i / N_LAT]
+for i in range(N_LAT):
+    for j in range(N_LON):
+        a = i * (N_LON + 1) + j
+        b = a + N_LON + 1
+        idx += [a, b, a + 1, a + 1, b, b + 1]
+
+# base colour: warm stone with a grid of darker tiles
+W = 512
+base = np.zeros((W, W, 3), np.uint8)
+base[:, :] = (198, 186, 170)
+for k in range(0, W, 64):
+    base[k:k + 3, :] = (150, 140, 126)
+    base[:, k:k + 3] = (150, 140, 126)
+# normal map: rounded studs, tangent space, +Y up
+yy, xx = np.mgrid[0:W, 0:W]
+cell = 64
+fx = (xx % cell) / cell * 2 - 1
+fy = (yy % cell) / cell * 2 - 1
+r2 = fx * fx + fy * fy
+h = np.sqrt(np.clip(1.0 - r2, 0.0, 1.0))
+nz = np.where(r2 < 1.0, h, 0.0)
+nx = np.where(r2 < 1.0, -fx * 0.9, 0.0)
+ny = np.where(r2 < 1.0, fy * 0.9, 0.0)
+ln = np.sqrt(nx * nx + ny * ny + nz * nz)
+ln[ln == 0] = 1
+normal = np.stack([nx / ln, ny / ln, nz / ln], -1)
+normal = ((normal * 0.5 + 0.5) * 255).astype(np.uint8)
+
+def png_bytes(arr):
+    b = io.BytesIO()
+    Image.fromarray(arr).save(b, format='PNG')
+    return b.getvalue()
+
+base_png, norm_png = png_bytes(base), png_bytes(normal)
+
+bin_parts, views, accessors = [], [], []
+def add_view(data, target=None):
+    while len(bin_parts) and sum(len(p) for p in bin_parts) % 4:
+        bin_parts.append(b'\0')
+    off = sum(len(p) for p in bin_parts)
+    bin_parts.append(data)
+    v = {'buffer': 0, 'byteOffset': off, 'byteLength': len(data)}
+    if target:
+        v['target'] = target
+    views.append(v)
+    return len(views) - 1
+
+def add_accessor(arr, comp_type, kind, minmax=None):
+    data = arr.tobytes()
+    vi = add_view(data, 34962 if kind != 'ELEMENT_ARRAY_BUFFER' else 34963)
+    a = {'bufferView': vi, 'componentType': comp_type, 'count': len(arr), 'type': kind}
+    if minmax:
+        a.update(minmax)
+    accessors.append(a)
+    return len(accessors) - 1
+
+P = np.array(pos, np.float32).reshape(-1, 3)
+a_pos = add_accessor(P, 5126, 'VEC3', {'min': P.min(0).tolist(), 'max': P.max(0).tolist()})
+a_nrm = add_accessor(np.array(nrm, np.float32).reshape(-1, 3), 5126, 'VEC3')
+a_uv = add_accessor(np.array(uv, np.float32).reshape(-1, 2), 5126, 'VEC2')
+a_idx = add_accessor(np.array(idx, np.uint16), 5123, 'SCALAR')
+i_base = add_view(base_png)
+i_norm = add_view(norm_png)
+
+gltf = {
+    'asset': {'version': '2.0', 'generator': 'scene-studio normal-map test'},
+    'scene': 0, 'scenes': [{'nodes': [0]}],
+    'nodes': [{'mesh': 0}],
+    'meshes': [{'primitives': [{
+        'attributes': {'POSITION': a_pos, 'NORMAL': a_nrm, 'TEXCOORD_0': a_uv},
+        'indices': a_idx, 'material': 0}]}],
+    'materials': [{
+        'name': 'Studded stone',
+        'pbrMetallicRoughness': {
+            'baseColorTexture': {'index': 0},
+            'metallicFactor': 0.0,
+            'roughnessFactor': 0.55,
+        },
+        'normalTexture': {'index': 1, 'scale': 1.0},
+    }],
+    'textures': [{'source': 0, 'sampler': 0}, {'source': 1, 'sampler': 0}],
+    'samplers': [{'magFilter': 9729, 'minFilter': 9987, 'wrapS': 10497, 'wrapT': 10497}],
+    'images': [{'bufferView': i_base, 'mimeType': 'image/png'},
+               {'bufferView': i_norm, 'mimeType': 'image/png'}],
+    'buffers': [{'byteLength': 0}],
+    'accessors': accessors,
+    'bufferViews': views,
+}
+blob = b''.join(bin_parts)
+blob += b'\0' * ((4 - len(blob) % 4) % 4)
+gltf['buffers'][0]['byteLength'] = len(blob)
+js = json.dumps(gltf, separators=(',', ':')).encode()
+js += b' ' * ((4 - len(js) % 4) % 4)
+
+out = b'glTF' + struct.pack('<II', 2, 12 + 8 + len(js) + 8 + len(blob))
+out += struct.pack('<I', len(js)) + b'JSON' + js
+out += struct.pack('<I', len(blob)) + b'BIN\0' + blob
+open(sys.argv[1], 'wb').write(out)
+print('wrote %s: %d bytes, %d verts, %d tris, base %d bytes, normal %d bytes'
+      % (sys.argv[1], len(out), len(P), len(idx) // 3, len(base_png), len(norm_png)))
