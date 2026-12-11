@@ -257,6 +257,8 @@ struct Scene {
     /// where it stands. Never saved: it is a way of holding the tool, not a
     /// property of the scene.
     move_mode: bool,
+    /// Preview playback: the clip runs in the viewport. Never saved.
+    playing: bool,
 }
 
 impl Scene {
@@ -268,6 +270,7 @@ impl Scene {
             menu_open: false,
             panel_scroll: 0.0,
             move_mode: false,
+            playing: false,
         }
     }
 
@@ -362,6 +365,8 @@ enum Action {
     ShotDel,
     /// Cycle the last shot's ease.
     EaseNext,
+    /// Run the clip in the viewport: PLAY when still, STOP while it runs.
+    Play,
     /// A chip that only reports: the shot count. Tapping it does nothing.
     Status,
     Shape,
@@ -522,12 +527,12 @@ fn objects_ui(w: f32, h: f32) -> ObjectUi {
     }
 }
 
-fn build_buttons(width: f32, height: f32, open: bool, scroll: f32, move_label: &'static str, shot_label: &'static str, ease_label: &'static str) -> Vec<Button> {
+fn build_buttons(width: f32, height: f32, open: bool, scroll: f32, move_label: &'static str, shot_label: &'static str, ease_label: &'static str, play_label: &'static str) -> Vec<Button> {
     // A wider-than-tall screen gets its own arrangement rather than a squeezed
     // copy of the portrait one: the rail down the left, the keys in one row
     // along the bottom, the chips in a row across the top right.
     if width > height * 1.15 {
-        return build_buttons_landscape(width, height, open, scroll, move_label, shot_label, ease_label);
+        return build_buttons_landscape(width, height, open, scroll, move_label, shot_label, ease_label, play_label);
     }
     // Big controls with real hit targets: the toolbar is the thing he
     // complained was too small, so it is sized from the screen.
@@ -600,6 +605,7 @@ fn build_buttons(width: f32, height: f32, open: bool, scroll: f32, move_label: &
         (Action::EaseNext, ease_label),
         (Action::ShotDel, "SHOT -"),
         (Action::EaseNext, ease_label),
+        (Action::Play, play_label),
     ];
     // Two rows of four. Eight keys in one row left each label about a third of
     // the width it needed, and a caption nobody can read is decoration: these
@@ -822,7 +828,7 @@ fn push_row(out: &mut Vec<Button>, x: f32, y: f32, w: f32, h: f32, action: Actio
     });
 }
 
-fn build_buttons_landscape(width: f32, height: f32, open: bool, scene_scroll: f32, move_label: &'static str, shot_label: &'static str, ease_label: &'static str) -> Vec<Button> {
+fn build_buttons_landscape(width: f32, height: f32, open: bool, scene_scroll: f32, move_label: &'static str, shot_label: &'static str, ease_label: &'static str, play_label: &'static str) -> Vec<Button> {
     let pad = (width * 0.014).clamp(16.0, 34.0);
     let rail = rail_width(width);
     let gap = 10.0;
@@ -2579,6 +2585,9 @@ pub fn run(app: AndroidApp) {
     // The primitive a finger grabbed, the height it is dragged on, and where
     // on it the finger landed, so it does not jump to the finger.
     let mut grab: Option<usize> = None;
+    // When the preview playback started, so the viewport can show the clip at
+    // the same point the export would be at.
+    let mut play_clock: Option<Instant> = None;
     let mut grab_plane = 0.0f32;
     let mut grab_offset = Vec3::ZERO;
     let mut grab_dirty = false;
@@ -2826,6 +2835,7 @@ pub fn run(app: AndroidApp) {
                                 move_label,
                                 shot_label,
                                 ease_label,
+                                if scene.playing { "STOP" } else { "PLAY" },
                             );
                         }
                     }
@@ -3420,6 +3430,19 @@ pub fn run(app: AndroidApp) {
                                                     trace::line("no shot to ease yet");
                                                 }
                                             }
+                                            Action::Play => {
+                                                scene.playing = !scene.playing;
+                                                play_clock = if scene.playing {
+                                                    Some(Instant::now())
+                                                } else {
+                                                    None
+                                                };
+                                                if scene.playing {
+                                                    trace::line("preview playing");
+                                                } else {
+                                                    trace::line("preview stopped");
+                                                }
+                                            }
                                             Action::Status => {
                                                 trace::line("that chip only reports");
                                             }
@@ -3997,17 +4020,53 @@ pub fn run(app: AndroidApp) {
                         let (dw, dh) = r.dims();
                         r.set_look(scene.file.backdrop, scene.file.floor_grid);
                         if !DIAGNOSTIC {
-                        r.set_markers(true);
+                        // A preview runs the clip the way the export will: the
+                        // same shot_camera and the same pose_at, so what he
+                        // sees cannot drift from what he gets. Markers are off
+                        // while it plays: this is the film, not the editor.
+                        let mut playing_now = scene.playing;
+                        let mut play_cubes: Vec<crate::gfx::Prim> = Vec::new();
+                        let mut play_cam: Option<Camera> = None;
+                        if scene.playing {
+                            let secs = scene.file.export_seconds.max(3) as f32;
+                            let elapsed = play_clock
+                                .map(|c| c.elapsed().as_secs_f32())
+                                .unwrap_or(0.0);
+                            let t = (elapsed / secs).clamp(0.0, 1.0);
+                            if t >= 1.0 {
+                                playing_now = false;
+                                play_clock = None;
+                            } else {
+                                let ease = t * t * (3.0 - 2.0 * t);
+                                play_cubes = scene
+                                    .cubes
+                                    .iter()
+                                    .map(|p| p.pose_at(ease))
+                                    .collect();
+                                play_cam = shot_camera(&scene.file.shots, t);
+                            }
+                        }
+                        r.set_markers(!playing_now);
+                        let draw_cubes: &[crate::gfx::Prim] = if playing_now {
+                            &play_cubes
+                        } else {
+                            &scene.cubes
+                        };
+                        let cam_ref: &Camera = play_cam.as_ref().unwrap_or(&camera);
                         r.draw(
-                            &camera,
-                            &scene.cubes,
-                            selected,
+                            cam_ref,
+                            draw_cubes,
+                            if playing_now { None } else { selected },
                             0.35,
                             dw,
                             dh,
                             crate::gfx::sun_dir(scene.file.sun_az, scene.file.sun_el),
                             scene.file.sun_warm,
                         );
+                        if !playing_now && scene.playing {
+                            scene.playing = false;
+                            trace::line("preview finished");
+                        }
                         }
                         if let Some(g) = &gl {
                             let err = unsafe { g.get_error() };

@@ -570,7 +570,7 @@ vp = proj @ view
 # A knob set under the wrong name silently renders the same picture, which has
 # already cost two round trips. Any environment variable that matches a knob
 # case-insensitively but not exactly is a typo, and it is loud from here.
-_KNOBS = ["OUT", "HINT", "SCENES", "PICKER", "LAND", "NOTE", "OBJ", "PRIM0", "SHAPES", "MOVE", "ANIM", "SHOT", "EASE", "SHOTS",
+_KNOBS = ["OUT", "HINT", "SCENES", "PICKER", "LAND", "NOTE", "OBJ", "PRIM0", "SHAPES", "MOVE", "ANIM", "SHOT", "EASE", "SHOTS", "PLAY",
           "SUN_AZ", "SUN_EL", "SUN_WARM", "SEL", "KEY", "POSTSAT", "AO", "MAT", "YAW",
           "PITCH", "DIST", "W", "H"]
 _upper = {k.upper(): k for k in _KNOBS}
@@ -853,7 +853,8 @@ def build_buttons(width, height):
     row_gap = gap * 0.42
     _keys = ["SHAPE", "MAT", "DUP", "UNDO", "REDO", "STILL", "KEY A",
              "ADD SHOT", os.environ.get("MOVE", "MOVE"),
-             "DEL SHOT", os.environ.get("EASE", "SMOOTH")]
+             "DEL SHOT", os.environ.get("EASE", "SMOOTH"),
+             os.environ.get("PLAY", "PLAY")]
 
     for row in range(4):
         row_y = key_y - (3 - row) * (krow + row_gap)
