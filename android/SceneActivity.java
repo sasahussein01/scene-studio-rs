@@ -10,11 +10,6 @@ import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
-import android.text.Editable;
-import android.text.TextWatcher;
-import android.view.inputmethod.EditorInfo;
-import android.view.inputmethod.InputMethodManager;
-import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -122,97 +117,6 @@ public class SceneActivity extends NativeActivity implements Runnable {
     public void pushReadout(String text) {
         pendingReadout = text;
         handler.post(this);
-    }
-
-    // ---------------------------------------------------------------- typing
-    // A real EditText for the title, so typing one is the phone's own typing:
-    // his keyboard, his autocorrect, his language. It is added over the scene
-    // and removed when he is done; the native side asks for it, reads it and
-    // closes it, and never touches a view from its own thread.
-    private EditText titleField;
-    private volatile String titleText = "";
-    private volatile boolean titleOpen;
-
-    /** Shows the field with the current title in it and raises the keyboard.
-     * Called from the native thread; everything view-shaped happens on the UI
-     * thread. */
-    public void openTitleEditor(final String initial) {
-        handler.post(new Runnable() {
-            public void run() {
-                if (titleField == null) {
-                    titleField = new EditText(SceneActivity.this);
-                    titleField.setSingleLine(true);
-                    titleField.setImeOptions(EditorInfo.IME_ACTION_DONE);
-                    titleField.setInputType(EditorInfo.TYPE_CLASS_TEXT
-                            | EditorInfo.TYPE_TEXT_FLAG_CAP_SENTENCES);
-                    titleField.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
-                    titleField.setTextColor(WHITE);
-                    titleField.setHintTextColor(GREY);
-                    titleField.setHint("TITLE");
-                    titleField.setBackgroundColor(0xF210141C);
-                    titleField.setPadding(px(14), px(10), px(14), px(10));
-                    titleField.addTextChangedListener(new TextWatcher() {
-                        public void beforeTextChanged(CharSequence s, int a, int b, int c) { }
-                        public void onTextChanged(CharSequence s, int a, int b, int c) { }
-                        public void afterTextChanged(Editable e) {
-                            titleText = e.toString();
-                        }
-                    });
-                    titleField.setOnEditorActionListener(new TextView.OnEditorActionListener() {
-                        public boolean onEditorAction(TextView v, int action, android.view.KeyEvent e) {
-                            if (action == EditorInfo.IME_ACTION_DONE) {
-                                closeTitleEditor();
-                                return true;
-                            }
-                            return false;
-                        }
-                    });
-                    FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
-                            ViewGroup.LayoutParams.MATCH_PARENT,
-                            ViewGroup.LayoutParams.WRAP_CONTENT);
-                    lp.gravity = Gravity.BOTTOM;
-                    lp.bottomMargin = px(26);
-                    lp.leftMargin = px(16);
-                    lp.rightMargin = px(16);
-                    addContentView(titleField, lp);
-                }
-                titleField.setText(initial == null ? "" : initial);
-                titleText = titleField.getText().toString();
-                titleField.setSelection(titleField.getText().length());
-                titleField.setVisibility(View.VISIBLE);
-                titleField.requestFocus();
-                InputMethodManager imm = (InputMethodManager)
-                        getSystemService(INPUT_METHOD_SERVICE);
-                if (imm != null) {
-                    imm.showSoftInput(titleField, InputMethodManager.SHOW_IMPLICIT);
-                }
-                titleOpen = true;
-            }
-        });
-    }
-
-    /** What he has typed so far, or null when the field is not open. Safe to
-     * call from the native thread: it reads a copy, not the view. */
-    public String readTitleEditor() {
-        return titleOpen ? titleText : null;
-    }
-
-    /** Hides the field and the keyboard. The text stays readable until the
-     * next open, so the native side can read it after dismissing. */
-    public void closeTitleEditor() {
-        handler.post(new Runnable() {
-            public void run() {
-                if (titleField != null) {
-                    InputMethodManager imm = (InputMethodManager)
-                            getSystemService(INPUT_METHOD_SERVICE);
-                    if (imm != null) {
-                        imm.hideSoftInputFromWindow(titleField.getWindowToken(), 0);
-                    }
-                    titleField.setVisibility(View.GONE);
-                }
-                titleOpen = false;
-            }
-        });
     }
 
     private int versionCode() {
