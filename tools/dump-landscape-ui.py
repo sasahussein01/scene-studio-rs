@@ -28,9 +28,9 @@ fn main() {
     let args:Vec<String> = std::env::args().collect();
     let w:f32 = args[1].parse().unwrap();
     let h:f32 = args[2].parse().unwrap();
-    let scene = Scene { sun_az:args[3].parse().unwrap(), sun_el:args[4].parse().unwrap(), sun_warm:args[5].parse().unwrap(), export_aspect:0, export_seconds:10, menu_open:true };
-    let export_state=ExportState::Idle;
     let open = std::env::args().nth(6).map(|v| v == "1").unwrap_or(true);
+    let scene = Scene { sun_az:args[3].parse().unwrap(), sun_el:args[4].parse().unwrap(), sun_warm:args[5].parse().unwrap(), export_aspect:0, export_seconds:10, menu_open:open };
+    let export_state=ExportState::Idle;
     let buttons = if w > h * 1.15 { build_buttons_landscape(w,h,open) } else { build_buttons(w,h,open) };
     let hit_buttons:Vec<_>=buttons.iter().filter(|b| b.action!=Action::None).collect();
     if w > h * 1.15 {
@@ -47,10 +47,19 @@ fn main() {
                     "a key sits over the scene while the panel is shut @ {}x{}",w,h);
         }
         if open {
-            assert_eq!(hit_buttons.len(),18,"open chrome has {} targets @ {}x{}",hit_buttons.len(),w,h);
+            assert_eq!(hit_buttons.len(),19,"open chrome has {} targets @ {}x{}",hit_buttons.len(),w,h);
         }
     } else {
         assert_eq!(hit_buttons.len(),17);
+    }
+    if open && w > h * 1.15 {
+        // Everything in the sheet stays in the sheet: nothing touches its
+        // edge, and nothing runs off the bottom of it.
+        let (px,py,pw,ph)=panel_rect(w,h);
+        for b in hit_buttons.iter().filter(|b| b.x >= px - 0.01 && b.y >= py - 0.01) {
+            assert!(b.x>=px-0.01 && b.x+b.w<=px+pw+0.01 && b.y>=py-0.01 && b.y+b.h<=py+ph+0.01,
+                    "{} leaves the panel @ {}x{}",b.label,w,h);
+        }
     }
     for (i,b) in hit_buttons.iter().enumerate() {
         let lpx = if b.lpx > 0.0 { b.lpx } else { (b.h * 0.024).clamp(2.2,6.0) };
@@ -68,7 +77,7 @@ fn main() {
         Some(b) => b,
         // Shut, there is no frame key to measure: the closed state has
         // already been checked above.
-        None => return,
+        None => &hit_buttons[0],
     };
 '''
 tail='''
@@ -105,4 +114,4 @@ if __name__=='__main__':
             for state in ('1','0'):
                 subprocess.run([str(exe),str(w),str(h),'-0.78','0.67','0.35',state],stdout=subprocess.PIPE,check=True)
                 subprocess.run([str(exe),str(w),str(h),'-0.78','0.67','0.35',state],stdout=subprocess.DEVNULL,check=True)
-            print(f'{w}x{h}: open panel 18 targets, shut chrome 6 targets, none over the scene when shut, no overlap, labels fit')
+            print(f'{w}x{h}: open panel 19 targets, shut chrome 6 targets, none over the scene when shut, no overlap, labels fit')

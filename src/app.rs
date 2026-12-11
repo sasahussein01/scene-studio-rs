@@ -556,6 +556,42 @@ fn rail_width(width: f32) -> f32 {
 /// chips in a row across the top right, and the viewport in everything that is
 /// left. Same buttons, same actions, different geometry - so the drawing code,
 /// the hit test and the readout all follow without knowing about orientation.
+/// A section heading: a word at the left, no key.
+fn push_section(out: &mut Vec<Button>, x: f32, y: f32, w: f32, h: f32, name: &'static str) {
+    out.push(Button {
+        x,
+        y,
+        w,
+        h,
+        action: Action::None,
+        label: name,
+        shape: 0.0,
+        tint: [0.0; 4],
+        icon: [0.0; 4],
+        bg: -1.0,
+        lpx: (h * 0.34).clamp(1.5, 2.8),
+        mid: false,
+    });
+}
+
+/// One row of the panel: label at the left, its value at the right.
+fn push_row(out: &mut Vec<Button>, x: f32, y: f32, w: f32, h: f32, action: Action, label: &'static str) {
+    out.push(Button {
+        x,
+        y,
+        w,
+        h,
+        action,
+        label,
+        shape: 6.0,
+        tint: [0.115, 0.121, 0.140, 0.99],
+        icon: [0.0; 4],
+        bg: 6.0,
+        lpx: (h * 0.30).clamp(1.5, 4.2),
+        mid: false,
+    });
+}
+
 fn build_buttons_landscape(width: f32, height: f32, open: bool) -> Vec<Button> {
     let pad = (width * 0.014).clamp(16.0, 34.0);
     let rail = rail_width(width);
@@ -566,7 +602,7 @@ fn build_buttons_landscape(width: f32, height: f32, open: bool) -> Vec<Button> {
     // are sized to the rail and to the height left between the title bar and
     // the export key, so a short landscape screen cannot make them collide.
     let top = (height * 0.075).max(72.0) + pad;
-    let size = (rail - 16.0)
+    let size = (rail - 24.0)
         .min((height * 0.24).clamp(96.0, 168.0))
         .min(((height - top - pad - gap * 4.0) / 5.35).max(24.0));
     let export_h = size * 1.35;
@@ -625,10 +661,10 @@ fn build_buttons_landscape(width: f32, height: f32, open: bool) -> Vec<Button> {
         h: mh,
         action: Action::Menu,
         label: "",
-        shape: 0.0,
-        tint: [0.10, 0.11, 0.14, 0.0],
-        icon: [0.78, 0.82, 0.90, 1.0],
-        bg: -1.0,
+        shape: 1.0,
+        tint: [0.115, 0.121, 0.140, if open { 0.95 } else { 0.0 }],
+        icon: [0.0; 4],
+        bg: 6.0,
         lpx: 0.0,
         mid: false,
     });
@@ -636,81 +672,105 @@ fn build_buttons_landscape(width: f32, height: f32, open: bool) -> Vec<Button> {
         return out;
     }
 
-    // The panel itself, and everything that used to float over the scene.
     let (px, py, pw, ph) = panel_rect(width, height);
-    let inner = (pw * 0.05).max(12.0);
-    let head = (ph * 0.055).clamp(15.0, 28.0);
-    let gap2 = (pw * 0.03).clamp(8.0, 16.0);
-    let head_lpx = (head * 0.30).clamp(1.8, 3.2);
-    out.push(Button {
-        x: px,
-        y: py,
-        w: pw,
-        h: ph,
-        action: Action::None,
-        label: "",
-        shape: 0.0,
-        tint: [0.055, 0.060, 0.072, 0.985],
-        icon: [0.0; 4],
-        bg: -1.0,
-        lpx: 0.0,
-        mid: false,
-    });
+    let inner = panel_inner(width, height);
+    let head = panel_head_h(width, height);
+    let sect = panel_sect_h(width, height);
+    let row_h = panel_row_h(width, height);
+    let row_gap = 3.0;
+    let full = pw - inner * 2.0;
+    let mut y = py + inner;
+
+    // The header: what the sheet is, and the way out of it.
     out.push(Button {
         x: px + inner,
-        y: py + inner,
-        w: pw - inner * 2.0,
+        y,
+        w: full - head * 1.4,
         h: head,
         action: Action::None,
-        label: "LIGHT",
+        label: "CONTROLS",
         shape: 0.0,
         tint: [0.0; 4],
         icon: [0.0; 4],
         bg: -1.0,
-        lpx: head_lpx,
+        lpx: (head * 0.26).clamp(1.8, 3.2),
         mid: false,
     });
+    out.push(Button {
+        x: px + pw - inner - head * 1.2,
+        y,
+        w: head * 1.2,
+        h: head,
+        action: Action::Menu,
+        label: "X",
+        shape: 6.0,
+        tint: [0.135, 0.142, 0.163, 0.98],
+        icon: [0.0; 4],
+        bg: 6.0,
+        lpx: (head * 0.24).clamp(1.4, 2.6),
+        mid: true,
+    });
+    y += head + inner * 0.5;
 
-    // Two columns of six rows: the scene keys on the left, the frame settings
-    // on the right. Six rows is what keeps the rows tappable on a short
-    // landscape screen instead of twelve slivers.
-    let rows = [
+    push_section(&mut out, px + inner, y, full, sect, "LIGHT");
+    y += sect + panel_light_h(width, height);
+    push_section(&mut out, px + inner, y, full, sect, "SCENE");
+    y += sect;
+    for (action, label) in [
         (Action::Shape, "SHAPE"),
         (Action::Material, "MATERIAL"),
         (Action::Dup, "DUPLICATE"),
         (Action::Undo, "UNDO"),
         (Action::Redo, "REDO"),
         (Action::Still, "STILL"),
+    ] {
+        push_row(&mut out, px + inner, y, full, row_h, action, label);
+        y += row_h + row_gap;
+    }
+    out.push(Button {
+        x: px + inner,
+        y: y - row_gap * 0.5,
+        w: full,
+        h: 1.0,
+        action: Action::None,
+        label: "",
+        shape: 6.0,
+        tint: [0.20, 0.21, 0.24, 0.85],
+        icon: [0.0; 4],
+        bg: 6.0,
+        lpx: 0.0,
+        mid: false,
+    });
+    push_section(&mut out, px + inner, y, full, sect, "FRAME");
+    y += sect;
+    for (action, label) in [
         (Action::KeyA, "CAMERA A"),
         (Action::KeyB, "CAMERA B"),
         (Action::Aspect, "FRAME"),
         (Action::Length, "LENGTH"),
-        (Action::Scenes, "SCENES"),
-        (Action::Objects, "MODELS"),
-    ];
-    let rows_top = panel_rows_top(width, height);
-    let col_w = (pw - inner * 2.0 - gap2) * 0.5;
-    let row_h = (((py + ph - inner - rows_top) / 6.0 - gap2 * 0.35).max(1.0)).min(54.0);
-    let row_lpx = ((col_w * 0.86) / crate::font::width("DUPLICATE", 1.0).max(1.0))
-        .min(row_h * 0.34)
-        .clamp(1.6, 5.2);
-    for (i, (action, label)) in rows.into_iter().enumerate() {
-        let col = (i / 6) as f32;
-        let row = (i % 6) as f32;
-        out.push(Button {
-            x: px + inner + col * (col_w + gap2),
-            y: rows_top + row * (row_h + gap2 * 0.35),
-            w: col_w,
-            h: row_h,
-            action,
-            label,
-            shape: 0.0,
-            tint: [0.115, 0.121, 0.140, 0.99],
-            icon: [0.0; 4],
-            bg: 6.0,
-            lpx: row_lpx,
-            mid: false,
-        });
+    ] {
+        push_row(&mut out, px + inner, y, full, row_h, action, label);
+        y += row_h + row_gap;
+    }
+    out.push(Button {
+        x: px + inner,
+        y: y - row_gap * 0.5,
+        w: full,
+        h: 1.0,
+        action: Action::None,
+        label: "",
+        shape: 6.0,
+        tint: [0.20, 0.21, 0.24, 0.85],
+        icon: [0.0; 4],
+        bg: 6.0,
+        lpx: 0.0,
+        mid: false,
+    });
+    push_section(&mut out, px + inner, y, full, sect, "FILES");
+    y += sect;
+    for (action, label) in [(Action::Scenes, "SCENES"), (Action::Objects, "MODELS")] {
+        push_row(&mut out, px + inner, y, full, row_h, action, label);
+        y += row_h + row_gap;
     }
 
     out
@@ -913,34 +973,66 @@ fn plane_hit(camera: &Camera, x: f32, y: f32, w: f32, h: f32, plane_y: f32) -> O
 }
 
 /// The panel: a sheet down the right edge, from under the title bar to the
-/// bottom margin. Everything that is not the scene lives in here.
+/// bottom margin, with a margin off the frame edge.
 fn panel_rect(w: f32, h: f32) -> (f32, f32, f32, f32) {
     let pad = (w * 0.014).clamp(16.0, 34.0);
     let bar_h = (h * 0.075).max(72.0);
-    let pw = (w * 0.30).clamp(340.0, 560.0);
+    let pw = (w * 0.26).clamp(320.0, 460.0);
     let top = bar_h + pad;
-    (w - pad - pw, top, pw, (h - top - pad).max(140.0))
+    (w - pad - pw, top, pw, (h - top - pad).max(120.0))
 }
 
-/// How tall the light block is: a share of the panel, so the rows below it
-/// keep a usable height on a short screen instead of being squeezed flat.
+/// Padding inside the sheet. Nothing touches its edge.
+fn panel_inner(w: f32, h: f32) -> f32 {
+    let (_, _, pw, _) = panel_rect(w, h);
+    (pw * 0.055).clamp(12.0, 24.0)
+}
+
+/// The header row's height.
+fn panel_head_h(w: f32, h: f32) -> f32 {
+    let (_, _, _, ph) = panel_rect(w, h);
+    (ph * 0.050).clamp(28.0, 44.0)
+}
+
+/// A section heading's height.
+fn panel_sect_h(w: f32, h: f32) -> f32 {
+    let (_, _, _, ph) = panel_rect(w, h);
+    (ph * 0.030).clamp(16.0, 26.0)
+}
+
+/// How tall the light block is.
 fn panel_light_h(w: f32, h: f32) -> f32 {
     let (_, _, _, ph) = panel_rect(w, h);
-    (ph * 0.30).clamp(80.0, 240.0)
+    (ph * 0.22).clamp(64.0, 200.0)
 }
 
-/// Where the first row of the panel's rows starts: under the light block.
-fn panel_rows_top(w: f32, h: f32) -> f32 {
-    let (_, py, pw, ph) = panel_rect(w, h);
-    let inner = (pw * 0.05).max(12.0);
-    let head = (ph * 0.055).clamp(15.0, 28.0);
-    py + inner + head + panel_light_h(w, h) + inner * 0.4
+/// Where the light block starts: under its heading.
+fn panel_light_top(w: f32, h: f32) -> f32 {
+    let (_, py, _, _) = panel_rect(w, h);
+    py + panel_inner(w, h)
+        + panel_head_h(w, h)
+        + panel_inner(w, h) * 0.5
+        + panel_sect_h(w, h)
 }
 
-/// The three-dot key in the title bar's right end.
+/// One row height, worked out from what is left after the header, the four
+/// headings, the light block and the hairlines, so the rows always end inside
+/// the sheet.
+fn panel_row_h(w: f32, h: f32) -> f32 {
+    let (_, _, _, ph) = panel_rect(w, h);
+    let used = panel_inner(w, h) * 3.0
+        + panel_head_h(w, h)
+        + panel_inner(w, h) * 0.5
+        + panel_sect_h(w, h) * 4.0
+        + panel_light_h(w, h)
+        + 6.0;
+    ((ph - used).max(12.0) - 12.0 * 3.0) / 12.0
+}
+
+/// The three-dot key in the title bar's right end: a real target, not a dot.
 fn menu_key(w: f32, h: f32) -> (f32, f32, f32, f32) {
     let bar_h = (h * 0.075).max(72.0);
-    let size = (bar_h * 0.44).max(28.0);
+    let size = (bar_h * 0.55).max(48.0);
     let edge = w * 0.06 + bar_h * 0.10;
     (w - edge - size, (bar_h - size) * 0.5, size, size)
 }
@@ -951,13 +1043,12 @@ fn dial_centre(w: f32, h: f32) -> (f32, f32, f32) {
     if w > h * 1.15 {
         // Landscape: the light lives in the panel, under its heading, so the
         // scene underneath it stays clear.
-        let (px, py, pw, ph) = panel_rect(w, h);
-        let inner = (pw * 0.05).max(12.0);
-        let head = (ph * 0.055).clamp(15.0, 28.0);
+        let (px, _, pw, _) = panel_rect(w, h);
+        let inner = panel_inner(w, h);
         let light = panel_light_h(w, h);
-        let r = (light * 0.34).min(pw * 0.17).clamp(16.0, 60.0);
-        let top = py + inner + head;
-        return (px + inner + r, top + light * 0.05 + r, r);
+        let r = (light * 0.30).min(pw * 0.15).clamp(14.0, 54.0);
+        let top = panel_light_top(w, h);
+        return (px + inner + r, top + light * 0.04 + r, r);
     }
     let bar_h = (h * 0.075).max(72.0);
     let r = (h * 0.055).clamp(48.0, 96.0);
@@ -970,15 +1061,14 @@ fn warm_rect(w: f32, h: f32) -> (f32, f32, f32, f32) {
     let (cx, cy, rad) = dial_centre(w, h);
     if w > h * 1.15 {
         // Under the dial, the full width of the panel.
-        let (px, py, pw, ph) = panel_rect(w, h);
-        let inner = (pw * 0.05).max(12.0);
-        let head = (ph * 0.055).clamp(15.0, 28.0);
+        let (px, _, pw, _) = panel_rect(w, h);
+        let inner = panel_inner(w, h);
         let light = panel_light_h(w, h);
-        let height = (rad * 0.34).max(10.0);
-        let top = py + inner + head;
+        let height = (rad * 0.30).clamp(8.0, 16.0);
+        let top = panel_light_top(w, h);
         return (
             px + inner,
-            top + light - height - light * 0.06,
+            top + light - height - light * 0.05,
             pw - inner * 2.0,
             height,
         );
@@ -2980,7 +3070,7 @@ pub fn run(app: AndroidApp) {
                                 py,
                                 pw,
                                 ph,
-                                0.0,
+                                6.0,
                                 [0.055, 0.060, 0.072, 0.985],
                             );
                             // The sun dial, in the panel.
@@ -2997,13 +3087,11 @@ pub fn run(app: AndroidApp) {
                             // A name under the dial, so it reads as a
                             // control and not a smudge.
                             let lpx = (rad * 0.09).clamp(1.8, 3.0);
-                            let lw = crate::font::width("DIRECTION", lpx);
-                            let inner_x = panel_rect(w, h).0 + (panel_rect(w, h).2 * 0.05).max(12.0);
                             push_text(
                                 &mut verts,
                                 "DIRECTION",
-                                (cx - lw * 0.5).max(inner_x),
-                                cy - rad - lpx * 8.0,
+                                cx + rad + lpx * 2.0,
+                                cy - lpx * 2.75,
                                 lpx,
                                 [0.92, 0.93, 0.97, 0.90],
                             );
@@ -3163,25 +3251,60 @@ pub fn run(app: AndroidApp) {
                                     icon = [0.55, 0.95, 0.60, 1.0];
                                 }
                             }
-                            if b.action == Action::Aspect || b.action == Action::Length {
-                                let value = if b.action == Action::Aspect {
-                                    aspect_name(scene.export_aspect).to_string()
+                            let lpx = if b.lpx > 0.0 {
+                                b.lpx
+                            } else {
+                                (b.h * 0.024).clamp(2.2, 6.0)
+                            };
+                            let cap = lpx * 5.5;
+                            if b.icon[3] <= 0.0 {
+                                // A row: the word at the left, its value at
+                                // the right, both inside the row's padding.
+                                let pad = (b.w * 0.045).clamp(8.0, 22.0);
+                                let ly = b.y + (b.h - cap) * 0.5 - cap * 0.14;
+                                if b.mid {
+                                    let lw = crate::font::width(b.label, lpx);
+                                    push_text(
+                                        &mut verts,
+                                        b.label,
+                                        b.x + (b.w - lw) * 0.5,
+                                        ly,
+                                        lpx,
+                                        [0.97, 0.98, 1.0, 0.99],
+                                    );
                                 } else {
-                                    format!("{}s", scene.export_seconds)
-                                };
-                                let vpx = (b.h * 0.034).clamp(2.4, 7.0);
-                                let vwid = crate::font::width(&value, vpx);
-                                push_text(
-                                    &mut verts,
-                                    &value,
-                                    b.x + (b.w - vwid) * 0.5,
-                                    b.y + b.h * 0.16,
-                                    vpx,
-                                    [1.0, 0.86, 0.55, 0.98],
-                                );
+                                    push_text(
+                                        &mut verts,
+                                        b.label,
+                                        b.x + pad,
+                                        ly,
+                                        lpx,
+                                        [0.94, 0.95, 0.98, 0.97],
+                                    );
+                                }
+                                if b.action == Action::Aspect || b.action == Action::Length {
+                                    let value = if b.action == Action::Aspect {
+                                        aspect_name(scene.export_aspect).to_string()
+                                    } else {
+                                        format!("{}s", scene.export_seconds)
+                                    };
+                                    let vw = crate::font::width(&value, lpx);
+                                    push_text(
+                                        &mut verts,
+                                        &value,
+                                        b.x + b.w - pad - vw,
+                                        ly,
+                                        lpx,
+                                        [1.0, 0.86, 0.55, 0.98],
+                                    );
+                                }
+                                continue;
                             }
-                            let iw = b.w * 0.46;
-                            let ih = b.h * 0.46;
+                            // A key with an icon: the mark in the upper part,
+                            // the word centred in the lower part, both inside
+                            // the key.
+                            let iw = b.w * 0.40;
+                            let ih = b.h * 0.40;
                             push_rect(
                                 &mut verts,
                                 b.x + (b.w - iw) * 0.5,
@@ -3191,19 +3314,11 @@ pub fn run(app: AndroidApp) {
                                 shape,
                                 icon,
                             );
-                            // The label is the caption for its control, and
-                            // it is sized by its group so a row of words reads
-                            // as one row.
-                            let lpx = if b.lpx > 0.0 {
-                                b.lpx
-                            } else {
-                                (b.h * 0.024).clamp(2.2, 6.0)
-                            };
                             let lw = crate::font::width(b.label, lpx);
                             let ly = if b.mid {
-                                b.y + (b.h - 7.0 * lpx) * 0.5
+                                b.y + (b.h - cap) * 0.5
                             } else {
-                                b.y + b.h - 7.0 * lpx - b.h * 0.10
+                                (b.y + b.h * 0.58).min(b.y + b.h - cap - b.h * 0.06)
                             };
                             push_text(
                                 &mut verts,
@@ -3213,6 +3328,26 @@ pub fn run(app: AndroidApp) {
                                 lpx,
                                 [0.97, 0.98, 1.0, 0.99],
                             );
+                        }
+                        {
+                            // Three dots, so the key reads as a menu and not
+                            // as a smudge.
+                            let (mx, my, mw, mh) = menu_key(w, h);
+                            let dot = (mw * 0.115).max(3.0);
+                            let step = dot * 2.3;
+                            let cx = mx + mw * 0.5;
+                            let cy = my + mh * 0.5;
+                            for i in 0..3 {
+                                push_rect(
+                                    &mut verts,
+                                    cx + (i as f32 - 1.0) * step - dot * 0.5,
+                                    cy - dot * 0.5,
+                                    dot,
+                                    dot,
+                                    1.0,
+                                    [0.84, 0.87, 0.94, 0.98],
+                                );
+                            }
                         }
                         if let Some((at, note)) = &note {
                             if at.elapsed() < Duration::from_secs(9) {
