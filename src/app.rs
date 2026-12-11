@@ -4853,9 +4853,9 @@ pub fn run(app: AndroidApp) {
                                         }
                                         Action::Floor => {
                                             if scene.file.floor_grid {
-                                                "GRIDZZ".to_string()
+                                                "GRID".to_string()
                                             } else {
-                                                "CLEANZZ".to_string()
+                                                "CLEAN".to_string()
                                             }
                                         }
                                         Action::LightAdd => {

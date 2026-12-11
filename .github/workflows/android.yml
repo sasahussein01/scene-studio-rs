@@ -140,6 +140,9 @@ jobs:
           sha256sum scenestudio.apk | tee SHA256.txt
           ls -l scenestudio.apk
 
+      - name: The screens are in the APK
+        run: python3 tools/strings_check.py scenestudio.apk
+
       - uses: actions/upload-artifact@v4
         with:
           name: scenestudio-apk

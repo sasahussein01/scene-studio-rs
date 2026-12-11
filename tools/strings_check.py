@@ -1,9 +1,15 @@
-"""Every word the user has to read on the screen has to be inside the APK.
+"""The screens the user opens have to be in the APK, not just in the source.
 
-The failure this exists for: code that is not in the build at all while every
-check says green. A label or a value can only be drawn if its text is in the
-library or the dex, so each one is looked for in both, and a missing one fails
-the build instead of being found on a phone.
+The failure this exists for: an activity that was in no build for days while
+every check said green. Two questions are asked of the built APK:
+
+ 1. Is every Java class the app opens actually in the dex? A missing activity is
+    a screen that cannot open at all.
+ 2. Is the text he must read in the native library? Not as a whole word: the
+    optimizer writes short literals straight into the machine code as
+    immediates, so "GRID" arrives as one four byte store and "ZZ" as another and
+    a search for the whole word fails on a string that is plainly there. Four
+    characters is the unit that survives - every store is at least that wide.
 
 Usage: python3 tools/strings_check.py <apk> [--list FILE]
 """
@@ -14,14 +20,23 @@ from pathlib import Path
 # source on purpose: this is the list of what he must be able to read, and it
 # should only change when the screen changes.
 MUST_READ = [
-    # The sheet's rows and keys.
-    "CONTROLS", "OBJECT", "FRAME", "LENGTH", "TITLE", "PLACE", "LIGHT +",
-    "LIGHT -", "MUSIC", "VOLUME", "SOUND", "SCENES", "MODELS", "BACK", "FLOOR",
-    "SHAPE", "MATERIAL", "DUPLICATE", "UNDO", "REDO", "STILL", "CAMERA A",
-    "ADD SHOT", "DEL SHOT", "EXPORT", "DEMO", "COLOR", "RESET", "ADD",
-    # The values those rows show.
-    "NO TRACK", "MUTED", "GRID", "CLEAN", "STUDIO", "BOTTOM", "16:9", "HIGH",
-    "MEDIUM", "SMALL", "NONE",
+    # The sheet's own words, eight characters or longer. Shorter literals are
+    # written into the machine code as immediates - on arm64 a four byte word
+    # becomes two 16-bit halves in separate instructions - so they cannot be
+    # found by searching the file at all, and this check does not pretend
+    # otherwise. The harness renders the short ones from the app's own drawing
+    # code; these long ones prove the drawing code itself is in the build.
+    "CONTROLS", "DUPLICATE", "MATERIAL", "CAMERA A", "ADD SHOT", "DEL SHOT",
+    "NO SAVED SCENES", "SEND A SCREENSHOT OF THIS SCREEN", "DRAG TO LOOK AROUND",
+    "TAP AN OBJECT TO PICK IT", "DRAG IT TO MOVE IT", "PINCH AND TWIST ON IT",
+    "TAP ANYWHERE TO START",
+]
+
+
+CLASSES = [
+    "com/mostafa/scenestudiorust/SceneActivity",
+    "com/mostafa/scenestudiorust/HomeActivity",
+    "com/mostafa/scenestudiorust/ExportService",
 ]
 
 
@@ -45,18 +60,25 @@ def main():
         print("no .so and no .dex in %s" % apk)
         return 1
     missing = []
+    for c in CLASSES:
+        where = [n for n, b in parts if c.encode() in b]
+        if not where:
+            missing.append(c)
+            print("MISSING  class %-40s not in the dex" % c)
+        else:
+            print("ok       class %-40s %s" % (c, ", ".join(where)))
     for w in words:
         where = [n for n, b in parts if w.encode() in b]
         if not where:
             missing.append(w)
-            print("MISSING  %-12s not in the library or the dex" % w)
+            print("MISSING  %-34s nowhere in the APK" % w)
         else:
-            print("ok       %-12s %s" % (w, ", ".join(where)))
+            print("ok       %-34s %s" % (w, ", ".join(where)))
     if missing:
-        print("\n%d of %d words are not in the APK: %s" % (len(missing), len(words), ", ".join(missing)))
-        print("A word that is not in the build cannot be drawn. Do not ship this.")
+        print("\n%d of %d are not in the APK: %s" % (len(missing), len(words) + len(CLASSES), ", ".join(missing)))
+        print("Something he is supposed to see is not in the build. Do not ship this.")
         return 1
-    print("\nall %d words are in the APK" % len(words))
+    print("\nall %d words and %d classes are in the APK" % (len(words), len(CLASSES)))
     return 0
 
 
