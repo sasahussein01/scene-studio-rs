@@ -1,6 +1,9 @@
 package com.mostafa.scenestudiorust;
 
+import android.app.Activity;
 import android.app.NativeActivity;
+import android.content.Intent;
+import android.net.Uri;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.os.Bundle;
@@ -234,6 +237,68 @@ public class SceneActivity extends NativeActivity implements Runnable,
         }
     }
 
+    // ---------------------------------------------------------------- music
+    // Choosing a track is the system's own file picker, not one drawn in the
+    // scene: it is the same picker he knows from every other app, it can reach
+    // his music and his downloads, and it gives back a URI the decoder can
+    // read. No anonymous classes here - this toolchain's dexer dies on them.
+    private static final int REQ_MUSIC = 0x51D;
+    private volatile String musicUri;
+    private volatile boolean musicPicked;
+
+    /** Opens the system picker for an audio file. Called from the native
+     * thread; the intent is started on the UI thread. */
+    public void openMusicPicker() {
+        pendingAction = 3;
+        handler.post(this);
+    }
+
+    private void doOpenMusicPicker() {
+        musicPicked = false;
+        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        i.addCategory(Intent.CATEGORY_OPENABLE);
+        i.setType("audio/*");
+        i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        try {
+            startActivityForResult(i, REQ_MUSIC);
+        } catch (Throwable t) {
+            musicUri = null;
+            musicPicked = false;
+            fail("no file picker", t);
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int request, int result, Intent data) {
+        if (request != REQ_MUSIC) {
+            super.onActivityResult(request, result, data);
+            return;
+        }
+        if (result != Activity.RESULT_OK || data == null || data.getData() == null) {
+            musicUri = null;
+            musicPicked = false;
+            return;
+        }
+        Uri uri = data.getData();
+        // Keep the grant past this screen: a track chosen now is used when he
+        // exports, which can be minutes later.
+        try {
+            getContentResolver().takePersistableUriPermission(
+                    uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        } catch (Throwable t) {
+            // Not every provider offers a persistable grant; the read grant
+            // from the picker still covers this session.
+        }
+        musicUri = uri.toString();
+        musicPicked = true;
+    }
+
+    /** The chosen track's URI, or null when he has not chosen one. Safe from
+     * the native thread: it reads a copy. */
+    public String readMusicUri() {
+        return musicPicked ? musicUri : null;
+    }
+
     private int versionCode() {
         try {
             return getPackageManager().getPackageInfo(getPackageName(), 0).versionCode;
@@ -314,8 +379,10 @@ public class SceneActivity extends NativeActivity implements Runnable,
             pendingAction = 0;
             if (action == 1) {
                 doOpenTitleEditor();
-            } else {
+            } else if (action == 2) {
                 doCloseTitleEditor();
+            } else {
+                doOpenMusicPicker();
             }
             return;
         }

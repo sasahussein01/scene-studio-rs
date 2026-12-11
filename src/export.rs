@@ -9,7 +9,19 @@
 //! after he renews can be the build that proves the muxing path. A setting
 //! would leave the path off in every build that ever reaches his phone.
 
-/// Whether an export carries the track. Off until a build is made to prove it.
+/// Whether an export carries the track.
+///
+/// The plan, written here so it does not live in a conversation:
+///
+/// * Build A, the first one he installs after he renews, keeps this false. What
+///   it has to prove is that the app opens, a project draws, and an export
+///   makes a playable video. If the audio were on as well and the export
+///   failed, nobody could say whether it was the audio or the picture.
+/// * Build B turns it on, once A comes back good. Flipping it is this one line.
+///
+/// The track that ships is a four second tone, so build B's first export will
+/// have a beep under it. That is expected, and it is why B is a build he is
+/// told about rather than a silent change.
 pub const EXPORT_AUDIO: bool = false;
 
 /// The track that ships inside the app. A four second tone: it is here to
