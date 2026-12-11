@@ -623,6 +623,7 @@ uniform_matrix(scene_prog, "u_viewproj", vp)
 uniform3f(scene_prog, "u_cam", *eye)
 uniform3f(scene_prog, "u_sun_dir", *light_dir)
 uniform1f(scene_prog, "u_warm", sun_warm)
+uniform1f(scene_prog, "u_grid_on", 1.0 if os.environ.get("LOOK_FLOOR", "1") == "1" else 0.0)
 
 _prim_table = []
 for pos, _c, _sh, _m, _yaw, _sc in prims:
@@ -676,6 +677,17 @@ uniform1f(post_prog, "u_exposure", 1.0)
 uniform1f(post_prog, "u_punch", 1.0)
 uniform1f(post_prog, "u_sat", float(os.environ.get("SAT", "1.0")))
 uniform1f(post_prog, "u_vignette", 0.35)
+# The backdrop tones and the floor grid, as the app sets them: studio by
+# default, or whatever LOOK_BACKDROP / LOOK_FLOOR ask for.
+_BACK = {
+    0: ((0.340, 0.355, 0.385), (0.105, 0.115, 0.140)),
+    1: ((0.430, 0.395, 0.350), (0.150, 0.130, 0.115)),
+    2: ((0.300, 0.360, 0.440), (0.085, 0.115, 0.170)),
+    3: ((0.030, 0.032, 0.038), (0.008, 0.008, 0.012)),
+}
+_bh, _bz = _BACK[int(os.environ.get("LOOK_BACKDROP", "0"))]
+uniform3f(post_prog, "u_back_horizon", *_bh)
+uniform3f(post_prog, "u_back_zenith", *_bz)
 # framing report: where each primitive lands in normalised device coords
 def ndc(p):
     q = vp @ np.array([p[0], p[1], p[2], 1.0])
@@ -806,6 +818,13 @@ def build_buttons(width, height):
                 "tint": [0.09, 0.11, 0.15, 0.92], "icon": [0.0, 0.0, 0.0, 0.0],
                 "export": False, "bg": 0.0,
                 "lpx": min(max(key * 0.82 * 0.034, 2.4), 6.0), "mid": False})
+    for _i, _lbl in enumerate(["BACK", "FLOOR"]):
+        out.append({"x": W - pad - chip_w,
+                    "y": chip_y + key + gap + (key * 0.82 + gap) * (2 + _i),
+                    "w": chip_w, "h": key * 0.82, "label": _lbl, "shape": 0.0,
+                    "tint": [0.09, 0.11, 0.15, 0.92], "icon": [0.0, 0.0, 0.0, 0.0],
+                    "export": False, "bg": 0.0,
+                    "lpx": min(max(key * 0.82 * 0.034, 2.4), 6.0), "mid": False})
     out.append({"x": W - pad - chip_w, "y": chip_y + key + gap + key * 0.82 + gap,
                 "w": chip_w, "h": key * 0.82, "label": "MODELS", "shape": 0.0,
                 "tint": [0.09, 0.11, 0.15, 0.92], "icon": [0.0, 0.0, 0.0, 0.0],
@@ -907,8 +926,10 @@ if os.environ.get("LAND", "0") != "1":
         push_rect(verts, b["x"] + (b["w"] - iw) * 0.5, b["y"] + b["h"] * 0.10,
                   iw, ih, b["shape"], b["icon"])
         lpx = b.get("lpx") or min(max(b["h"] * 0.024, 2.2), 6.0)
-        if b["label"] in ("SIZE", "LEN", "QUALITY"):
-            val = {"SIZE": "16:9", "LEN": "10s", "QUALITY": "HIGH"}[b["label"]]
+        if b["label"] in ("SIZE", "LEN", "QUALITY", "BACK", "FLOOR"):
+            val = {"SIZE": "16:9", "LEN": "10s", "QUALITY": "HIGH",
+                   "BACK": os.environ.get("LOOK_BACK", "STUDIO"),
+                   "FLOOR": os.environ.get("LOOK_FLOORTXT", "GRID")}[b["label"]]
             vpx = min(max(b["h"] * 0.034, 2.4), 7.0)
             vw2 = text_width(val, vpx)
             push_text(verts, val, b["x"] + (b["w"] - vw2) * 0.5, b["y"] + b["h"] * 0.16,

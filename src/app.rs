@@ -254,6 +254,9 @@ struct Scene {
     /// 0 high, 1 medium, 2 small: a bitrate that scales with the frame, so a
     /// 9:16 phone clip is not spending 16 Mbit/s on a picture a third the size.
     export_quality: u8,
+    /// Which backdrop tone, and whether the floor draws its grid.
+    backdrop: u8,
+    floor_grid: bool,
     /// Camera poses the export flies between, saved with the scene so a
     /// move survives closing the app.
     key_a: Option<Pose>,
@@ -274,6 +277,8 @@ impl Scene {
             export_aspect: 0,
             export_seconds: 10,
             export_quality: 0,
+            backdrop: 0,
+            floor_grid: true,
             cubes: Vec::new(),
             next_color: 0,
             key_a: None,
@@ -376,6 +381,10 @@ enum Action {
     Length,
     /// Export quality: high, medium, small.
     Quality,
+    /// Which backdrop tone the set is shot against.
+    Backdrop,
+    /// The floor's grid on or off: a clean shadow catcher when off.
+    Floor,
     Scenes,
     Still,
     /// The built-in object library: opens the picker.
@@ -691,6 +700,27 @@ fn build_buttons(width: f32, height: f32, open: bool, scroll: f32) -> Vec<Button
         lpx: (key * 0.82 * 0.034).clamp(2.4, 6.0),
         mid: false,
     });
+    // The look of the set, under the list: the backdrop tone and whether the
+    // floor keeps its grid. Two chips, same size as the ones above them.
+    for (i, (action, label)) in [(Action::Backdrop, "BACK"), (Action::Floor, "FLOOR")]
+        .into_iter()
+        .enumerate()
+    {
+        out.push(Button {
+            x: width - pad - chip_w,
+            y: chip_y + key + gap + (key * 0.82 + gap) * (2 + i) as f32,
+            w: chip_w,
+            h: key * 0.82,
+            action,
+            label,
+            shape: 0.0,
+            tint: [0.09, 0.11, 0.15, 0.92],
+            icon: [0.0; 4],
+            bg: 0.0,
+            lpx: (key * 0.82 * 0.034).clamp(2.4, 6.0),
+            mid: false,
+        });
+    }
     // The object library, under the scene list: opens the picker, which holds
     // the objects built into the app and the row for a model read from a file.
     out.push(Button {
@@ -1375,6 +1405,14 @@ fn scene_text(scene: &Scene) -> String {
         "export {} {} {}\n",
         scene.export_aspect, scene.export_seconds, scene.export_quality
     ));
+    // Written as its own line so a scene saved before this build still opens:
+    // a reader that does not know the key skips it, and a scene without it
+    // gets the studio tone and the grid.
+    text.push_str(&format!(
+        "look {} {}\n",
+        scene.backdrop,
+        if scene.floor_grid { 1 } else { 0 }
+    ));
     text.push_str(&format!(
         "sun {:.4} {:.4} {:.4}\n",
         scene.sun_az, scene.sun_el, scene.sun_warm
@@ -1880,6 +1918,14 @@ fn scene_from_text(text: &str) -> Option<Scene> {
             }
             continue;
         }
+        if let (Some("look"), Some(_)) = (words.next(), words.next()) {
+            let nums: Vec<f32> = words.filter_map(|t| t.parse().ok()).collect();
+            if nums.len() >= 2 {
+                scene.backdrop = (nums[0].max(0.0) as u8).min(3);
+                scene.floor_grid = nums[1] > 0.5;
+            }
+            continue;
+        }
         if let (Some("sun"), Some(_)) = (words.next(), words.next()) {
             let nums: Vec<f32> = words.filter_map(|t| t.parse().ok()).collect();
             if nums.len() >= 3 {
@@ -1977,6 +2023,15 @@ fn export_size(aspect: u8) -> (i32, i32) {
         1 => (1080, 1920),
         2 => (1080, 1080),
         _ => (1920, 1080),
+    }
+}
+
+fn backdrop_name(b: u8) -> &'static str {
+    match b {
+        1 => "WARM",
+        2 => "COOL",
+        3 => "BLACK",
+        _ => "STUDIO",
     }
 }
 
@@ -2108,6 +2163,13 @@ impl Backend {
         match self {
             Backend::Full(r) => r.set_safe(on),
             Backend::Simple(r) => r.set_safe(on),
+        }
+    }
+
+    fn set_look(&mut self, backdrop: u8, floor: bool) {
+        match self {
+            Backend::Full(r) => r.set_look(backdrop, floor),
+            Backend::Simple(_) => {}
         }
     }
 
@@ -3417,6 +3479,22 @@ pub fn run(app: AndroidApp) {
                                                     aspect_name(scene.export_aspect)
                                                 ));
                                             }
+                                            Action::Backdrop => {
+                                                scene.backdrop = (scene.backdrop + 1) % 4;
+                                                save_scene(&app, &scene);
+                                                trace::line(&format!(
+                                                    "backdrop {}",
+                                                    scene.backdrop
+                                                ));
+                                            }
+                                            Action::Floor => {
+                                                scene.floor_grid = !scene.floor_grid;
+                                                save_scene(&app, &scene);
+                                                trace::line(&format!(
+                                                    "floor grid {}",
+                                                    scene.floor_grid
+                                                ));
+                                            }
                                             Action::Quality => {
                                                 scene.export_quality =
                                                     (scene.export_quality + 1) % 3;
@@ -3523,6 +3601,7 @@ pub fn run(app: AndroidApp) {
                                 target: camera.target,
                             },
                         };
+                        r.set_look(scene.backdrop, scene.floor_grid);
                         r.draw(
                             &cam,
                             &scene.cubes,
@@ -3800,6 +3879,7 @@ pub fn run(app: AndroidApp) {
                     match &mut renderer {
                     Some(r) => {
                         let (dw, dh) = r.dims();
+                        r.set_look(scene.backdrop, scene.floor_grid);
                         if !DIAGNOSTIC {
                         r.draw(
                             &camera,
@@ -4171,6 +4251,8 @@ pub fn run(app: AndroidApp) {
                                 if b.action == Action::Aspect
                                     || b.action == Action::Length
                                     || b.action == Action::Quality
+                                    || b.action == Action::Backdrop
+                                    || b.action == Action::Floor
                                 {
                                     let value = match b.action {
                                         Action::Aspect => {
@@ -4178,6 +4260,16 @@ pub fn run(app: AndroidApp) {
                                         }
                                         Action::Quality => {
                                             quality_name(scene.export_quality).to_string()
+                                        }
+                                        Action::Backdrop => {
+                                            backdrop_name(scene.backdrop).to_string()
+                                        }
+                                        Action::Floor => {
+                                            if scene.floor_grid {
+                                                "GRID".to_string()
+                                            } else {
+                                                "CLEAN".to_string()
+                                            }
                                         }
                                         _ => format!("{}s", scene.export_seconds),
                                     };

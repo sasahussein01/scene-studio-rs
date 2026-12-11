@@ -68,6 +68,7 @@ uniform float u_has_mr;
 // 0 opaque, 1 mask. A masked texel below the cutoff is thrown away.
 uniform float u_alpha_mode;
 uniform float u_alpha_cutoff;
+uniform float u_grid_on;
 // Ambient occlusion in the red channel, and what the surface emits.
 uniform sampler2D u_occl;
 uniform float u_has_occl;
@@ -176,8 +177,12 @@ void main() {
         float dist = length(v_world.xz - u_cam.xz);
         float fade = 1.0 - smoothstep(12.0, 62.0, dist);
         base = vec3(0.024, 0.027, 0.034);
-        base = mix(base, vec3(0.068, 0.075, 0.090), minor * 0.22 * fade);
-        base = mix(base, vec3(0.125, 0.138, 0.166), major * 0.46 * fade);
+        // The floor can be a clean shadow catcher: same surface, same contact
+        // shadows, no grid lines.
+        if (u_grid_on > 0.5) {
+            base = mix(base, vec3(0.068, 0.075, 0.090), minor * 0.22 * fade);
+            base = mix(base, vec3(0.125, 0.138, 0.166), major * 0.46 * fade);
+        }
         ground_fog = smoothstep(22.0, 95.0, dist);
         float contact = 0.0;
         for (int i = 0; i < 24; ++i) {
@@ -351,6 +356,8 @@ uniform float u_ao;
 uniform vec3 u_cam;
 uniform vec3 u_sun;
 uniform vec2 u_res;
+uniform vec3 u_back_horizon;
+uniform vec3 u_back_zenith;
 out vec4 frag;
 // World position of the nearest surface at this pixel, from the depth buffer.
 vec3 world_at(vec2 uv) {
@@ -464,8 +471,7 @@ void main() {
     vec4 far = u_inv_vp * vec4(v_uv * 2.0 - 1.0, 1.0, 1.0);
     vec3 vdir = normalize(far.xyz / far.w - u_cam);
     float vup = clamp(vdir.y * 0.5 + 0.5, 0.0, 1.0);
-    vec3 backdrop = mix(vec3(0.340, 0.355, 0.385), vec3(0.105, 0.115, 0.140),
-                        smoothstep(0.500, 1.000, vup));
+    vec3 backdrop = mix(u_back_horizon, u_back_zenith, smoothstep(0.500, 1.000, vup));
     float sd = max(dot(vdir, u_sun), 0.0);
     backdrop += vec3(0.55, 0.46, 0.34) * pow(sd, 14.0) * 0.10;
     c = mix(backdrop, c, clamp(s.a, 0.0, 1.0));
@@ -664,6 +670,10 @@ pub struct Renderer {
     /// A 1x1 white texture, bound on every map unit before a draw so no
     /// sampler is ever left pointing at whatever happened to be on unit 0.
     white: glow::Texture,
+    /// The look of the set: which backdrop tone, and whether the floor draws
+    /// its grid or is a clean shadow catcher.
+    look_backdrop: u8,
+    look_floor: bool,
     /// Set when a frame has panicked and the scene is being retried with the
     /// parts a mobile driver is most likely to trip over switched off.
     safe: bool,
@@ -969,6 +979,8 @@ impl Renderer {
             targets,
             white,
             safe: false,
+            look_backdrop: 0,
+            look_floor: true,
             width,
             height,
         })
@@ -1126,6 +1138,12 @@ impl Renderer {
     /// Turn the fragile parts of the scene pass off: no shadow pass, no
     /// shadow map, and an empty contact-shadow table. Used when a frame has
     /// panicked and the frame is being retried rather than given up on.
+    /// Which set this is: backdrop tone and floor style.
+    pub fn set_look(&mut self, backdrop: u8, floor: bool) {
+        self.look_backdrop = backdrop;
+        self.look_floor = floor;
+    }
+
     pub fn set_safe(&mut self, on: bool) {
         self.safe = on;
     }
@@ -1197,6 +1215,11 @@ impl Renderer {
             gl.clear_color(0.0, 0.0, 0.0, 0.0);
             gl.clear(glow::COLOR_BUFFER_BIT | glow::DEPTH_BUFFER_BIT);
 
+            let (back_h, back_z) = backdrop_tones(self.look_backdrop);
+            gl.uniform_1_f32(
+                gl.get_uniform_location(self.scene_prog, "u_grid_on").as_ref(),
+                if self.look_floor { 1.0 } else { 0.0 },
+            );
             let aspect = dst_w as f32 / dst_h as f32;
             let vp = camera.view_proj(aspect);
             let eye = camera.eye();
@@ -1559,6 +1582,18 @@ impl Renderer {
                 gl.get_uniform_location(self.post_prog, "u_sat").as_ref(),
                 1.0,
             );
+            gl.uniform_3_f32(
+                gl.get_uniform_location(self.post_prog, "u_back_horizon").as_ref(),
+                back_h[0],
+                back_h[1],
+                back_h[2],
+            );
+            gl.uniform_3_f32(
+                gl.get_uniform_location(self.post_prog, "u_back_zenith").as_ref(),
+                back_z[0],
+                back_z[1],
+                back_z[2],
+            );
             gl.uniform_1_f32(
                 gl.get_uniform_location(self.post_prog, "u_vignette").as_ref(),
                 vignette,
@@ -1709,6 +1744,17 @@ fn create_target(gl: &glow::Context, width: i32, height: i32) -> Target {
             width,
             height,
         }
+    }
+}
+
+/// The backdrop tones, horizon and zenith, in display values: what the wall
+/// behind the set is lit to. 0 is the studio tone the app has always had.
+pub fn backdrop_tones(which: u8) -> ([f32; 3], [f32; 3]) {
+    match which {
+        1 => ([0.430, 0.395, 0.350], [0.150, 0.130, 0.115]), // warm plaster
+        2 => ([0.300, 0.360, 0.440], [0.085, 0.115, 0.170]), // cool grey
+        3 => ([0.030, 0.032, 0.038], [0.008, 0.008, 0.012]), // near black
+        _ => ([0.340, 0.355, 0.385], [0.105, 0.115, 0.140]), // studio
     }
 }
 
