@@ -4758,6 +4758,9 @@ pub fn run(app: AndroidApp) {
                             }
                         }
 
+                        if std::env::var_os("SCENE_UI_PROBE").is_some() {
+                            log::info!("PROBE loop reached with {} buttons", buttons.len());
+                        }
                         for b in &buttons {
                             // With no track there is nothing for VOLUME or
                             // SOUND to do, so the whole row goes grey rather
@@ -4835,6 +4838,9 @@ pub fn run(app: AndroidApp) {
                                     || b.action == Action::Backdrop
                                     || b.action == Action::Floor
                                 {
+                                    if std::env::var_os("SCENE_UI_PROBE").is_some() {
+                                        log::info!("PROBE value column reached");
+                                    }
                                     let value = match b.action {
                                         Action::Aspect => {
                                             aspect_name(scene.file.export_aspect).to_string()
