@@ -1054,9 +1054,13 @@ if os.environ.get("LAND", "0") != "1":
     _wlpx = min(max(_wh * 0.62, 2.2), 7.0)
     push_text(verts, "WARM", _wx, _wy + _wh * 0.5 + _wlpx * 1.6, _wlpx, [0.92, 0.93, 0.97, 0.90])
 
-    buttons = build_buttons(Wf, Hf)
-    tray = buttons[0]["h"] + max(Hf * 0.055, 34.0)
-    push_rect(verts, 0.0, Hf - tray, Wf, tray, 0.0, [0.05, 0.06, 0.08, 0.58])
+    # PLAY is the one mode with no chrome: no rail, no keys, no sheet, no
+    # status line, and a tap anywhere stops it. PLAYING=1 draws that frame.
+    _playing = os.environ.get("PLAYING", "0") == "1"
+    buttons = [] if _playing else build_buttons(Wf, Hf)
+    if not _playing:
+        tray = buttons[0]["h"] + max(Hf * 0.055, 34.0)
+        push_rect(verts, 0.0, Hf - tray, Wf, tray, 0.0, [0.05, 0.06, 0.08, 0.58])
     for b in buttons:
         if b["bg"] >= 0.0:
             push_quad(verts, b, b["bg"], b["tint"], 0.0)

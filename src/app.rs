@@ -547,12 +547,37 @@ fn objects_ui(w: f32, h: f32) -> ObjectUi {
     }
 }
 
-fn build_buttons(width: f32, height: f32, open: bool, scroll: f32, move_label: &'static str, shot_label: &'static str, ease_label: &'static str, play_label: &'static str) -> Vec<Button> {
+/// The whole screen as one stop key: what is left when a preview runs. No
+/// chrome to look at, and a tap anywhere brings the tools back.
+fn stop_target(width: f32, height: f32) -> Vec<Button> {
+    vec![Button {
+        x: 0.0,
+        y: 0.0,
+        w: width,
+        h: height,
+        action: Action::Play,
+        label: "",
+        shape: 0.0,
+        tint: [0.0; 4],
+        icon: [0.0; 4],
+        bg: -1.0,
+        lpx: 1.0,
+        mid: false,
+    }]
+}
+
+fn build_buttons(width: f32, height: f32, open: bool, scroll: f32, move_label: &'static str, shot_label: &'static str, ease_label: &'static str, play_label: &'static str, playing: bool) -> Vec<Button> {
+    // A running preview is the one mode with no chrome: no rail, no keys, no
+    // sheet, and the whole screen is the stop key, so the tools come back with
+    // a tap anywhere rather than a hunt for a small button.
+    if playing {
+        return stop_target(width, height);
+    }
     // A wider-than-tall screen gets its own arrangement rather than a squeezed
     // copy of the portrait one: the rail down the left, the keys in one row
     // along the bottom, the chips in a row across the top right.
     if width > height * 1.15 {
-        return build_buttons_landscape(width, height, open, scroll, move_label, shot_label, ease_label, play_label);
+        return build_buttons_landscape(width, height, open, scroll, move_label, shot_label, ease_label, play_label, playing);
     }
     // Big controls with real hit targets: the toolbar is the thing he
     // complained was too small, so it is sized from the screen.
@@ -848,7 +873,10 @@ fn push_row(out: &mut Vec<Button>, x: f32, y: f32, w: f32, h: f32, action: Actio
     });
 }
 
-fn build_buttons_landscape(width: f32, height: f32, open: bool, scene_scroll: f32, move_label: &'static str, _shot_label: &'static str, ease_label: &'static str, play_label: &'static str) -> Vec<Button> {
+fn build_buttons_landscape(width: f32, height: f32, open: bool, scene_scroll: f32, move_label: &'static str, _shot_label: &'static str, ease_label: &'static str, play_label: &'static str, playing: bool) -> Vec<Button> {
+    // The playing mode is handled before this is reached, in build_buttons.
+    // Kept in the signature so both arrangements take the same arguments.
+    let _ = playing;
     let pad = (width * 0.014).clamp(16.0, 34.0);
     let rail = rail_width(width);
     let gap = 10.0;
@@ -2940,6 +2968,7 @@ pub fn run(app: AndroidApp) {
                                 shot_label,
                                 ease_label,
                                 if scene.playing { "STOP" } else { "PLAY" },
+                                scene.playing,
                             );
                         }
                     }
@@ -4626,9 +4655,10 @@ pub fn run(app: AndroidApp) {
                                 [0.97, 0.98, 1.0, 0.99],
                             );
                         }
-                        if !scene.menu_open {
+                        if !scene.menu_open && !scene.playing {
                             // The resting state carries one thin line: what
                             // the app is doing, and the frame it will write.
+                            // Not while a preview runs: that frame is the film.
                             let rail = rail_width(w);
                             let pad = (w * 0.014).clamp(16.0, 34.0);
                             let bh = (h * 0.048).clamp(26.0, 42.0);

@@ -41,13 +41,13 @@ fn main() {
     let note: Option<(Instant, String)> = None;
     let dw = w as i32;
     let dh = h as i32;
-    let buttons = if w > h * 1.15 { build_buttons_landscape(w,h,open,0.0,"MOVE","3 SHOTS","SMOOTH",if open {"STOP"} else {"PLAY"}) } else { build_buttons(w,h,open,0.0,"MOVE","3 SHOTS","SMOOTH",if open {"STOP"} else {"PLAY"}) };
+    let buttons = if w > h * 1.15 { build_buttons_landscape(w,h,open,0.0,"MOVE","3 SHOTS","SMOOTH",if open {"STOP"} else {"PLAY"},false) } else { build_buttons(w,h,open,0.0,"MOVE","3 SHOTS","SMOOTH",if open {"STOP"} else {"PLAY"},false) };
     let hit_buttons:Vec<_>=buttons.iter().filter(|b| b.action!=Action::None).collect();
     if w > h * 1.15 {
         // Shut: the bar, the three-dot key, the four rail keys, export. Every
         // one of them is in the bar, the rail or the foot, so nothing of the
         // chrome covers the scene.
-        let closed = build_buttons_landscape(w,h,false,0.0,"MOVE","3 SHOTS","SMOOTH","PLAY");
+        let closed = build_buttons_landscape(w,h,false,0.0,"MOVE","3 SHOTS","SMOOTH","PLAY",false);
         let chit:Vec<_>=closed.iter().filter(|b| b.action!=Action::None).collect();
         // Closed landscape chrome: the five rail squares, EXPORT at the foot,
         // and the three-dot menu in the title bar. The count is written down so
@@ -91,9 +91,9 @@ fn main() {
         // window is not built at all, and scrolled to the end the ones above
         // it are gone. Nothing built may sit outside the window.
         let (vt, vb) = panel_view(w, h);
-        let top_rows: Vec<Action> = build_buttons_landscape(w,h,true,0.0,"MOVE","3 SHOTS","SMOOTH","PLAY")
+        let top_rows: Vec<Action> = build_buttons_landscape(w,h,true,0.0,"MOVE","3 SHOTS","SMOOTH","PLAY",false)
             .into_iter().filter(|b| b.action!=Action::None).map(|b| b.action).collect();
-        let end_rows: Vec<Action> = build_buttons_landscape(w,h,true,panel_max_scroll(w,h),"MOVE","3 SHOTS","SMOOTH","PLAY")
+        let end_rows: Vec<Action> = build_buttons_landscape(w,h,true,panel_max_scroll(w,h),"MOVE","3 SHOTS","SMOOTH","PLAY",false)
             .into_iter().filter(|b| b.action!=Action::None).map(|b| b.action).collect();
         if panel_max_scroll(w,h) > 0.0 {
             // The rule is that the sheet only builds the rows inside the
@@ -105,7 +105,7 @@ fn main() {
         let is_row = |a: Action| matches!(a, Action::Shape | Action::Material | Action::Dup
             | Action::Undo | Action::Redo | Action::Still | Action::KeyA | Action::KeyB
             | Action::Aspect | Action::Length | Action::Scenes | Action::Objects);
-        for b in build_buttons_landscape(w,h,true,panel_max_scroll(w,h)*0.5,"MOVE","3 SHOTS","SMOOTH","PLAY").iter()
+        for b in build_buttons_landscape(w,h,true,panel_max_scroll(w,h)*0.5,"MOVE","3 SHOTS","SMOOTH","PLAY",false).iter()
             .filter(|b| is_row(b.action)) {
             assert!(b.y >= vt - 0.01 && b.y + b.h <= vb + 0.01,
                     "{} is outside the row window @ {}x{}", b.label, w, h);
@@ -165,6 +165,7 @@ version='const VERSION_TEXT: &str = "harness";'
 source= (stub+f'#[path="{root}/src/font.rs"] mod font;\n#[path="{root}/src/ui_font.rs"] mod ui_font;\n'+version+'\n'
         +cut('#[derive(Clone, Copy, PartialEq)]','/// A camera pose')
         +cut('struct Button {','enum ExportState {')
+        +cut('fn stop_target(', 'fn build_buttons(')
         +cut('fn build_buttons(', '/// Take a copy')
         +cut('fn push_text(', 'fn distance_between(')
         +cut('fn panel_rect(', 'fn dial_centre(')
