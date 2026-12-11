@@ -17,7 +17,7 @@ pub fn scale(px: f32) -> f32 {
     // The chrome's `px` was the old grid's unit, where a glyph stood seven of
     // them tall. Keeping that reading means every size in the layout still
     // means the size it meant before, and only the drawing changed.
-    let cap = px * 7.0;
+    let cap = px * 5.5;
     cap / (CAP * EM)
 }
 
