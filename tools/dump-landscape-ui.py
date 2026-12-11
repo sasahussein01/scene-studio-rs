@@ -44,7 +44,13 @@ fn main() {
     let scene = Scene { file: SceneFile { sun_az:args[3].parse().unwrap(), sun_el:args[4].parse().unwrap(), sun_warm:args[5].parse().unwrap(), export_aspect:0, export_seconds:10, shots:Vec::new(), title:None, export_quality:0, backdrop:0, floor_grid:true, lights:Vec::new(), music:None, music_volume:0.8, music_muted:false }, menu_open:open, panel_scroll:scroll, playing:_playing_env };
     let path_note = "GLES3";
     let export_state=ExportState::Idle;
-    let note: Option<(Instant, String)> = None;
+    // NOTE=1 draws the note card the app shows after an export, with the words
+    // it actually uses, so its layout can be looked at without a phone.
+    let note: Option<(Instant, String)> = if std::env::var_os("NOTE").is_some() {
+        Some((Instant::now(), "SAVED TO THE GALLERY\nMOVIES / SCENE STUDIO\nScene Studio 2026-12-11 23-41.mp4".to_string()))
+    } else {
+        None
+    };
     let dw = w as i32;
     let dh = h as i32;
     // PLAYING=1 asks for the frame the app draws while a preview runs: no

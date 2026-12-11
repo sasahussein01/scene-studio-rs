@@ -5135,7 +5135,10 @@ pub fn run(app: AndroidApp) {
                             let ty = by + (bh - tpx * 5.5) * 0.5;
                             let state = match &note {
                                 Some((at, text)) if at.elapsed() < Duration::from_secs(9) => {
-                                    text.as_str()
+                                    // One line only: the card above carries the
+                                    // whole note, and a newline in this strip
+                                    // draws as a box.
+                                    text.lines().next().unwrap_or("READY")
                                 }
                                 _ => "READY",
                             };
