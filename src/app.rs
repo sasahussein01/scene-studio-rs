@@ -3543,28 +3543,28 @@ pub fn run(app: AndroidApp) {
                             6.0,
                             [0.045, 0.049, 0.058, 0.92],
                         );
-                        let px = (bar_h * 0.055).clamp(3.0, 7.0);
-                        let text_y = (bar_h - 7.0 * px) * 0.5;
                         // The bar's box is drawn a little inside its rect, so
                         // the words keep their margin from the edge of the
                         // pill he sees, not from the edge of the screen.
                         let edge = w * 0.06 + bar_h * 0.10;
+                        // One string: the name, the build, and which renderer
+                        // is drawing. Sized to the room the bar actually has,
+                        // so it can never run under the menu key.
+                        let title =
+                            format!("SCENE STUDIO {} {}", VERSION_TEXT, path_note);
+                        let room = w - edge * 2.0 - menu_key(w, h).2;
+                        let mut px = (bar_h * 0.055).clamp(3.0, 7.0);
+                        while px > 3.0 && crate::font::width(&title, px) > room {
+                            px -= 0.25;
+                        }
+                        let text_y = (bar_h - 7.0 * px) * 0.5;
                         push_text(
                             &mut verts,
-                            "SCENE STUDIO",
+                            &title,
                             edge,
                             text_y,
                             px,
                             [0.95, 0.96, 1.0, 0.96],
-                        );
-                        let vw = crate::font::width(VERSION_TEXT, px);
-                        push_text(
-                            &mut verts,
-                            VERSION_TEXT,
-                            w - vw - edge - menu_key(w, h).2 - edge * 0.25,
-                            text_y,
-                            px,
-                            [0.72, 0.80, 0.98, 0.96],
                         );
                         if scene.menu_open {
                             // The sheet first, so the light controls sit on
@@ -4054,29 +4054,6 @@ pub fn run(app: AndroidApp) {
                                 y,
                                 foot_px,
                                 [0.95, 0.72, 0.32, 0.95],
-                            );
-                        }
-                        {
-                            // Two lines that say which build this is and which
-                            // renderer is drawing, so a screenshot answers both
-                            // questions without anyone having to ask.
-                            let px = (h / 210.0).clamp(1.7, 3.0);
-
-                            push_text(
-                                &mut verts,
-                                &format!("SCENE STUDIO {}", VERSION_TEXT),
-                                px * 3.2,
-                                px * 3.0,
-                                px,
-                                [0.80, 0.85, 0.95, 0.72],
-                            );
-                            push_text(
-                                &mut verts,
-                                path_note,
-                                px * 3.2,
-                                px * 12.0,
-                                px,
-                                [0.80, 0.85, 0.95, 0.72],
                             );
                         }
                         if let Some(note) = backend_note {

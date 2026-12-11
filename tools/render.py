@@ -854,15 +854,14 @@ if os.environ.get("LAND", "0") != "1":
     px = min(max(bar_h * 0.055, 3.0), 7.0)
     text_y = (bar_h - 7.0 * px) * 0.5
     _edge = Wf * 0.06 + bar_h * 0.10
-    # The two diagnostic lines app.rs draws at the very top left: the build and
-    # the renderer path, so a screenshot answers both questions.
-    _dpx = min(max(Hf / 210.0, 1.7), 3.0)
-    push_text(verts, "SCENE STUDIO " + VERSION_TEXT, _dpx * 3.2, _dpx * 3.0, _dpx,
-              [0.80, 0.85, 0.95, 0.72])
-    push_text(verts, "GLES3", _dpx * 3.2, _dpx * 12.0, _dpx, [0.80, 0.85, 0.95, 0.72])
-    push_text(verts, "SCENE STUDIO", _edge, text_y, px, [0.95, 0.96, 1.0, 0.96])
-    vw = text_width(VERSION_TEXT, px)
-    push_text(verts, VERSION_TEXT, Wf - vw - _edge, text_y, px, [0.72, 0.80, 0.98, 0.96])
+    # app.rs draws one string in the bar, sized to the room it has.
+    _title = "SCENE STUDIO " + VERSION_TEXT + " GLES3"
+    _room = Wf - _edge * 2.0 - 74.0
+    _tpx = min(max(max(Hf * 0.075, 72.0) * 0.055, 3.0), 7.0)
+    while _tpx > 3.0 and text_width(_title, _tpx) > _room:
+        _tpx -= 0.25
+    push_text(verts, _title, _edge, (max(Hf * 0.075, 72.0) - 7.0 * _tpx) * 0.5, _tpx,
+              [0.95, 0.96, 1.0, 0.96])
     # The sun dial, under the title bar, mirroring app.rs dial_centre.
     _dbar = max(Hf * 0.075, 72.0)
     _dr = min(max(Hf * 0.055, 48.0), 96.0)
