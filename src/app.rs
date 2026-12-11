@@ -897,6 +897,38 @@ fn push_text(verts: &mut Vec<f32>, text: &str, x: f32, y: f32, px: f32, color: [
     }
 }
 
+/// The credit card for the bundled models: two small lines in the bottom-left
+/// corner over a scrim sized to the text. Drawn on the screen and into an
+/// exported frame, so a video carries the attribution the licence asks for.
+fn credits_card(_w: f32, h: f32) -> Vec<f32> {
+    let mut out = Vec::new();
+    let px = (h / 200.0).clamp(1.9, 3.4);
+    let line_h = 6.2 * px;
+    let pad = px * 2.6;
+    let n = crate::demo::CREDITS.len() as f32;
+    let widest = crate::demo::CREDITS
+        .iter()
+        .map(|l| crate::font::width(l, px))
+        .fold(0.0f32, f32::max);
+    let x0 = px * 3.2;
+    let y0 = h - pad * 2.0 - line_h * n;
+    push_rect(
+        &mut out,
+        x0 - pad,
+        y0 - pad,
+        widest + pad * 2.0,
+        line_h * n + pad * 2.0,
+        pad,
+        [0.02, 0.03, 0.05, 0.42],
+    );
+    let mut y = y0;
+    for line in crate::demo::CREDITS.iter() {
+        push_text(&mut out, line, x0, y, px, [0.78, 0.82, 0.90, 0.60]);
+        y += line_h;
+    }
+    out
+}
+
 fn push_rect(
     verts: &mut Vec<f32>,
     x: f32,
@@ -3164,6 +3196,27 @@ pub fn run(app: AndroidApp) {
                             crate::gfx::sun_dir(scene.sun_az, scene.sun_el),
                             scene.sun_warm,
                         );
+                        // A video carries the attribution too: the CC-BY
+                        // models ship inside the app, and a clip of them
+                        // without the credit line would break the one
+                        // condition of the licence. Scenes without one of
+                        // those models get no line.
+                        let ccby = scene.cubes.iter().any(|c| {
+                            if crate::shapes::shape_of(c.2) != crate::shapes::SHAPE_IMPORTED {
+                                return false;
+                            }
+                            let slot = crate::shapes::slot_of(c.2);
+                            match models.get(slot) {
+                                Some(m) => crate::demo::MODELS.iter().any(|d| d.name == m.0),
+                                None => false,
+                            }
+                        });
+                        if ccby {
+                            r.draw_ui(
+                                &credits_card(job.width as f32, job.height as f32),
+                                0.0,
+                            );
+                        }
                         e.presentation_time(job.surface, job.presentation_time_ns());
                         e.swap(job.surface);
                         job.drain(0);
@@ -3890,42 +3943,9 @@ pub fn run(app: AndroidApp) {
                             );
                         }
                         if demo_card {
-                            // The credits for the models that ship in the app:
-                            // two small lines in the bottom corner, quiet
-                            // enough not to compete with the scene, over a
-                            // scrim sized to the text so they stay legible on
-                            // the floor. A tap anywhere puts them away.
-                            let px = (h / 200.0).clamp(1.9, 3.4);
-                            let line_h = 6.2 * px;
-                            let pad = px * 2.6;
-                            let n = crate::demo::CREDITS.len() as f32;
-                            let widest = crate::demo::CREDITS
-                                .iter()
-                                .map(|l| crate::font::width(l, px))
-                                .fold(0.0f32, f32::max);
-                            let x0 = px * 3.2;
-                            let y0 = h - pad * 2.0 - line_h * n;
-                            push_rect(
-                                &mut verts,
-                                x0 - pad,
-                                y0 - pad,
-                                widest + pad * 2.0,
-                                line_h * n + pad * 2.0,
-                                pad,
-                                [0.02, 0.03, 0.05, 0.42],
-                            );
-                            let mut y = y0;
-                            for line in crate::demo::CREDITS.iter() {
-                                push_text(
-                                    &mut verts,
-                                    line,
-                                    x0,
-                                    y,
-                                    px,
-                                    [0.78, 0.82, 0.90, 0.60],
-                                );
-                                y += line_h;
-                            }
+                            // The credits for the models that ship in the app.
+                            // A tap anywhere puts them away.
+                            verts.extend_from_slice(&credits_card(w, h));
                         }
                         if objects_open {
                             let ui = objects_ui(w, h);

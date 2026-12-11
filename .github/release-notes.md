@@ -1,7 +1,6 @@
-The floor grid fades with distance on the GLES2 fallback too, so the far floor
-stops turning into a moire band on a driver that refuses a GLES3 context. The
-GLES3 path already did this.
+An exported video now carries the credit line for the bundled CC-BY models, in
+the same corner and the same words as the screen, drawn into the encoded frame
+rather than only the interface. Scenes made of your own models get no line.
 
-The harness renders the demo scene the way the app draws it: the app's camera
-pose, the floor from the same shader numbers, and a scene pass the export path
-can be checked against.
+The GLES2 fallback's floor grid fades with distance like the main renderer's,
+so the far floor no longer reads as noise on a driver without GLES3.
