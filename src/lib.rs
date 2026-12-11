@@ -16,6 +16,7 @@ mod gfx;
 mod glb;
 mod mediastore;
 
+mod music_picker;
 mod obj;
 mod paint;
 mod readout;

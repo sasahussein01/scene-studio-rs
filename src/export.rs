@@ -11,18 +11,25 @@
 
 /// Whether an export carries the track.
 ///
-/// The plan, written here so it does not live in a conversation:
+/// Two switches, because each build has to answer one question. The plan,
+/// written here so it does not live in a conversation:
 ///
-/// * Build A, the first one he installs after he renews, keeps this false. What
-///   it has to prove is that the app opens, a project draws, and an export
-///   makes a playable video. If the audio were on as well and the export
-///   failed, nobody could say whether it was the audio or the picture.
-/// * Build B turns it on, once A comes back good. Flipping it is this one line.
+/// * Build A, the first one he installs after he renews: both false. It proves
+///   the app opens, a project draws, and an export makes a playable video.
+/// * Build B: this one true, EXPORT_OWN_TRACK still false. It proves the muxer
+///   with the shipped tone and nothing else in the way. Its first export will
+///   have a four second beep under it, which is expected, and it is why B is a
+///   build he is told about rather than a silent change.
+/// * Build C: EXPORT_OWN_TRACK true, so his own file goes through the decode
+///   and encode chain. It proves the chain, with the muxer already proven.
 ///
-/// The track that ships is a four second tone, so build B's first export will
-/// have a beep under it. That is expected, and it is why B is a build he is
-/// told about rather than a silent change.
+/// Flipping either is one line. Two things at once and a failure would not say
+/// which of them did it.
 pub const EXPORT_AUDIO: bool = false;
+
+/// Whether the track is his own file rather than the shipped tone. Needs the
+/// decode and encode chain, so it waits for the muxer to be proven.
+pub const EXPORT_OWN_TRACK: bool = false;
 
 /// The track that ships inside the app. A four second tone: it is here to
 /// prove the muxing path, not to be music, and the file says so in its name.
