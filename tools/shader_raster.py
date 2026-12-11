@@ -104,14 +104,52 @@ H = int(sys.argv[4]) if len(sys.argv) > 4 else 1080
 model, out_path = sys.argv[1], sys.argv[2]
 
 # ---- geometry and texture, from the app's own reader ----------------------
-run = subprocess.run([sys.executable, str(ROOT / 'tools/glb-desktop.py'), model],
+ROW = model == '--row'
+
+
+def sphere(cx, cy, cz, r, mat, lat=48, lon=96):
+    verts, idx = [], []
+    for i in range(lat + 1):
+        th = math.pi * i / lat
+        for j in range(lon + 1):
+            ph = 2.0 * math.pi * j / lon
+            nx, ny, nz = math.sin(th) * math.cos(ph), math.cos(th), math.sin(th) * math.sin(ph)
+            verts += [cx + nx * r, cy + ny * r, cz + nz * r, nx, ny, nz,
+                      float(mat), 1.0, 1.0, j / lon, 1.0 - i / lat]
+    for i in range(lat):
+        for j in range(lon):
+            a = i * (lon + 1) + j
+            b = a + lon + 1
+            idx += [a, b, a + 1, a + 1, b, b + 1]
+    return verts, idx
+
+
+if ROW:
+    # Three spheres, one material each, so the environment has to show itself:
+    # a mirror, a brushed metal, and a matte dielectric.
+    ROW_MATERIALS = [
+        (np.array([1.0, 1.0, 1.0]), 1.0, 0.05),
+        (np.array([1.0, 0.78, 0.42]), 1.0, 0.40),
+        (np.array([0.62, 0.10, 0.10]), 0.0, 0.30),
+    ]
+    all_v, all_i = [], []
+    for k, (_, _, _) in enumerate(ROW_MATERIALS):
+        v, i = sphere(-1.25 + 1.25 * k, 0.0, 0.0, 0.55, k)
+        base = len(all_v) // 11
+        all_v += v
+        all_i += [x + base for x in i]
+    verts = np.array(all_v, np.float64).reshape(-1, 11)
+    idx = np.array(all_i, np.uint16).reshape(-1, 3)
+    tex = np.ones((2, 2, 3))
+else:
+    run = subprocess.run([sys.executable, str(ROOT / 'tools/glb-desktop.py'), model],
                      capture_output=True, text=True)
-print(run.stdout.strip())
-if run.returncode != 0:
-    raise SystemExit(run.stdout + run.stderr)
-verts = np.fromfile('/tmp/glb_verts.bin', np.float32).reshape(-1, 11).astype(np.float64)
-idx = np.fromfile('/tmp/glb_idx.bin', np.uint16).reshape(-1, 3)
-tex = np.asarray(Image.open('/tmp/glb_image.bin').convert('RGB'), dtype=np.float64) / 255.0
+    print(run.stdout.strip())
+    if run.returncode != 0:
+        raise SystemExit(run.stdout + run.stderr)
+    verts = np.fromfile('/tmp/glb_verts.bin', np.float32).reshape(-1, 11).astype(np.float64)
+    idx = np.fromfile('/tmp/glb_idx.bin', np.uint16).reshape(-1, 3)
+    tex = np.asarray(Image.open('/tmp/glb_image.bin').convert('RGB'), dtype=np.float64) / 255.0
 TH, TW = tex.shape[:2]
 
 pos, nrm, col, uv = verts[:, 0:3], verts[:, 3:6], verts[:, 6:9], verts[:, 9:11]
@@ -144,6 +182,8 @@ world = np.zeros((H, W, 3))
 normal = np.zeros((H, W, 3))
 tcol = np.ones((H, W, 3))
 tuv = np.zeros((H, W, 2))
+tmat = np.zeros((H, W))
+tmat = np.zeros((H, W))
 for tri in idx:
     x0, y0, z0 = sx[tri], sy[tri], sz[tri]
     area = (x0[1] - x0[0]) * (y0[2] - y0[0]) - (x0[2] - x0[0]) * (y0[1] - y0[0])
@@ -169,6 +209,8 @@ for tri in idx:
     iw = w0 / w[tri[0]] + w1 / w[tri[1]] + w2 / w[tri[2]]
     p0, p1, p2 = (w0 / w[tri[0]]) / iw, (w1 / w[tri[1]]) / iw, (w2 / w[tri[2]]) / iw
     sel = np.where(hit)
+    tmat[ymin:ymax + 1, xmin:xmax + 1][sel] = (
+        p0[sel] * col[tri[0]][0] + p1[sel] * col[tri[1]][0] + p2[sel] * col[tri[2]][0])
     for src, dest in ((pos, world), (nrm, normal), (col, tcol), (uv, tuv)):
         dest[ymin:ymax + 1, xmin:xmax + 1][sel] = (
             p0[sel][:, None] * src[tri[0]] + p1[sel][:, None] * src[tri[1]] + p2[sel][:, None] * src[tri[2]])
@@ -194,8 +236,14 @@ if _os.environ.get('HAS_TEX', '1') == '0':
     tex_rgb = tcol[covered]
 else:
     tex_rgb = albedo_tex
-base = U_BASE * tex_rgb
-rough, metal = U_ROUGH, U_METAL
+if ROW:
+    mid = np.clip(tmat[covered].round().astype(int), 0, len(ROW_MATERIALS) - 1)
+    base = np.stack([ROW_MATERIALS[k][0] for k in mid]) * tex_rgb
+    metal = np.array([ROW_MATERIALS[k][1] for k in mid], np.float64)
+    rough = np.array([ROW_MATERIALS[k][2] for k in mid], np.float64)
+else:
+    base = U_BASE * tex_rgb
+    rough, metal = np.full(len(base), U_ROUGH), np.full(len(base), U_METAL)
 
 l = SUN
 key_col = mix(KEY_LO, KEY_HI, U_WARM) * KEY_SCALE
@@ -204,16 +252,18 @@ fill_col = FILL_COL
 ndl = np.maximum(n @ l, 0.0)
 ndf = np.maximum(n @ fl, 0.0)
 vis = 1.0 if U_SHADOW_ON < 0.5 else 1.0
-albedo = base * (1.0 - metal)
+metal = np.asarray(metal, np.float64).reshape(-1)
+rough = np.asarray(rough, np.float64).reshape(-1)
+albedo = base * (1.0 - metal)[:, None]
 c = albedo * (key_col * ndl[:, None] * vis + fill_col * ndf[:, None])
 # Diffuse irradiance comes from the same environment, not from a flat fill:
 # a white surface facing the sky picks up more than one facing the floor.
 c = c + albedo * env_at(n) * 0.42
-f0 = mix(np.full(3, 0.05), base, metal)
+f0 = mix(np.full(3, 0.05), base, metal[:, None])
 h = norm(l + v)
 ndh = np.maximum((n * h).sum(1), 0.0)
 ndv = np.maximum((n * v).sum(1), 1e-4)
-a = max(rough * rough, 0.002)
+a = np.maximum(rough * rough, 0.002)
 a2 = a * a
 dd = ndh * ndh * (a2 - 1.0) + 1.0
 D = a2 / (np.pi * dd * dd)
@@ -229,7 +279,7 @@ kl = kd / np.sqrt(np.maximum(kd2, 1e-4))[:, None]
 kndl = np.maximum((n * kl).sum(1), 0.0)
 c = c + albedo * KICK_COL * (kndl * KICK_SCALE / (1.0 + kd2 * KICK_FALL))[:, None]
 R = -v + 2.0 * (n * v).sum(1)[:, None] * n
-Rr = norm(mix(R, n, rough * 0.85))
+Rr = norm(mix(R, n, (rough * 0.85)[:, None]))
 upr = np.clip(Rr[:, 1] * 0.5 + 0.5, 0, 1)
 sky_h = mix(SKY_H_LO, SKY_H_HI, U_WARM)
 sky_z = mix(SKY_Z_LO, SKY_Z_HI, U_WARM)
@@ -244,7 +294,7 @@ f_refl = mix(0.05 + 0.95 * fres * refl_edge, 0.52 + 0.48 * fres, metal)
 # The reflection is the environment along the reflection vector, pulled
 # toward the normal as the surface gets rougher, which is what makes a rough
 # metal read as brushed and a smooth one as a mirror.
-c = c + env_at(Rr) * mix(np.ones(3), base * 1.85, metal) * f_refl[:, None] * mix(1.0, 0.34, rough)
+c = c + env_at(Rr) * mix(np.ones(3), base * 1.85, metal[:, None]) * f_refl[:, None] * mix(1.0, 0.34, rough)[:, None]
 rim = (1.0 - np.maximum((n * v).sum(1), 0.0)) ** 4
 rim_tint = np.clip(base @ np.array([0.2126, 0.7152, 0.0722]), 0, 1)
 c = c + RIM_COL * (rim * RIM_SCALE * (0.18 + 0.82 * rim_tint))[:, None]
