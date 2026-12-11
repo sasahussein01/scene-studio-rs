@@ -2262,9 +2262,9 @@ fn startup_lines(
 #[allow(clippy::too_many_arguments)]
 fn push_startup(
     verts: &mut Vec<f32>,
+    w: f32,
     h: f32,
     px: f32,
-    y: f32,
     step: f32,
     version: &str,
     path: &str,
@@ -2272,14 +2272,35 @@ fn push_startup(
     objects: usize,
     failure: &str,
 ) {
-    let mut y = y;
+    // Under the title bar, which already carries the build and the path: the
+    // launch line adds what the bar cannot say, and it must not sit on top of
+    // the words that are already there.
+    let mut y = (h * 0.082).max(px * 3.4);
     let px = px.min((h / 175.0).clamp(2.0, 3.4));
     // Clear of a camera cutout rather than centred in the safe area: the phone
     // is held either way up in landscape, so the hole is on one edge on one
     // rotation and the other edge on the other. An inset wide enough for the
     // punch hole keeps the line readable whichever way round it is.
-    let left = (h * 0.075).max(px * 3.2);
-    for text in startup_lines(version, path, scene_name, objects, failure) {
+    // Right of the tool rail, which owns the top left corner: the line says
+    // what is running, it does not get to sit on the keys.
+    let left = rail_width(w).max(h * 0.075) + px * 2.0;
+    let lines = startup_lines(version, path, scene_name, objects, failure);
+    // A plate behind the words: the line sits over the tool rail, and text on
+    // top of a key is unreadable exactly when it matters.
+    let widest = lines
+        .iter()
+        .map(|l| crate::font::width(l, px))
+        .fold(0.0f32, f32::max);
+    push_rect(
+        verts,
+        left - px * 2.0,
+        y - px * 2.4,
+        widest + px * 4.0,
+        step * lines.len() as f32 + px * 2.0,
+        4.0,
+        [0.02, 0.03, 0.05, 0.82],
+    );
+    for text in lines {
         push_text(verts, &text, left, y, px, [0.88, 0.93, 1.0, 0.96]);
         y += step;
     }
@@ -5232,9 +5253,9 @@ pub fn run(app: AndroidApp) {
                             let name = current.clone().unwrap_or_else(|| "NEW".to_string());
                             push_startup(
                                 &mut verts,
+                                w,
                                 h,
                                 px,
-                                y,
                                 step,
                                 VERSION_TEXT,
                                 path_note,

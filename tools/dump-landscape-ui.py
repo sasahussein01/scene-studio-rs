@@ -212,6 +212,15 @@ tail='''
     for v in verts { out.write_all(&v.to_le_bytes()).unwrap(); }
 }
 '''
+# The launch line, drawn by the app's own push_startup so the frame is the app's
+# drawing and not a second implementation of it. STARTUP=1 turns it on.
+startup_call = """
+    if std::env::var_os("STARTUP").is_some() {
+        let _px = ((h as f32) / 175.0).clamp(2.0, 3.4);
+        push_startup(&mut verts, w as f32, h as f32, _px, _px * 8.6,
+                     "0.104.0", "GLES3", "SCENE-12", 7, "NONE");
+    }
+"""
 version='const VERSION_TEXT: &str = "harness";'
 source= (stub+f'#[path="{root}/src/font.rs"] mod font;\n#[path="{root}/src/ui_font.rs"] mod ui_font;\n#[path="{root}/src/shapes.rs"] mod shapes;\n'+version+'\n'
         +cut('#[derive(Clone, Copy, PartialEq)]','/// A camera pose')
@@ -228,6 +237,7 @@ source= (stub+f'#[path="{root}/src/font.rs"] mod font;\n#[path="{root}/src/ui_fo
         +cut('fn quality_name(', '\n}',s.index('fn quality_name('))+'\n}\n'
         +cut('fn backdrop_name(', '\n}',s.index('fn backdrop_name('))+'\n}\n'
         +head+cut('let mut verts = Vec::new();','// What the selected object',s.index('let (w, h) = (dw as f32, dh as f32);'))
+        +startup_call
         +cut('for b in &buttons {','if let Some((at, note)) = &note')+tail)
 
 def compile_ui(directory):
