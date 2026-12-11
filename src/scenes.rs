@@ -70,6 +70,34 @@ impl Store {
         self.dir.join(MARKER)
     }
 
+    /// Where a scene came from on load.
+    pub fn load_with_backup(&self) -> Option<Loaded> {
+        if let Ok(text) = fs::read_to_string(self.working_path()) {
+            if looks_like_scene(&text) {
+                return Some(Loaded { text, from: LoadSource::Working });
+            }
+            // It is not a scene. Keep the bytes beside the good ones before
+            // anything replaces them, and only the first time: an older broken
+            // copy is not worth more than the one that made him fall back.
+            let bad = PathBuf::from(format!("{}.bad", self.working_path().display()));
+            if !bad.exists() {
+                let _ = fs::write(&bad, &text);
+            }
+        }
+        let (bak, bak2) = backup_paths(&self.working_path());
+        if let Ok(text) = fs::read_to_string(&bak) {
+            if looks_like_scene(&text) {
+                return Some(Loaded { text, from: LoadSource::Backup });
+            }
+        }
+        if let Ok(text) = fs::read_to_string(&bak2) {
+            if looks_like_scene(&text) {
+                return Some(Loaded { text, from: LoadSource::Backup2 });
+            }
+        }
+        None
+    }
+
     /// The working scene, as written.
     pub fn working(&self) -> Option<String> {
         fs::read_to_string(self.working_path()).ok()
@@ -240,15 +268,49 @@ fn backup_paths(path: &Path) -> (PathBuf, PathBuf) {
     (bak, bak2)
 }
 
+/// Where a scene came from, so the app can say when it had to fall back.
+#[derive(Debug, PartialEq)]
+pub enum LoadSource {
+    Working,
+    Backup,
+    Backup2,
+}
+
+/// A scene as read from disk, and which file it came from.
+#[derive(Debug, PartialEq)]
+pub struct Loaded {
+    pub text: String,
+    pub from: LoadSource,
+}
+
+/// Whether this still looks like a scene: the header, and at least one line
+/// that reads as an object. Deliberately structural rather than a full parse,
+/// because this module knows nothing about the format beyond its shape.
+pub fn looks_like_scene(text: &str) -> bool {
+    let mut lines = text.lines();
+    match lines.next().map(str::trim) {
+        Some("scenestudio 2") | Some("scenestudio 1") => {}
+        _ => return false,
+    }
+    lines.any(|line| {
+        let mut words = line.split_whitespace();
+        let first = match words.next() {
+            Some(w) => w,
+            None => return false,
+        };
+        first.parse::<f32>().is_ok() && words.count() + 1 >= 6
+    })
+}
+
 fn keep_previous(path: &Path) {
     let text = match fs::read_to_string(path) {
         Ok(t) => t,
         Err(_) => return,
     };
-    // Only a file that still says it is a scene is worth keeping: if the last
-    // save wrote something that is not a scene, the good backup behind it is
-    // worth more than this one.
-    if !text.starts_with("scenestudio ") {
+    // Only a file that still looks like a scene is worth keeping: if the last
+    // save wrote something that is not one, the good backup behind it is worth
+    // more than this one.
+    if !looks_like_scene(&text) {
         return;
     }
     let (bak, bak2) = backup_paths(path);

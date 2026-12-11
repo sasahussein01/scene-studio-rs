@@ -1841,10 +1841,26 @@ fn wrap_path(text: &str, width: usize) -> Vec<String> {
 }
 
 fn load_scene(app: &AndroidApp) -> Option<Scene> {
-    let path = scene_path(app)?;
-    let text = std::fs::read_to_string(&path).ok()?;
-    scene_from_text(&text)
+    let dir = app.internal_data_path()?;
+    let loaded = scenes::Store::new(dir).load_with_backup()?;
+    match loaded.from {
+        scenes::LoadSource::Working => {}
+        scenes::LoadSource::Backup => {
+            RESTORED_FROM.store(1, Ordering::Relaxed);
+            log::warn!("scene did not parse; loaded the backup beside it");
+        }
+        scenes::LoadSource::Backup2 => {
+            RESTORED_FROM.store(2, Ordering::Relaxed);
+            log::warn!("scene and its newest backup did not parse; loaded the older backup");
+        }
+    }
+    scene_from_text(&loaded.text)
 }
+
+/// 0 when the scene loaded as written, 1 or 2 when it came from a backup. The
+/// read-out says so, because a scene that quietly comes back a save older is
+/// something he needs to know, not something to hide.
+static RESTORED_FROM: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 
 fn scene_from_text(text: &str) -> Option<Scene> {
     let mut file = match scene_format::parse(text) {
@@ -2716,15 +2732,24 @@ pub fn run(app: AndroidApp) {
                 || egl_swap_error != 0
                 || scene_error != 0
                 || !matches!(path_note, "GLES3");
-            let text = if failing || frame_no < 240 {
-                readout_text(
+            let restored = RESTORED_FROM.load(Ordering::Relaxed);
+            let text = if failing || frame_no < 240 || (restored != 0 && frame_no < 1800) {
+                let mut text = String::new();
+                if restored != 0 {
+                    text.push_str(&format!(
+                        "RESTORED FROM {} (scene.txt did not read as a scene)\n",
+                        if restored == 1 { "scene.txt.bak" } else { "scene.txt.bak2" }
+                    ));
+                }
+                text.push_str(&readout_text(
                     &gl,
                     &egl,
                     window_surface,
                     frame_no,
                     last_gl_error,
                     egl_swap_error,
-                )
+                ));
+                text
             } else {
                 String::new()
             };

@@ -542,6 +542,97 @@ fn main() {
         );
     }
 
+    // 14. A scene that does not read as a scene falls back to the backup
+    //     beside it, keeps the broken bytes, and says which file it used.
+    {
+        println!("\n14. a broken scene falls back to its backup");
+        let d = dir("fallback");
+        put(&d.join("scene.txt"), "this is not a scene at all");
+        put(&d.join("scene.txt.bak"), OLD);
+        let store = Store::new(&d);
+        let loaded = store.load_with_backup().expect("the backup must be used");
+        check("the backup is what loads", loaded.text == OLD, &format!("{:?}", loaded.text));
+        check(
+            "and it says it came from the backup",
+            loaded.from == scenes::LoadSource::Backup,
+            &format!("{:?}", loaded.from),
+        );
+        check(
+            "the broken file is kept untouched beside it",
+            get(&d.join("scene.txt.bad")) == "this is not a scene at all",
+            &format!("{:?}", get(&d.join("scene.txt.bad"))),
+        );
+        check(
+            "and the working file is left alone until a save replaces it",
+            get(&d.join("scene.txt")) == "this is not a scene at all",
+            &format!("{:?}", get(&d.join("scene.txt"))),
+        );
+
+        // A header with no objects in it is not a scene either.
+        let d2 = dir("fallback-empty");
+        put(&d2.join("scene.txt"), "scenestudio 2\nexport 16 9 6\n");
+        put(&d2.join("scene.txt.bak"), OLD);
+        let loaded = Store::new(&d2).load_with_backup().expect("backup");
+        check("a scene with no objects falls back too", loaded.text == OLD, &format!("{:?}", loaded.from));
+    }
+
+    // 15. No working scene at all: the backup is still worth loading.
+    {
+        println!("\n15. a missing scene file falls back to the backup");
+        let d = dir("fallback-missing");
+        put(&d.join("scene.txt.bak"), OLD);
+        let loaded = Store::new(&d).load_with_backup().expect("backup");
+        check("the backup loads", loaded.text == OLD, &format!("{:?}", loaded.text));
+        check(
+            "and says so",
+            loaded.from == scenes::LoadSource::Backup,
+            &format!("{:?}", loaded.from),
+        );
+        check(
+            "no broken file is invented",
+            !d.join("scene.txt.bad").exists(),
+            "a .bad file was written for a missing scene",
+        );
+        check(
+            "and nothing is created in its place",
+            !d.join("scene.txt").exists(),
+            "the working file was created by a load",
+        );
+    }
+
+    // 16. Both copies broken: nothing is invented, and nothing is lost.
+    {
+        println!("\n16. a broken scene whose backup is also broken");
+        let d = dir("fallback-both");
+        put(&d.join("scene.txt"), "garbage");
+        put(&d.join("scene.txt.bak"), "more garbage");
+        put(&d.join("scene.txt.bak2"), "still garbage");
+        let store = Store::new(&d);
+        check("nothing is loaded", store.load_with_backup().is_none(), "something loaded");
+        check(
+            "every file is still on disk as it was",
+            get(&d.join("scene.txt")) == "garbage"
+                && get(&d.join("scene.txt.bak")) == "more garbage"
+                && get(&d.join("scene.txt.bak2")) == "still garbage",
+            "a file changed",
+        );
+    }
+
+    // 17. A good scene never falls back, even when a backup is sitting there.
+    {
+        println!("\n17. a good scene is never replaced by a backup");
+        let d = dir("no-fallback");
+        put(&d.join("scene.txt"), OLD_EDITED);
+        put(&d.join("scene.txt.bak"), OLD);
+        let loaded = Store::new(&d).load_with_backup().expect("the scene itself");
+        check("the working scene loads", loaded.text == OLD_EDITED, &format!("{:?}", loaded.text));
+        check(
+            "and it is not reported as a restore",
+            loaded.from == scenes::LoadSource::Working,
+            &format!("{:?}", loaded.from),
+        );
+    }
+
     let (passed, failed) = (PASSED.load(Ordering::SeqCst), FAILED.load(Ordering::SeqCst));
     println!("\n{} passed, {} failed", passed, failed);
     if failed > 0 {
