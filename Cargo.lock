@@ -60,6 +60,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "audio-format"
+version = "0.1.0"
+
+[[package]]
 name = "bitflags"
 version = "1.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -618,10 +622,11 @@ dependencies = [
 
 [[package]]
 name = "scenestudio"
-version = "0.80.0"
+version = "0.81.0"
 dependencies = [
  "android-activity",
  "android_logger",
+ "audio-format",
  "bytemuck",
  "glam",
  "glow",

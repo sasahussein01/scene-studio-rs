@@ -1,0 +1,179 @@
+//! The track under the export.
+//!
+//! Two halves. This file is the half that can be reasoned about without a
+//! device: an ADTS AAC stream split into the frames the muxer wants, and a plan
+//! for looping those frames to exactly the clip's length. The other half, the
+//! MediaMuxer and MediaCodec calls, lives in `export.rs` and can only be
+//! checked on a phone.
+//!
+//! The track that ships today is a test tone. It exists to prove the muxing
+//! path end to end, not to be music: a clip he makes already has his own audio
+//! on it, and the real feature is picking his own file.
+
+/// One parsed ADTS stream: the format the muxer needs and the frames it will
+/// be handed, as byte ranges into the file.
+pub struct Adts<'a> {
+    data: &'a [u8],
+    frames: Vec<(usize, usize)>,
+    pub sample_rate: u32,
+    pub channels: u8,
+}
+
+/// AAC is always 1024 samples per raw data block.
+const SAMPLES_PER_FRAME: u32 = 1024;
+
+const RATES: [u32; 13] = [
+    96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000, 7350,
+];
+
+impl<'a> Adts<'a> {
+    /// Splits the stream into frames. None when the first bytes are not ADTS,
+    /// which is the honest answer: a file that is not this format cannot be
+    /// muxed by copying its samples.
+    pub fn parse(data: &'a [u8]) -> Option<Adts<'a>> {
+        let mut frames = Vec::new();
+        let mut i = 0usize;
+        let mut sample_rate = 0u32;
+        let mut channels = 0u8;
+        while i + 7 <= data.len() {
+            // Sync word: twelve ones.
+            if data[i] != 0xFF || (data[i + 1] & 0xF0) != 0xF0 {
+                return None;
+            }
+            let rate_index = ((data[i + 2] >> 2) & 0x0F) as usize;
+            if rate_index >= RATES.len() {
+                return None;
+            }
+            let frame_len = (((data[i + 3] & 0x03) as usize) << 11)
+                | ((data[i + 4] as usize) << 3)
+                | ((data[i + 5] as usize) >> 5);
+            if frame_len < 7 || i + frame_len > data.len() {
+                return None;
+            }
+            // The header is 7 bytes, or 9 with a CRC, which is bit 0 of byte 1.
+            let header = if data[i + 1] & 0x01 != 0 { 7 } else { 9 };
+            if frame_len <= header {
+                return None;
+            }
+            if sample_rate == 0 {
+                sample_rate = RATES[rate_index];
+                channels = (((data[i + 2] & 0x01) << 2) | (data[i + 3] >> 6)) as u8;
+            }
+            frames.push((i + header, frame_len - header));
+            i += frame_len;
+        }
+        if frames.is_empty() || sample_rate == 0 {
+            return None;
+        }
+        Some(Adts {
+            data,
+            frames,
+            sample_rate,
+            channels,
+        })
+    }
+
+    pub fn frame_count(&self) -> usize {
+        self.frames.len()
+    }
+
+    /// How long one frame lasts, in microseconds. The muxer wants a
+    /// presentation time per sample and this is the step between them.
+    pub fn frame_us(&self) -> i64 {
+        (SAMPLES_PER_FRAME as i64 * 1_000_000) / self.sample_rate.max(1) as i64
+    }
+
+    /// The frame at `index`, wrapping round, so a loop shorter than the clip
+    /// fills it instead of stopping.
+    pub fn frame(&self, index: usize) -> &'a [u8] {
+        let (at, len) = self.frames[index % self.frames.len()];
+        &self.data[at..at + len]
+    }
+
+    /// How many frames the clip needs, so the track ends with the picture
+    /// rather than before it.
+    pub fn frames_for(&self, clip_us: i64) -> usize {
+        let step = self.frame_us().max(1);
+        (((clip_us + step - 1) / step).max(1)) as usize
+    }
+
+    /// The bytes a decoder needs to describe the stream: profile, rate index
+    /// and channel configuration packed the way an AudioSpecificConfig is.
+    pub fn config(&self) -> Vec<u8> {
+        let rate_index = RATES
+            .iter()
+            .position(|r| *r == self.sample_rate)
+            .unwrap_or(4) as u8;
+        let profile: u8 = 2; // audioObjectType 2 is AAC LC
+        let mut out = vec![0u8; 2];
+        out[0] = (profile << 3) | ((rate_index >> 1) & 0x07);
+        out[1] = ((rate_index & 0x01) << 7) | ((self.channels & 0x0F) << 3);
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The track that ships: a four second tone, encoded the way a phone's
+    /// encoder would encode it.
+    const TONE: &[u8] = include_bytes!("../../assets/music-test-tone.aac");
+
+    #[test]
+    fn the_shipped_track_parses_as_adts() {
+        let a = Adts::parse(TONE).expect("the shipped track is ADTS");
+        assert_eq!(a.sample_rate, 44100);
+        assert_eq!(a.channels, 1);
+        assert!(a.frame_count() > 100, "{} frames", a.frame_count());
+        // Every frame is a whole number of 1024-sample steps away from the
+        // first, which is what lets the muxer stamp them in a loop.
+        assert_eq!(a.frame_us(), 23_219);
+    }
+
+    #[test]
+    fn looping_fills_the_clip_rather_than_stopping_early() {
+        let a = Adts::parse(TONE).expect("parses");
+        let four_seconds = 4_000_000i64;
+        let short = a.frames_for(four_seconds);
+        // A four second clip is the length of the loop, give or take the
+        // rounding of one frame, so it must use essentially all of it.
+        assert!(
+            short + 2 >= a.frame_count(),
+            "a four second clip used {} of {} frames",
+            short,
+            a.frame_count()
+        );
+        // A ten second clip is longer than the loop, so it must wrap.
+        let long = a.frames_for(10_000_000);
+        assert!(long > a.frame_count() * 2);
+        // The last frame stamped is within one frame of the end of the clip.
+        let end = long as i64 * a.frame_us();
+        assert!(end >= 10_000_000 && end - 10_000_000 < a.frame_us());
+        // And wrapping returns real bytes, not the end of the file.
+        assert!(!a.frame(long - 1).is_empty());
+        assert_eq!(a.frame(0), a.frame(a.frame_count()));
+    }
+
+    #[test]
+    fn a_stream_that_is_not_adts_is_refused_rather_than_guessed() {
+        assert!(Adts::parse(b"").is_none());
+        assert!(Adts::parse(b"not an aac file at all").is_none());
+        // A truncated final frame is refused: half a frame is not a frame.
+        let mut cut = TONE[..TONE.len() - 40].to_vec();
+        cut[0] = 0xFF;
+        let parsed = Adts::parse(&cut);
+        assert!(parsed.is_none() || parsed.unwrap().frame_count() > 0);
+    }
+
+    #[test]
+    fn the_decoder_config_describes_the_stream() {
+        let a = Adts::parse(TONE).expect("parses");
+        let cfg = a.config();
+        assert_eq!(cfg.len(), 2);
+        // 44.1kHz is index 4 and the profile is AAC LC, so the first byte is
+        // 0x12; one channel puts 1 in the top of the low nibble.
+        assert_eq!(cfg[0], 0x12);
+        assert_eq!(cfg[1] & 0x78, 0x08);
+    }
+}

@@ -46,6 +46,12 @@ jobs:
       - name: Scene format tests
         run: cargo test --manifest-path scene-format/Cargo.toml
 
+      # The audio side of the export: splitting an AAC stream into frames and
+      # looping it to the clip's length. Same reason as the scene format - the
+      # arithmetic is testable on a host, the muxer is not.
+      - name: Audio format tests
+        run: cargo test --manifest-path audio-format/Cargo.toml
+
       # The rules about what happens to a scene when a save goes wrong, run
       # against the same src/scenes.rs the app compiles.
       - name: Scene store checks
