@@ -605,7 +605,7 @@ vp = proj @ view
 # A knob set under the wrong name silently renders the same picture, which has
 # already cost two round trips. Any environment variable that matches a knob
 # case-insensitively but not exactly is a typo, and it is loud from here.
-_KNOBS = ["OUT", "HINT", "SCENES", "PICKER", "LAND", "NOTE", "OBJ", "PRIM0", "SHAPES", "MOVE", "ANIM", "SHOT", "EASE", "SHOTS", "PLAY", "TITLE", "TITLE_PLACE", "TITLE_BOTTOM", "BOX",
+_KNOBS = ["OUT", "HINT", "SCENES", "PICKER", "LAND", "NOTE", "OBJ", "PRIM0", "SHAPES", "MOVE", "ANIM", "SHOT", "EASE", "SHOTS", "PLAY", "PLAYING", "TITLE", "TITLE_PLACE", "TITLE_BOTTOM", "BOX",
           "SUN_AZ", "SUN_EL", "SUN_WARM", "SEL", "KEY", "POSTSAT", "AO", "MAT", "YAW",
           "PITCH", "DIST", "W", "H"]
 _upper = {k.upper(): k for k in _KNOBS}
