@@ -26,6 +26,7 @@ mod shapes;
 mod stage;
 mod title_editor;
 mod trace;
+mod track_decode;
 #[allow(dead_code)]
 mod ui_font;
 

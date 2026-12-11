@@ -131,7 +131,9 @@ pub struct SceneFile {
     /// before music existed says.
     pub music: Option<String>,
     /// How loud the track plays, 0 to 1, and whether it is muted. Kept apart
-    /// from the track itself so muting does not lose the level he set.
+    /// from the track itself so muting does not lose the level he set. The
+    /// default is full: a bed at four fifths by default is a decision made for
+    /// him, and turning something down is easier than noticing it is quiet.
     pub music_volume: f32,
     pub music_muted: bool,
     /// True when the file says `scenestudio 1`, whose shape byte was packed
@@ -158,7 +160,7 @@ impl Default for SceneFile {
             shots: Vec::new(),
             title: None,
             music: None,
-            music_volume: 0.8,
+            music_volume: 1.0,
             music_muted: false,
             old_packing: false,
         }

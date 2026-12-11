@@ -3872,6 +3872,9 @@ pub fn run(app: AndroidApp) {
                                                 crate::music_picker::open();
                                                 trace::line("music picker open");
                                             }
+                                            Action::Volume if scene.file.music.is_none() => {
+                                                trace::line("no track to set");
+                                            }
                                             Action::Volume => {
                                                 // A step of a fifth at a time,
                                                 // and never zero: zero is the
@@ -3888,6 +3891,9 @@ pub fn run(app: AndroidApp) {
                                                     "volume {:.0}%",
                                                     scene.file.music_volume * 100.0
                                                 ));
+                                            }
+                                            Action::Mute if scene.file.music.is_none() => {
+                                                trace::line("no track to mute");
                                             }
                                             Action::Mute => {
                                                 scene.file.music_muted = !scene.file.music_muted;
@@ -4841,10 +4847,19 @@ pub fn run(app: AndroidApp) {
                                             }
                                         }
                                         Action::Volume => {
-                                            format!("{:.0}%", scene.file.music_volume * 100.0)
+                                            // With no track there is nothing
+                                            // to set, and a number that looks
+                                            // live would be a dead end.
+                                            if scene.file.music.is_none() {
+                                                "NO TRACK".to_string()
+                                            } else {
+                                                format!("{:.0}%", scene.file.music_volume * 100.0)
+                                            }
                                         }
                                         Action::Mute => {
-                                            if scene.file.music_muted {
+                                            if scene.file.music.is_none() {
+                                                "NO TRACK".to_string()
+                                            } else if scene.file.music_muted {
                                                 "MUTED".to_string()
                                             } else {
                                                 "ON".to_string()
