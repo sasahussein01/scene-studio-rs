@@ -3401,6 +3401,7 @@ pub fn run(app: AndroidApp) {
                     }
                     if !held_frame {
                         e.swap(window_surface);
+                        frame_no = frame_no.wrapping_add(1);
                     }
                     // Out of this frame's closure: the scene stays stopped and
                     // the message stays on the screen.
@@ -3412,7 +3413,6 @@ pub fn run(app: AndroidApp) {
                 if let Some(gl) = &gl {
                     gfx::clear(gl, APP_BG);
                 }
-                frame_no = frame_no.wrapping_add(1);
                 if let Some(gl) = &gl {
                     let err = unsafe { gl.get_error() };
                     if err != 0 {
@@ -4423,6 +4423,7 @@ pub fn run(app: AndroidApp) {
                 }
                 if !held_frame {
                     e.swap(window_surface);
+                    frame_no = frame_no.wrapping_add(1);
                 }
                 // A frame of the real scene is on screen: that is the last
                 // step, and the Java layer takes its lines away.
