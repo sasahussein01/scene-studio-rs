@@ -687,6 +687,11 @@ pub struct Renderer {
     /// Draw the end-pose markers. On for the editor, off for the export: they
     /// are an aid to placing a move, not part of the film.
     markers: bool,
+    /// Where on the screen the graded frame goes. (0, 0) is the whole
+    /// framebuffer, which is what the export and a full-bleed editor want.
+    dst_origin: (i32, i32),
+    /// The whole framebuffer, so the space outside the box can be cleared.
+    screen: (i32, i32),
     /// Set when a frame has panicked and the scene is being retried with the
     /// parts a mobile driver is most likely to trip over switched off.
     safe: bool,
@@ -995,6 +1000,8 @@ impl Renderer {
             look_backdrop: 0,
             look_floor: true,
             markers: true,
+            dst_origin: (0, 0),
+            screen: (0, 0),
             width,
             height,
         })
@@ -1153,6 +1160,13 @@ impl Renderer {
     /// shadow map, and an empty contact-shadow table. Used when a frame has
     /// panicked and the frame is being retried rather than given up on.
     /// Which set this is: backdrop tone and floor style.
+    /// Where the frame is drawn on screen: the preview box's bottom-left
+    /// corner in GL coordinates, with the size passed to draw().
+    pub fn set_origin(&mut self, x: i32, y: i32, screen_w: i32, screen_h: i32) {
+        self.dst_origin = (x, y);
+        self.screen = (screen_w, screen_h);
+    }
+
     /// The end-pose markers on or off. The export draws with them off.
     pub fn set_markers(&mut self, on: bool) {
         self.markers = on;
@@ -1178,6 +1192,7 @@ impl Renderer {
         sun_dir: Vec3,
         warm: f32,
     ) {
+        let (dst_x, dst_y) = self.dst_origin;
         let dst_w = dst_w.max(1);
         let dst_h = dst_h.max(1);
         let ti = self.target_index(dst_w, dst_h);
@@ -1663,7 +1678,18 @@ impl Renderer {
             gl.bind_vertex_array(None);
 
             gl.bind_framebuffer(glow::FRAMEBUFFER, None);
-            gl.viewport(0, 0, dst_w, dst_h);
+            // Outside the box is not the film: clear it so a smaller box never
+            // shows the last frame's leftovers round its edges.
+            let (sw, sh) = self.screen;
+            if sw > 0 && sh > 0 {
+                gl.viewport(0, 0, sw, sh);
+                gl.clear_color(0.02, 0.02, 0.03, 1.0);
+                gl.clear(glow::COLOR_BUFFER_BIT);
+            }
+            // The graded frame lands in the preview box, not the whole screen:
+            // the box is the export's shape, so what he composes is what he
+            // gets. With no box set it fills the framebuffer as before.
+            gl.viewport(dst_x, dst_y, dst_w, dst_h);
             gl.disable(glow::DEPTH_TEST);
             gl.use_program(Some(self.post_prog));
             gl.active_texture(glow::TEXTURE0);

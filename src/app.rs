@@ -2005,6 +2005,40 @@ fn ease_name(e: u8) -> &'static str {
     }
 }
 
+/// Where the scene is drawn: a rectangle with the export's shape, as tall as
+/// the space allows, centred in what the rail and the open sheet leave free.
+/// Returns (x, y, w, h) in screen pixels, top-left origin.
+fn preview_box(w: f32, h: f32, aspect: u8, sheet_open: bool) -> (f32, f32, f32, f32) {
+    let top = (h * 0.075).max(72.0) + 8.0;
+    let bottom = (h * 0.055).max(40.0) + 6.0;
+    let avail_h = (h - top - bottom).max(40.0);
+    let left = rail_width(w) + 6.0;
+    let right = if sheet_open {
+        // The sheet's own left edge, not a guess at it: the box must end
+        // before the sheet starts, or opening controls would hide his frame.
+        panel_rect(w, h).0 - 8.0
+    } else {
+        w - 6.0
+    };
+    let avail_w = (right - left).max(40.0);
+    // The export's shape: 16:9, 9:16 or 1:1.
+    let ratio = match aspect {
+        1 => 9.0 / 16.0,
+        2 => 1.0,
+        _ => 16.0 / 9.0,
+    };
+    // As tall as the space allows, then only as wide as will fit.
+    let mut bh = avail_h;
+    let mut bw = bh * ratio;
+    if bw > avail_w {
+        bw = avail_w;
+        bh = bw / ratio;
+    }
+    let x = left + (avail_w - bw) * 0.5;
+    let y = top + (avail_h - bh) * 0.5;
+    (x, y, bw, bh)
+}
+
 /// The camera `t` of the way through the clip, flying through the shots in
 /// order. Each segment is the same length, and the ease it uses is the one on
 /// the shot it arrives at, so adding a shot never changes how the shots before
@@ -2203,6 +2237,13 @@ impl Backend {
         match self {
             Backend::Full(r) => r.set_safe(on),
             Backend::Simple(r) => r.set_safe(on),
+        }
+    }
+
+    fn set_origin(&mut self, x: i32, y: i32, sw: i32, sh: i32) {
+        match self {
+            Backend::Full(r) => r.set_origin(x, y, sw, sh),
+            Backend::Simple(_) => {}
         }
     }
 
@@ -4102,6 +4143,13 @@ pub fn run(app: AndroidApp) {
                             }
                         }
                         r.set_markers(!playing_now);
+                        // The scene goes in the box, which is the export's
+                        // shape: the frame he composes is the frame he gets.
+                        let (bx, by, bw, bh) =
+                            preview_box(dw as f32, dh as f32, scene.file.export_aspect, scene.menu_open);
+                        // GL's origin is the bottom-left.
+                        r.set_origin(bx as i32, (dh as f32 - by - bh) as i32, dw, dh);
+                        let (dw, dh) = (bw as i32, bh as i32);
                         let draw_cubes: &[crate::gfx::Prim] = if playing_now {
                             &play_cubes
                         } else {
@@ -5021,8 +5069,20 @@ pub fn run(app: AndroidApp) {
                             if let Some(t) = &scene.file.title {
                                 // The editor's bottom is above the keys: the
                                 // film has no keys, but this frame does.
-                                let card =
-                                    title_card(dw as f32, dh as f32, &t.text, t.place, 0.60);
+                                // Inside the preview box, at the same
+                                // fraction the export uses, so the middle of
+                                // the box is the middle of his video.
+                                let (bx, by, bw, bh) = preview_box(
+                                    dw as f32,
+                                    dh as f32,
+                                    scene.file.export_aspect,
+                                    scene.menu_open,
+                                );
+                                let mut card = title_card(bw, bh, &t.text, t.place, 0.87);
+                                for v in card.chunks_mut(11) {
+                                    v[0] += bx;
+                                    v[1] += by;
+                                }
                                 r.draw_ui(&card, 0.0);
                             }
                         }

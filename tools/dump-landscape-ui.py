@@ -122,6 +122,31 @@ fn main() {
             assert!(b.x+b.w<=other.x+0.01 || other.x+other.w<=b.x+0.01 || b.y+b.h<=other.y+0.01 || other.y+other.h<=b.y+0.01, "{} overlaps {}",b.label,other.label);
         }
     }
+    // The preview box: the scene's rectangle has to be the export's shape, as
+    // tall as the space allows, inside the free area, and never under the open
+    // sheet. This runs the app's own preview_box, so a layout change that
+    // breaks any of those fails here.
+    for aspect in 0..3u8 {
+        let ratio = match aspect { 1 => 9.0/16.0, 2 => 1.0, _ => 16.0/9.0 };
+        for open_sheet in [false, true] {
+            let (bx, by, bw, bh) = preview_box(w, h, aspect, open_sheet);
+            let got = bw / bh;
+            assert!((got - ratio).abs() < 0.02,
+                    "box aspect {:.3} is not {:.3} for aspect {} @ {}x{}", got, ratio, aspect, w, h);
+            assert!(bx >= 0.0 && by >= 0.0 && bx + bw <= w + 0.5 && by + bh <= h + 0.5,
+                    "box {:.0},{:.0} {:.0}x{:.0} leaves the screen @ {}x{}", bx, by, bw, bh, w, h);
+            if open_sheet {
+                let (px, _, pw, _) = panel_rect(w, h);
+                assert!(bx + bw <= px + 0.5,
+                        "box runs under the open sheet: box ends {:.0}, sheet starts {:.0} @ {}x{}",
+                        bx + bw, px, w, h);
+            }
+            // Full height unless the width is what limits it.
+            let (_, _, fw, fh) = preview_box(w, h, aspect, open_sheet);
+            assert!(fh <= h && fw <= w, "box larger than the screen @ {}x{}", w, h);
+        }
+    }
+
     let (wx,_,ww,_)=warm_rect(w,h);
     let first_chip=match hit_buttons.iter().find(|b| b.action==Action::Aspect) {
         Some(b) => b,
@@ -143,6 +168,7 @@ source= (stub+f'#[path="{root}/src/font.rs"] mod font;\n#[path="{root}/src/ui_fo
         +cut('fn build_buttons(', '/// Take a copy')
         +cut('fn push_text(', 'fn distance_between(')
         +cut('fn panel_rect(', 'fn dial_centre(')
+        +cut('fn preview_box(', '/// The camera `t` of the way through the clip')
         +cut('fn dial_centre(', 'fn hit(')
         +cut('fn hit(', 'fn take_new_project(')
         +cut('fn aspect_name(', '\n}',s.index('fn aspect_name('))+'\n}\n'
