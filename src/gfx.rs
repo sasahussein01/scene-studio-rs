@@ -103,11 +103,11 @@ void main() {
     vec3 v = normalize(u_cam - v_world);
     // The object's colour is the object colour times the colour this part was
     // built with, so one mesh can be a pale shade over a dark stem.
-    vec3 albedo = v_col;
+    vec3 tex_rgb = v_col;
     if (u_has_tex > 0.5) {
-        albedo = texture(u_albedo, v_uv).rgb;
+        tex_rgb = texture(u_albedo, v_uv).rgb;
     }
-    vec3 base = u_base * albedo;
+    vec3 base = u_base * tex_rgb;
     float rough = u_rough;
     float metal = u_metal;
     float ground_fog = 0.0;
