@@ -12,6 +12,10 @@
 /// Whether an export carries the track. Off until a build is made to prove it.
 pub const EXPORT_AUDIO: bool = false;
 
+/// The track that ships inside the app. A four second tone: it is here to
+/// prove the muxing path, not to be music, and the file says so in its name.
+const AUDIO_TRACK: &[u8] = include_bytes!("../assets/music-test-tone.aac");
+
 use std::ffi::{c_char, c_void, CString};
 use std::fs::File;
 
@@ -73,6 +77,12 @@ extern "C" {
         data: *const u8,
         info: *const BufferInfo,
     ) -> i32;
+    fn AMediaFormat_setBuffer(
+        format: *mut c_void,
+        name: *const c_char,
+        data: *const c_void,
+        size: usize,
+    );
 }
 
 pub struct ExportJob {
@@ -87,6 +97,15 @@ pub struct ExportJob {
     pub frame: i32,
     pub total: i32,
     track: i32,
+    /// The audio track, or -1 when this build has no audio. Set only when the
+    /// muxer starts, because every track has to be added before it starts.
+    audio_track: i32,
+    /// How many audio frames have been handed over, and how many the clip
+    /// needs in total.
+    audio_next: usize,
+    audio_total: usize,
+    /// The parsed track, when this build carries audio.
+    audio: Option<audio_format::Adts<'static>>,
     muxer_started: bool,
     file: Option<File>,
     pub path: String,
@@ -189,6 +208,14 @@ impl ExportJob {
                 frame: 0,
                 total: frames,
                 track: -1,
+                audio_track: -1,
+                audio_next: 0,
+                audio_total: 0,
+                audio: if EXPORT_AUDIO {
+                    audio_format::Adts::parse(AUDIO_TRACK)
+                } else {
+                    None
+                },
                 muxer_started: false,
                 file,
                 path,
@@ -224,11 +251,83 @@ impl ExportJob {
                 return;
             }
             self.track = track as i32;
+            // Every track has to be added before the muxer starts, so the
+            // audio track goes in here, next to the video one.
+            if let Some(a) = &self.audio {
+                let fmt = AMediaFormat_new();
+                if !fmt.is_null() {
+                    let mime = b"audio/mp4a-latm\0";
+                    let cfg = a.config();
+                    AMediaFormat_setString(
+                        fmt,
+                        b"mime\0".as_ptr() as *const c_char,
+                        mime.as_ptr() as *const c_char,
+                    );
+                    AMediaFormat_setInt32(
+                        fmt,
+                        b"sample-rate\0".as_ptr() as *const c_char,
+                        a.sample_rate as i32,
+                    );
+                    AMediaFormat_setInt32(
+                        fmt,
+                        b"channel-count\0".as_ptr() as *const c_char,
+                        a.channels as i32,
+                    );
+                    AMediaFormat_setBuffer(
+                        fmt,
+                        b"csd-0\0".as_ptr() as *const c_char,
+                        cfg.as_ptr() as *const c_void,
+                        cfg.len(),
+                    );
+                    let at = AMediaMuxer_addTrack(self.muxer, fmt);
+                    AMediaFormat_delete(fmt);
+                    if at >= 0 {
+                        self.audio_track = at as i32;
+                        // The clip's own length decides how many frames: the
+                        // track fills the picture rather than stopping early.
+                        let clip_us = (self.total.max(1) as i64) * 1_000_000
+                            / self.fps.max(1) as i64;
+                        self.audio_total = a.frames_for(clip_us);
+                    } else {
+                        log::error!("audio addTrack failed");
+                    }
+                }
+            }
             if AMediaMuxer_start(self.muxer) != 0 {
                 log::error!("muxer start failed");
                 return;
             }
             self.muxer_started = true;
+        }
+    }
+
+    /// Hands the muxer every audio frame that is due before `video_us`. The
+    /// plan comes from audio_format, so the interleaving is the tested code and
+    /// this only follows it.
+    fn write_audio_until(&mut self, video_us: i64) {
+        let (track, total) = (self.audio_track, self.audio_total);
+        if track < 0 {
+            return;
+        }
+        let a = match &self.audio {
+            Some(a) => a,
+            None => return,
+        };
+        let step = a.frame_us();
+        let due = audio_format::audio_before_video(video_us, step, total);
+        while self.audio_next < due.len() {
+            let i = self.audio_next;
+            let frame = a.frame(i);
+            let info = BufferInfo {
+                offset: 0,
+                size: frame.len() as i32,
+                presentation_time_us: i as i64 * step,
+                flags: 0,
+            };
+            unsafe {
+                AMediaMuxer_writeSampleData(self.muxer, track as usize, frame.as_ptr(), &info);
+            }
+            self.audio_next = i + 1;
         }
     }
 
@@ -264,6 +363,7 @@ impl ExportJob {
                                 data,
                                 &info,
                             );
+                            self.write_audio_until(info.presentation_time_us);
                         }
                     }
                 }
@@ -285,6 +385,13 @@ impl ExportJob {
                 if self.drain(500_000) {
                     break;
                 }
+            }
+            // Whatever the picture never got to: the audio still has to reach
+            // the end of the clip, or the file ends in silence.
+            if self.audio_track >= 0 {
+                let clip_us = (self.total.max(1) as i64) * 1_000_000
+                    / self.fps.max(1) as i64;
+                self.write_audio_until(clip_us);
             }
             AMediaCodec_stop(self.codec);
             AMediaCodec_delete(self.codec);
