@@ -32,9 +32,12 @@ pub const MODELS: [DemoModel; 2] = [
 ];
 
 /// The credit lines, exactly as approved.
-pub const CREDITS: [&str; 4] = [
-    "MODELS FROM THE KHRONOS",
-    "GLTF SAMPLE ASSETS.",
-    "DUCK: SCEA, CC BY 4.0.",
-    "MILK TRUCK: CESIUM, CC BY 4.0.",
+pub const CREDITS: [&str; 2] = [
+    "MODELS FROM THE KHRONOS GLTF SAMPLE ASSETS.",
+    "DUCK: SCEA, CC BY 4.0. MILK TRUCK: CESIUM, CC BY 4.0.",
 ];
+
+/// How the demo frames itself: pitch, distance, target height, yaw. Closer and
+/// lower than the app's default pose, so the models read as objects on the
+/// floor rather than small things in space.
+pub const CAMERA: [f32; 4] = [0.20, 3.30, 0.38, 0.48];

@@ -276,9 +276,20 @@ else:
     _hi = pos.max(0)
     CENTRE = (_lo + _hi) * 0.5
     _RAD = float(np.linalg.norm(_hi - _lo) * 0.5)
-_dir = np.array([0.55, 0.42, 0.72])
-_dir = _dir / np.linalg.norm(_dir)
-U_CAM = CENTRE + _dir * (_RAD * 3.1)
+if _os.environ.get('CAM_EYE'):
+    # The scene pass gives the eye and the target the app's own camera uses,
+    # so every part lands in the same perspective as the floor.
+    U_CAM = np.array([float(x) for x in _os.environ['CAM_EYE'].split(',')])
+    CENTRE = np.array([float(x) for x in _os.environ['CAM_TARGET'].split(',')])
+    FOV = math.radians(float(_os.environ.get('CAM_FOV', '50')))
+    f = 1.0 / math.tan(FOV / 2)
+    proj = np.array([[f / (W / H), 0, 0, 0], [0, f, 0, 0],
+                     [0, 0, (60.0 + 0.1) / (0.1 - 60.0), (2 * 60.0 * 0.1) / (0.1 - 60.0)],
+                     [0, 0, -1, 0]])
+else:
+    _dir = np.array([0.55, 0.42, 0.72])
+    _dir = _dir / np.linalg.norm(_dir)
+    U_CAM = CENTRE + _dir * (_RAD * 3.1)
 MVP = proj @ look(U_CAM, CENTRE)
 clip = (MVP @ np.hstack([pos, np.ones((len(pos), 1))]).T).T
 ndc = clip[:, :3] / clip[:, 3:4]
@@ -463,6 +474,11 @@ if emmap is not None:
 else:
     c = c + U_EMISSIVE
 
+if _os.environ.get('DEBUG') == 'albedo':
+    c = base
+elif _os.environ.get('DEBUG') == 'normal':
+    c = 0.5 + 0.5 * n
+
 # ---- to display: linear to sRGB, the same curve the post pass ends with ---
 def srgb(x):
     x = np.clip(x, 0.0, 1.0)
@@ -476,7 +492,7 @@ if PART is not None:
     np.save('%s/part_%s_rgba.npy' % (DUMP, PART), img)
     np.save('%s/part_%s_depth.npy' % (DUMP, PART), depth)
     a = np.zeros((H, W))
-    _has_img = Path('/tmp/glb_p%s_image.png' % PART).exists()
+    _has_img = Path('%s/glb_p%s_image.png' % (DUMP, PART)).exists()
     if covered.any() and _has_img:
         ii = np.where(covered)
         cu = tuv[covered][:, 0] % 1.0

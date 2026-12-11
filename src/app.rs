@@ -2999,6 +2999,17 @@ pub fn run(app: AndroidApp) {
                                                 // their slots are the last few.
                                                 let n = models.len();
                                                 let k = crate::demo::MODELS.len();
+                                                // The demo opens on its own
+                                                // pose: closer and lower than
+                                                // the default view.
+                                                camera.pitch = crate::demo::CAMERA[0];
+                                                camera.distance = crate::demo::CAMERA[1];
+                                                camera.target = Vec3::new(
+                                                    0.0,
+                                                    crate::demo::CAMERA[2],
+                                                    0.0,
+                                                );
+                                                camera.yaw = crate::demo::CAMERA[3];
                                                 if n >= k {
                                                     remember(&mut history, &mut redo, &scene.cubes);
                                                     scene.cubes.clear();
@@ -3879,42 +3890,39 @@ pub fn run(app: AndroidApp) {
                             );
                         }
                         if demo_card {
-                            // The credits for the models that ship in the app.
-                            // Two lines along the foot of the screen over a dim
-                            // wash, and a tap anywhere puts them away.
-                            // Size the text so the longest credit line fits
-                            // the width with a margin, and make the band tall
-                            // enough to hold every line.
+                            // The credits for the models that ship in the app:
+                            // two small lines in the bottom corner, quiet
+                            // enough not to compete with the scene, over a
+                            // scrim sized to the text so they stay legible on
+                            // the floor. A tap anywhere puts them away.
+                            let px = (h / 200.0).clamp(1.9, 3.4);
+                            let line_h = 6.2 * px;
+                            let pad = px * 2.6;
                             let n = crate::demo::CREDITS.len() as f32;
-                            let mut px = (h / 130.0).clamp(2.4, 5.5);
-                            while px > 5.0
-                                && crate::demo::CREDITS
-                                    .iter()
-                                    .any(|l| crate::font::width(l, px) > w * 0.92)
-                            {
-                                px -= 0.25;
-                            }
-                            let line_h = 7.0 * px;
-                            let band = (line_h * n + px * 2.0).max(h * 0.11);
+                            let widest = crate::demo::CREDITS
+                                .iter()
+                                .map(|l| crate::font::width(l, px))
+                                .fold(0.0f32, f32::max);
+                            let x0 = px * 3.2;
+                            let y0 = h - pad * 2.0 - line_h * n;
                             push_rect(
                                 &mut verts,
-                                -w * 0.05,
-                                h - band,
-                                w * 1.1,
-                                band * 1.2,
-                                6.0,
-                                [0.02, 0.03, 0.05, 0.82],
+                                x0 - pad,
+                                y0 - pad,
+                                widest + pad * 2.0,
+                                line_h * n + pad * 2.0,
+                                pad,
+                                [0.02, 0.03, 0.05, 0.42],
                             );
-                            let mut y = h - band + (band - line_h * n) * 0.5;
+                            let mut y = y0;
                             for line in crate::demo::CREDITS.iter() {
-                                let lw = crate::font::width(line, px);
                                 push_text(
                                     &mut verts,
                                     line,
-                                    (w - lw) * 0.5,
+                                    x0,
                                     y,
                                     px,
-                                    [0.90, 0.93, 0.99, 0.96],
+                                    [0.78, 0.82, 0.90, 0.60],
                                 );
                                 y += line_h;
                             }

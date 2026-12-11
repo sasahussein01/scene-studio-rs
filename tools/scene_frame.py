@@ -1,9 +1,10 @@
-"""Render the demo scene: every bundled model, placed where the app puts it,
-through one camera, composited the way the app draws it.
+"""Render the demo scene the way the app draws it: the app's own camera pose,
+the floor and its grid, then every bundled model placed where src/demo.rs puts
+it, through one camera.
 
-Usage: scene_frame.py OUT.png [W H]
+Usage: scene_frame.py OUT.png W H
 """
-import os, shutil, subprocess, sys
+import os, re, shutil, subprocess, sys
 from pathlib import Path
 
 import numpy as np
@@ -14,81 +15,132 @@ out = sys.argv[1]
 W = int(sys.argv[2]) if len(sys.argv) > 2 else 1920
 H = int(sys.argv[3]) if len(sys.argv) > 3 else 1080
 
-# the placement the app uses, read out of src/demo.rs so the two agree
-import re
-demo = (ROOT / 'src/demo.rs').read_text()
+# --- the app's camera, from src/gfx.rs Camera::new plus the demo pose ------
+src = (ROOT / 'src/gfx.rs').read_text()
+cam = re.search(r'pub fn new\(\) -> Camera \{\s*Camera \{\s*yaw: ([\d.]+),\s*pitch: ([\d.]+),'
+                r'\s*distance: ([\d.]+),\s*target: Vec3::new\(([\d.\-]+), ([\d.\-]+), ([\d.\-]+)\)',
+                src)
+yaw, pitch, dist = float(cam.group(1)), float(cam.group(2)), float(cam.group(3))
+target = np.array([float(cam.group(4)), float(cam.group(5)), float(cam.group(6))])
+# a demo scene sets its own pose when it opens
+d = (ROOT / 'src/demo.rs').read_text()
+m = re.search(r'pub const CAMERA: \[f32; 4\] = \[([\d.\-]+), ([\d.\-]+), ([\d.\-]+), ([\d.\-]+)\];', d)
+if m:
+    pitch, dist = float(m.group(1)), float(m.group(2))
+    target = np.array([0.0, float(m.group(3)), 0.0])
+    print('demo camera: pitch %.2f distance %.2f target y %.2f' % (pitch, dist, target[1]))
+FOV = 50.0 * np.pi / 180.0
+
+# --- where the models stand, read from src/demo.rs ------------------------
 models = []
-for m in re.finditer(
-    r'name: "([^"]+)",\s*bytes: include_bytes!\("([^"]+)"\),\s*'
-    r'at: \[([-\d., ]+)\],\s*yaw: ([-\d.]+),\s*scale: ([-\d.]+),', demo, re.S):
-    models.append({
-        'name': m.group(1),
-        'file': m.group(2).replace('../', ''),
-        'at': [float(x) for x in m.group(3).split(',')],
-        'yaw': float(m.group(4)),
-        'scale': float(m.group(5)),
-    })
-print('scene:', [(m['name'], m['at'], m['yaw'], m['scale']) for m in models])
+for mm in re.finditer(r'name: "([^"]+)",\s*bytes: include_bytes!\("([^"]+)"\),\s*'
+                      r'at: \[([-\d., ]+)\],\s*yaw: ([-\d.]+),\s*scale: ([-\d.]+),', d, re.S):
+    models.append({'name': mm.group(1), 'file': mm.group(2).replace('../', ''),
+                   'at': [float(x) for x in mm.group(3).split(',')],
+                   'yaw': float(mm.group(4)), 'scale': float(mm.group(5))})
+print('scene:', [(x['name'], x['at'], x['yaw'], x['scale']) for x in models])
 
-lo = np.array([np.inf] * 3)
-hi = np.array([-np.inf] * 3)
-for m in models:
-    d = Path('/tmp/scene') / m['name']
-    if d.exists():
-        shutil.rmtree(d)
-    d.mkdir(parents=True)
-    info = subprocess.run([sys.executable, str(ROOT / 'tools/glb-desktop.py'),
-                           str(ROOT / m['file'])], capture_output=True, text=True)
+# --- dump each model's parts ---------------------------------------------
+for mm in models:
+    dirp = Path('/tmp/scene') / mm['name']
+    if dirp.exists():
+        shutil.rmtree(dirp)
+    dirp.mkdir(parents=True)
+    info = subprocess.run([sys.executable, str(ROOT / 'tools/glb-desktop.py'), str(ROOT / mm['file'])],
+                          capture_output=True, text=True)
     if info.returncode != 0:
-        raise SystemExit(info.stdout + info.stderr)
-    m['parts'] = int([l for l in info.stdout.splitlines() if l.startswith('parts ')][0].split()[1])
+        raise SystemExit(info.stdout[-600:] + info.stderr[-600:])
+    mm['parts'] = int([l for l in info.stdout.splitlines() if l.startswith('parts ')][0].split()[1])
     for f in Path('/tmp').glob('glb_p*'):
-        shutil.copy(f, d / f.name)
-    c, s = np.cos(m['yaw']), np.sin(m['yaw'])
-    rot = np.array([[c, 0, s], [0, 1, 0], [-s, 0, c]])
-    for k in range(m['parts']):
-        v = np.fromfile(d / ('glb_p%d_verts.bin' % k), np.float32).reshape(-1, 11)
-        p = (v[:, :3] @ rot.T) * m['scale'] + np.array(m['at'])
-        lo = np.minimum(lo, p.min(0))
-        hi = np.maximum(hi, p.max(0))
-    print('  %s: %d parts' % (m['name'], m['parts']))
+        shutil.copy(f, dirp / f.name)
+    print('  %s: %d parts' % (mm['name'], mm['parts']))
 
-centre = (lo + hi) * 0.5
-radius = float(np.linalg.norm(hi - lo) * 0.5)
-print('scene bounds', np.round(lo, 2), np.round(hi, 2), 'radius', round(radius, 2))
+# --- camera rays ----------------------------------------------------------
+eye = target + np.array([dist * np.cos(pitch) * np.sin(yaw),
+                         dist * np.sin(pitch),
+                         dist * np.cos(pitch) * np.cos(yaw)])
+fwd = (target - eye) / np.linalg.norm(target - eye)
+right = np.cross(fwd, [0.0, 1.0, 0.0]); right /= np.linalg.norm(right)
+up = np.cross(right, fwd)
+aspect = W / H
+t = np.tan(FOV / 2)
+xs = (np.arange(W) + 0.5) / W * 2 - 1
+ys = 1 - (np.arange(H) + 0.5) / H * 2
+X, Y = np.meshgrid(xs * t * aspect, ys * t)
+dirs = fwd + X[..., None] * right + Y[..., None] * up
+dirs /= np.linalg.norm(dirs, axis=2, keepdims=True)
 
-final = np.tile(np.array([41, 43, 48], np.float64), (H, W, 1))
-depth = np.full((H, W), np.inf)
+BG = np.array([0.055, 0.065, 0.085])
+
+def srgb(x):
+    x = np.clip(x, 0.0, 1.0)
+    return np.where(x <= 0.0031308, x * 12.92, 1.055 * np.power(x, 1 / 2.4) - 0.055)
+
+# --- the floor: a grid plane at y = 0, drawn the way the scene shader does -
+floor_y = 0.0
+dy = dirs[..., 1]
+with np.errstate(divide='ignore', invalid='ignore'):
+    tt = (floor_y - eye[1]) / dy
+tt = np.where((dy < -1e-6) & (tt > 0), tt, np.inf)
+hit = eye[None, None, :] + dirs * np.where(np.isfinite(tt), tt, 0)[..., None]
+p = hit.reshape(-1, 3)
+c_grid = np.abs((p[:, [0, 2]] * 0.5) % 1.0 - 0.5)
+line = np.clip(np.minimum(c_grid[:, 0], c_grid[:, 1]) / 0.045, 0, 1)
+line = 1.0 - line                      # smoothstep(0.045, 0, min(c))
+base_floor = np.array([0.075, 0.082, 0.098])
+floor_col = base_floor[None, :] * (1 - (line * 0.55)[:, None]) + \
+    np.array([0.62, 0.66, 0.72])[None, :] * (line * 0.55)[:, None]
+# soft contact shadow under each object, from its own footprint
+for mm in models:
+    c = np.array(mm['at'])
+    r = 0.55 * mm['scale'] * 3.0
+    dd = ((p[:, 0] - c[0]) ** 2 + (p[:, 2] - c[2]) ** 2) / (r * r)
+    floor_col *= (1.0 - 0.55 * np.exp(-dd * 2.2))[:, None]
+d_floor = np.where(np.isfinite(tt), tt, np.inf).reshape(-1)
+fog = np.clip(1.0 - d_floor / 70.0, 0.0, 1.0)[:, None]
+floor_col = BG[None, :] * (1 - fog) + floor_col * fog
+floor_rgb = srgb(floor_col).reshape(H, W, 3)
+floor_dep = d_floor.reshape(H, W)
+
+final = (floor_rgb * 255).round()
+depth = floor_dep.copy()
+# where the floor is not hit, the background shows
+miss = ~np.isfinite(depth)
+final[miss] = (srgb(BG) * 255).round()
+depth[miss] = np.inf
+
 layers = []
-for m in models:
-    d = Path('/tmp/scene') / m['name']
-    for k in range(m['parts']):
-        env = dict(os.environ, PART=str(k), DUMP_DIR=str(d),
-                   CAM_CENTRE='%f,%f,%f' % tuple(centre), CAM_RADIUS='%f' % radius,
-                   PLACE_AT='%f,%f,%f' % tuple(m['at']),
-                   PLACE_YAW='%f' % m['yaw'], PLACE_SCALE='%f' % m['scale'])
+for mm in models:
+    dirp = Path('/tmp/scene') / mm['name']
+    for k in range(mm['parts']):
+        env = dict(os.environ, PART=str(k), DUMP_DIR=str(dirp),
+                   CAM_CENTRE='%f,%f,%f' % tuple(target), CAM_RADIUS='%f' % dist,
+                   CAM_EYE='%f,%f,%f' % tuple(eye), CAM_TARGET='%f,%f,%f' % tuple(target),
+                   CAM_FOV='50',
+                   PLACE_AT='%f,%f,%f' % tuple(mm['at']),
+                   PLACE_YAW='%f' % mm['yaw'], PLACE_SCALE='%f' % mm['scale'])
         r = subprocess.run([sys.executable, str(ROOT / 'tools/shader_raster.py'),
-                            '--part', str(d / ('render_%d.png' % k)), str(W), str(H)],
+                            '--part', str(dirp / ('render_%d.png' % k)), str(W), str(H)],
                            env=env, capture_output=True, text=True)
         if r.returncode != 0:
-            raise SystemExit(r.stdout[-800:] + r.stderr[-800:])
-        rgba = np.load(d / ('part_%d_rgba.npy' % k)).astype(np.float64)
-        dep = np.load(d / ('part_%d_depth.npy' % k))
-        alp = np.load(d / ('part_%d_alpha.npy' % k))
-        mat = [float(x) for x in (d / ('glb_p%d_mat.txt' % k)).read_text().split()]
-        layers.append((mat[7], dep, rgba, alp))
+            raise SystemExit(r.stdout[-600:] + r.stderr[-600:])
+        rgba = np.load(dirp / ('part_%d_rgba.npy' % k)).astype(np.float64)
+        dep = np.load(dirp / ('part_%d_depth.npy' % k))
+        alp = np.load(dirp / ('part_%d_alpha.npy' % k))
+        mat = [float(x) for x in (dirp / ('glb_p%d_mat.txt' % k)).read_text().split()]
+        layers.append((mm['name'], k, mat[7], dep, rgba, alp))
 
 for blend in (False, True):
-    for (mode, dep, rgba, alp) in layers:
+    for (name, k, mode, dep, rgba, alp) in layers:
         if (mode != 0) != blend:
             continue
         if not blend:
-            m2 = dep < depth
-            final[m2] = rgba[m2]
-            depth[m2] = dep[m2]
+            msk = dep < depth
+            final[msk] = rgba[msk]
+            depth[msk] = dep[msk]
         else:
             a = np.where(dep < depth + 1e-6, alp, 0.0)[..., None]
             final = final * (1 - a) + rgba * a
 
 Image.fromarray(final.astype(np.uint8)).save(out)
-print('wrote', out, W, H, 'layers', len(layers))
+print('wrote', out, W, H, 'layers', len(layers), 'eye', np.round(eye, 2))
