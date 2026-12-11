@@ -394,7 +394,8 @@ impl SimpleRenderer {
             gl.uniform_1_f32(gl.get_uniform_location(self.scene_prog, "u_grid").as_ref(), 1.0);
             self.draw_mesh(&self.ground);
             gl.uniform_1_f32(gl.get_uniform_location(self.scene_prog, "u_grid").as_ref(), 0.0);
-            for (i, (pos, color, packed, yaw, scale)) in cubes.iter().enumerate() {
+            for (i, _prim) in cubes.iter().enumerate() {
+                let (pos, color, packed, yaw, scale) = (&_prim.pos, &_prim.color, &_prim.packed, &_prim.yaw, &_prim.scale);
                 let model = crate::gfx::prim_model(*pos, *yaw, *scale);
                 gl.uniform_matrix_4_f32_slice(
                     gl.get_uniform_location(self.scene_prog, "u_model").as_ref(),

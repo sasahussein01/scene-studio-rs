@@ -7,10 +7,24 @@ use std::rc::Rc;
 
 use crate::shapes;
 
-/// One primitive: position, colour, packed shape+material, turn about the
-/// vertical axis in radians, and uniform size. The tuple keeps the renderer
-/// signatures and the scene file simple.
-pub type Prim = (Vec3, Vec3, u8, f32, f32);
+/// One primitive: where it stands, its colour, packed shape+material, turn
+/// about the vertical axis in radians, and uniform size. A struct rather than
+/// a tuple, so a per-object field can be added without every call site having
+/// to re-learn what the third float means.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Prim {
+    pub pos: Vec3,
+    pub color: Vec3,
+    pub packed: u8,
+    pub yaw: f32,
+    pub scale: f32,
+}
+
+impl Prim {
+    pub fn new(pos: Vec3, color: Vec3, packed: u8, yaw: f32, scale: f32) -> Prim {
+        Prim { pos, color, packed, yaw, scale }
+    }
+}
 
 /// The model matrix for a primitive: turn, size, then place.
 pub fn prim_model(pos: Vec3, yaw: f32, scale: f32) -> Mat4 {
@@ -1200,7 +1214,8 @@ impl Renderer {
                     &Mat4::IDENTITY.to_cols_array(),
                 );
                 gl.draw_elements(glow::TRIANGLES, self.ground.count, glow::UNSIGNED_SHORT, 0);
-                for (pos, _, packed, yaw, scale) in cubes {
+                for _prim in cubes {
+                    let (pos, _color, packed, yaw, scale) = (&_prim.pos, &_prim.color, &_prim.packed, &_prim.yaw, &_prim.scale);
                     for (m, _t, _n, _r, _o, _e, _mat) in self.parts_for(*packed) {
                     gl.bind_vertex_array(Some(m.vao));
                     let model = prim_model(*pos, *yaw, *scale);
@@ -1285,7 +1300,8 @@ impl Renderer {
             gl.active_texture(glow::TEXTURE0);
             let mut prim_table = [0.0f32; 96];
             let mut prim_count = 0i32;
-            for (pos, _, _, _, scale) in cubes.iter().take(24) {
+            for _prim in cubes.iter().take(24) {
+                let (pos, _color, _packed, _yaw, scale) = (&_prim.pos, &_prim.color, &_prim.packed, &_prim.yaw, &_prim.scale);
                 let i = prim_count as usize * 4;
                 prim_table[i] = pos.x;
                 prim_table[i + 1] = pos.y;
@@ -1344,7 +1360,8 @@ impl Renderer {
                 gl.get_uniform_location(self.scene_prog, "u_kind").as_ref(),
                 0.0,
             );
-            for (pos, color, packed, yaw, scale) in cubes {
+            for _prim in cubes {
+                let (pos, color, packed, yaw, scale) = (&_prim.pos, &_prim.color, &_prim.packed, &_prim.yaw, &_prim.scale);
                 let mut parts = self.parts_for(*packed);
                 // Blended parts are drawn after the solid ones so a pane in
                 // front of an object is seen through, not painted over.
@@ -1497,7 +1514,8 @@ impl Renderer {
             // Selection: the same primitive again, larger and brighter, so the
             // chosen primitive reads as chosen with no new geometry.
             if let Some(i) = selected {
-                if let Some((pos, color, packed, yaw, scale)) = cubes.get(i) {
+                if let Some(_prim) = cubes.get(i) {
+                    let (pos, color, packed, yaw, scale) = (&_prim.pos, &_prim.color, &_prim.packed, &_prim.yaw, &_prim.scale);
                     // A model whose file is gone has nothing to outline.
                     for (m, _t, _n, _r, _o, _e, _mat) in self.parts_for(*packed) {
                     gl.bind_vertex_array(Some(m.vao));
@@ -1787,7 +1805,8 @@ fn light_view_proj(cubes: &[Prim], dir: Vec3) -> Mat4 {
     let dir = dir.normalize();
     let eye = dir * 30.0;
     let mut reach: f32 = 3.0;
-    for (pos, _, _, _, scale) in cubes {
+    for _prim in cubes {
+        let (pos, _color, _packed, _yaw, scale) = (&_prim.pos, &_prim.color, &_prim.packed, &_prim.yaw, &_prim.scale);
         let r = pos.x.abs().max(pos.z.abs()) + shapes::HALF * 1.2 * scale + 0.5;
         reach = reach.max(r);
     }

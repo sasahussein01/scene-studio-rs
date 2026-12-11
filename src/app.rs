@@ -308,7 +308,7 @@ impl Scene {
                 crate::shapes::library_material(slot),
                 slot as u8,
             );
-            scene.cubes.push((
+            scene.cubes.push(crate::gfx::Prim::new(
                 Vec3::new(x, floor_y, z),
                 Vec3::new(c[0], c[1], c[2]),
                 shape,
@@ -327,7 +327,7 @@ impl Scene {
         let radius = 1.6 + 0.45 * n;
         let pos = Vec3::new(angle.cos() * radius, 0.7, angle.sin() * radius);
         self.cubes
-            .push((pos, Vec3::new(c[0], c[1], c[2]), shape, 0.0, 1.0));
+            .push(crate::gfx::Prim::new(pos, Vec3::new(c[0], c[1], c[2]), shape, 0.0, 1.0));
         if self.cubes.len() > 24 {
             self.cubes.remove(0);
         }
@@ -352,7 +352,7 @@ impl Scene {
             slot as u8,
         );
         self.cubes
-            .push((pos, Vec3::new(c[0], c[1], c[2]), shape, 0.0, 1.0));
+            .push(crate::gfx::Prim::new(pos, Vec3::new(c[0], c[1], c[2]), shape, 0.0, 1.0));
         if self.cubes.len() > 24 {
             self.cubes.remove(0);
         }
@@ -985,7 +985,8 @@ fn remember(
 /// Ray against the axis aligned box of each primitive; nearest hit wins.
 fn pick(origin: Vec3, dir: Vec3, cubes: &[crate::gfx::Prim]) -> Option<usize> {
     let mut best: Option<(f32, usize)> = None;
-    for (i, (pos, _, packed, yaw, scale)) in cubes.iter().enumerate() {
+    for (i, _prim) in cubes.iter().enumerate() {
+        let (pos, _color, packed, yaw, scale) = (&_prim.pos, &_prim.color, &_prim.packed, &_prim.yaw, &_prim.scale);
         // Into the primitive's own frame, so a turned or resized object is
         // still a box test: un-rotate the ray and shrink it by the size.
         let inv = Mat3::from_rotation_y(-*yaw);
@@ -1395,7 +1396,8 @@ fn hint_mark(app: &AndroidApp) {
 /// scene and a named copy can never disagree about the format.
 fn scene_text(scene: &Scene) -> String {
     let mut text = String::from("scenestudio 2\n");
-    for (pos, color, shape, yaw, scale) in &scene.cubes {
+    for _prim in &scene.cubes {
+        let (pos, color, shape, yaw, scale) = (&_prim.pos, &_prim.color, &_prim.packed, &_prim.yaw, &_prim.scale);
         text.push_str(&format!(
             "{:.4} {:.4} {:.4} {:.4} {:.4} {:.4} {} {:.4} {:.4}\n",
             pos.x, pos.y, pos.z, color.x, color.y, color.z, shape, yaw, scale
@@ -1971,7 +1973,7 @@ fn scene_from_text(text: &str) -> Option<Scene> {
             // upright at normal size.
             let yaw = if nums.len() >= 8 { nums[7] } else { 0.0 };
             let scale = if nums.len() >= 9 { nums[8].clamp(0.2, 5.0) } else { 1.0 };
-            scene.cubes.push((
+            scene.cubes.push(crate::gfx::Prim::new(
                 Vec3::new(nums[0], nums[1], nums[2]),
                 Vec3::new(nums[3], nums[4], nums[5]),
                 shape,
@@ -2251,7 +2253,7 @@ fn import_model(
     let k = scene
         .cubes
         .iter()
-        .filter(|p| crate::shapes::shape_of(p.2) == crate::shapes::SHAPE_IMPORTED)
+        .filter(|p| crate::shapes::shape_of(p.packed) == crate::shapes::SHAPE_IMPORTED)
         .count();
     let front = Vec3::new(0.9, 0.7, 1.4);
     let at = if k == 0 {
@@ -2270,7 +2272,7 @@ fn import_model(
         slot as u8,
     ));
     if let Some(entry) = scene.cubes.last_mut() {
-        entry.0 = at;
+        entry.pos = at;
     }
     save_scene(app, scene);
     trace::line(&format!("model added: {}", models[slot].0));
@@ -2563,7 +2565,7 @@ pub fn run(app: AndroidApp) {
     let imported_prims = scene
         .cubes
         .iter()
-        .filter(|p| crate::shapes::shape_of(p.2) == crate::shapes::SHAPE_IMPORTED)
+        .filter(|p| crate::shapes::shape_of(p.packed) == crate::shapes::SHAPE_IMPORTED)
         .count();
     if imported_prims > 0 {
         trace::line(&format!(
@@ -3020,7 +3022,7 @@ pub fn run(app: AndroidApp) {
                                             dh as f32,
                                         );
                                         if let Some(i) = pick(o, d, &scene.cubes) {
-                                            let pos = scene.cubes[i].0;
+                                            let pos = scene.cubes[i].pos;
                                             grab_plane = pos.y;
                                             grab = Some(i);
                                             grab_offset = pos
@@ -3099,7 +3101,7 @@ pub fn run(app: AndroidApp) {
                                         }
                                         if let Some(entry) = scene.cubes.get_mut(i) {
                                             let s = (dist / pd).clamp(0.6, 1.7);
-                                            entry.4 = (entry.4 * s).clamp(0.25, 4.0);
+                                            entry.scale = (entry.scale * s).clamp(0.25, 4.0);
                                             let mut turn = ang - pa;
                                             while turn > std::f32::consts::PI {
                                                 turn -= std::f32::consts::TAU;
@@ -3107,7 +3109,7 @@ pub fn run(app: AndroidApp) {
                                             while turn < -std::f32::consts::PI {
                                                 turn += std::f32::consts::TAU;
                                             }
-                                            entry.3 += turn;
+                                            entry.yaw += turn;
                                         }
                                     }
                                 }
@@ -3140,10 +3142,10 @@ pub fn run(app: AndroidApp) {
                                         let mut moved = false;
                                         if let Some(entry) = scene.cubes.get_mut(i) {
                                             let target = hit + grab_offset;
-                                            let step = Vec3::new(target.x, entry.0.y, target.z);
-                                            moved = step.distance(entry.0) > 1.0e-4;
+                                            let step = Vec3::new(target.x, entry.pos.y, target.z);
+                                            moved = step.distance(entry.pos) > 1.0e-4;
                                             if moved {
-                                                entry.0 = step;
+                                                entry.pos = step;
                                             }
                                         }
                                         if moved && !grab_dirty {
@@ -3198,7 +3200,7 @@ pub fn run(app: AndroidApp) {
                                                     if let Some(entry) = scene.cubes.get_mut(i) {
                                                         let next = (i + 1) % PALETTE.len();
                                                         let c = PALETTE[next];
-                                                        entry.1 = Vec3::new(c[0], c[1], c[2]);
+                                                        entry.color = Vec3::new(c[0], c[1], c[2]);
                                                         save_scene(&app, &scene);
                                                         trace::line("colour changed");
                                                     }
@@ -3227,12 +3229,12 @@ pub fn run(app: AndroidApp) {
                                                         if let Some(entry) = scene.cubes.get_mut(i)
                                                         {
                                                             let mat =
-                                                                crate::shapes::material_of(entry.2);
+                                                                crate::shapes::material_of(entry.packed);
                                                             let next = (crate::shapes::shape_of(
-                                                                entry.2,
+                                                                entry.packed,
                                                             ) + 1)
                                                                 % count;
-                                                            entry.2 =
+                                                            entry.packed =
                                                                 crate::shapes::pack(next, mat);
                                                             save_scene(&app, &scene);
                                                             trace::line("shape changed");
@@ -3254,13 +3256,13 @@ pub fn run(app: AndroidApp) {
                                                         if let Some(entry) = scene.cubes.get_mut(i)
                                                         {
                                                             let shape = crate::shapes::shape_of(
-                                                                entry.2,
+                                                                entry.packed,
                                                             );
                                                             let next =
-                                                                (crate::shapes::material_of(entry.2)
+                                                                (crate::shapes::material_of(entry.packed)
                                                                     + 1)
                                                                     % 4;
-                                                            entry.2 =
+                                                            entry.packed =
                                                                 crate::shapes::pack(shape, next);
                                                             save_scene(&app, &scene);
                                                             trace::line("material changed");
@@ -3309,8 +3311,8 @@ pub fn run(app: AndroidApp) {
                                                     // Beside the original and a
                                                     // step nearer, so the copy is
                                                     // visible and not inside it.
-                                                    copy.0.x += 0.95;
-                                                    copy.0.z += 0.45;
+                                                    copy.pos.x += 0.95;
+                                                    copy.pos.z += 0.45;
                                                     scene.cubes.push(copy);
                                                     selected = Some(scene.cubes.len() - 1);
                                                     save_scene(&app, &scene);
@@ -3439,7 +3441,7 @@ pub fn run(app: AndroidApp) {
                                                         crate::demo::MODELS.iter().enumerate()
                                                     {
                                                         let slot = (n - k + i) as u8;
-                                                        scene.cubes.push((
+                                                        scene.cubes.push(crate::gfx::Prim::new(
                                                             Vec3::new(d.at[0], d.at[1], d.at[2]),
                                                             Vec3::new(1.0, 1.0, 1.0),
                                                             crate::shapes::pack_slot(
@@ -3618,10 +3620,10 @@ pub fn run(app: AndroidApp) {
                         // condition of the licence. Scenes without one of
                         // those models get no line.
                         let ccby = scene.cubes.iter().any(|c| {
-                            if crate::shapes::shape_of(c.2) != crate::shapes::SHAPE_IMPORTED {
+                            if crate::shapes::shape_of(c.packed) != crate::shapes::SHAPE_IMPORTED {
                                 return false;
                             }
-                            let slot = crate::shapes::slot_of(c.2);
+                            let slot = crate::shapes::slot_of(c.packed);
                             match models.get(slot) {
                                 Some(m) => crate::demo::MODELS.iter().any(|d| d.name == m.0),
                                 None => false,
@@ -4120,7 +4122,8 @@ pub fn run(app: AndroidApp) {
                         // what makes a move feel exact: where it sits, how far
                         // it was turned, how big it is.
                         if let Some(i) = selected {
-                            if let Some((pos, _, _, yaw, scale)) = scene.cubes.get(i) {
+                            if let Some(_prim) = scene.cubes.get(i) {
+                                let (pos, _color, _packed, yaw, scale) = (&_prim.pos, &_prim.color, &_prim.packed, &_prim.yaw, &_prim.scale);
                                 let px = (h * 0.0030).clamp(3.0, 8.0);
                                 let line = 7.0 * px;
                                 let lead = px * 2.4;
