@@ -1,12 +1,15 @@
-This is a read-out build, not a scene build. The scene pass, the models, the
-camera and the scene shaders are all switched off behind DIAGNOSTIC in app.rs:
-the app draws one solid background and one block of text.
+The present path is fixed. eglSwapBuffers is checked: a failed swap takes the
+surface down and reattaches instead of drawing into a dead one. The old surface
+is destroyed before a new one is attached. The window's buffer geometry is set
+once, before any surface exists on it, never inside the attach retry. Painting
+the startup screen and attaching a surface are now decided together for the
+whole pass, so they can never both touch the window in one iteration.
+eglSwapInterval(1) is asked for explicitly and its result logged.
 
-The block carries the device and Android version, GL_RENDERER, GL_VERSION and
-the GLSL version exactly as the driver reports them, the EGL config actually
-chosen with its colour, depth, stencil, sample and renderable-type numbers, the
-surface size, a frame counter that increments every frame, the last GL error,
-and the renderer path. The header carries the build.
+The startup panel no longer covers the surface with an opaque fill, and it is
+hidden by the first frame that actually presented rather than by a timer.
 
-With no scene draw, a screenshot separates a surface problem from a scene
-problem, and the counter turns a flicker into a number.
+The scene is back on. One small line at the foot of the screen carries the
+build, the renderer path, the frame count and the last GL and EGL errors. If the
+scene pass raises a GL error, that error is drawn on the screen in place of the
+scene.

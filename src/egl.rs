@@ -57,6 +57,7 @@ extern "C" {
     ) -> EGLSurface;
     fn eglMakeCurrent(dpy: EGLDisplay, draw: EGLSurface, read: EGLSurface, ctx: EGLContext) -> u32;
     fn eglSwapBuffers(dpy: EGLDisplay, surface: EGLSurface) -> u32;
+    fn eglSwapInterval(dpy: EGLDisplay, interval: EGLint) -> u32;
     fn eglGetProcAddress(name: *const c_char) -> *const c_void;
     fn eglGetConfigAttrib(
         dpy: EGLDisplay,
@@ -272,9 +273,27 @@ impl Egl {
         }
     }
 
-    pub fn swap(&self, surface: EGLSurface) {
+    /// Presents the frame, and says whether it was actually presented. A
+    /// swap that fails means the surface is dead; the caller has to tear it
+    /// down rather than keep drawing into it.
+    pub fn swap(&self, surface: EGLSurface) -> Result<(), EGLint> {
         unsafe {
-            eglSwapBuffers(self.display, surface);
+            if eglSwapBuffers(self.display, surface) != 0 {
+                Ok(())
+            } else {
+                Err(last_error())
+            }
+        }
+    }
+
+    /// One frame per vsync, asked for explicitly rather than assumed.
+    pub fn set_swap_interval(&self, interval: EGLint) -> EGLint {
+        unsafe {
+            if eglSwapInterval(self.display, interval) != 0 {
+                0
+            } else {
+                last_error()
+            }
         }
     }
 

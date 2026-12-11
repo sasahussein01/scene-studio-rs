@@ -39,7 +39,9 @@ public class SceneActivity extends NativeActivity implements Runnable {
         "scene ready",
     };
 
-    private static final int BG = 0xF00B0D12;
+    // Transparent: the panel must never cover the surface with a fill.
+    // Only the words and the title draw over the picture.
+    private static final int BG = 0x000B0D12;
     private static final int GREY = 0xFF6B7385;
     private static final int WHITE = 0xFFEDF0F7;
     private static final int GREEN = 0xFF35C46A;
@@ -49,7 +51,6 @@ public class SceneActivity extends NativeActivity implements Runnable {
     private TextView[] rows;
     private TextView note;
     private final Handler handler = new Handler(Looper.getMainLooper());
-    private boolean pendingHide;
     private long startedAt;
     private boolean stopped;
 
@@ -142,12 +143,6 @@ public class SceneActivity extends NativeActivity implements Runnable {
      * needs no second class at all.
      */
     public void run() {
-        if (pendingHide) {
-            pendingHide = false;
-            stopped = true;
-            panel.setVisibility(View.GONE);
-            return;
-        }
         poll();
     }
 
@@ -167,11 +162,14 @@ public class SceneActivity extends NativeActivity implements Runnable {
             rows[i].setTextColor(n < stage ? GREEN : (n == stage ? WHITE : GREY));
         }
         if (stage >= STEPS.length) {
+            // The last step is set by the first frame that actually reached
+            // the screen, so the panel goes the moment that happens. No timer
+            // decides this; the presented frame does.
             rows[STEPS.length - 1].setTextColor(GREEN);
             note.setTextColor(GREEN);
             note.setText("ready");
-            pendingHide = true;
-            handler.postDelayed(this, 400);
+            stopped = true;
+            panel.setVisibility(View.GONE);
             return;
         }
         long waited = System.currentTimeMillis() - startedAt;

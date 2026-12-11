@@ -59,7 +59,7 @@ const VERSION_TEXT: &str = env!("CARGO_PKG_VERSION");
 /// Diagnostic build: no scene pass, no models, no camera, no scene shaders.
 /// A solid background and one block of text that says what the device and the
 /// driver actually are, so a screenshot is a read-out instead of a guess.
-const DIAGNOSTIC: bool = true;
+const DIAGNOSTIC: bool = false;
 
 /// A system property, read the way Android's own getprop does. Empty when the
 /// property is not there.
@@ -2117,6 +2117,7 @@ fn attach_surface(
     egl: &mut Option<Egl>,
     window: *mut c_void,
     tried_565: &mut bool,
+    format_set: &mut bool,
 ) -> Result<EGLSurface, Failure> {
     let mut note = String::from("NO EGL ERROR WAS LEFT BY EITHER CALL");
     for _ in 0..2 {
@@ -2133,10 +2134,15 @@ fn attach_surface(
         // A driver that would not name the config's format leaves the window
         // alone: asking for format zero would be refused, and the surface is
         // still worth trying on whatever the window already is.
+        // The window's geometry is set once, before any surface exists on
+        // it, and never inside this retry loop: reconfiguring the buffer
+        // queue under a live surface throws its buffers away and the
+        // compositor shows black.
         let before = crate::paint::window_format(window);
-        let set = if visual == 0 {
+        let set = if visual == 0 || *format_set {
             0
         } else {
+            *format_set = true;
             crate::paint::set_window_format(window, visual)
         };
         let after = crate::paint::window_format(window);
@@ -2170,7 +2176,13 @@ fn attach_surface(
         if !s.is_null() {
             crate::egl::drain_errors();
             if e.make_current(s) {
-                trace::line("surface attached");
+                // One frame per vsync, asked for explicitly and checked,
+                // rather than trusting whatever the driver defaults to.
+                let err = e.set_swap_interval(1);
+                trace::line(&format!(
+                    "surface attached, swap interval 1 asked, egl error {}",
+                    err
+                ));
                 return Ok(s);
             }
             let err = crate::egl::last_error();
@@ -2255,6 +2267,9 @@ pub fn run(app: AndroidApp) {
     // Whether the one fallback to the other bit depth has been used, so the
     // two attempts cannot turn into a loop.
     let mut surface_tried_565 = false;
+    // The window's buffer geometry is set once per window, before a surface
+    // exists on it, and never again while one does.
+    let mut surface_format_set = false;
     let mut camera = Camera::new();
     // A file, a folder or a saved scene can only be trusted so far: if reading
     // the startup state panics, the app opens on an empty scene instead of
@@ -2310,6 +2325,10 @@ pub fn run(app: AndroidApp) {
     // as a jump in the number rather than a guess.
     let mut frame_no: u64 = 0;
     let mut last_gl_error: u32 = 0;
+    // The EGL error from the last failed swap, if there was one.
+    let mut egl_swap_error: i32 = 0;
+    // A GL error raised by the scene pass itself, drawn in place of the scene.
+    let mut scene_error: u32 = 0;
     let mut device_line = String::new();
     let mut selected: Option<usize> = None;
     let mut tap_start: Option<(f32, f32)> = None;
@@ -2417,9 +2436,18 @@ pub fn run(app: AndroidApp) {
         // change is that a surface is never asked to attach to a buffer queue
         // the app has just been writing to. So a paint pushes the next attempt
         // out by PAINT_HOLD, and an attempt in the pass means no paint in it.
+        // Painting and attaching are decided together for this pass, so a
+        // paint cannot be followed by an attach in the same iteration: a
+        // queue locked by paint and then attached by EGL is a queue neither
+        // of them expects.
+        let want_paint = window_surface.is_null()
+            && !created
+            && !destroyed
+            && Instant::now() >= next_paint_try;
         let attaching = (created
             || (window_surface.is_null() && Instant::now() >= next_surface_try))
-            && !destroyed;
+            && !destroyed
+            && !want_paint;
 
         // Keeps the screen alive while there is no GL surface: the system
         // splash only comes down when the app posts a frame, so if EGL has not
@@ -2428,7 +2456,7 @@ pub fn run(app: AndroidApp) {
         // while `window_surface` is null, so it can never take the buffer
         // queue away from a surface, and on a phone where EGL works the
         // surface is attached long before this is due.
-        if window_surface.is_null() && !attaching && Instant::now() >= next_paint_try {
+        if want_paint && !attaching {
             if let Some(window) = app.native_window() {
                 let now = Instant::now();
                 next_paint_try = now + Duration::from_millis(250);
@@ -2445,12 +2473,27 @@ pub fn run(app: AndroidApp) {
             }
         }
         if attaching {
+            // A surface is never replaced silently: the one being held is
+            // released and destroyed first, whatever brought us here.
+            if let Some(e) = &egl {
+                if !window_surface.is_null() {
+                    e.release_current();
+                    e.destroy_surface(window_surface);
+                    window_surface = std::ptr::null_mut();
+                    trace::line("old surface destroyed before attaching a new one");
+                }
+            }
             if egl.is_some() {
                 next_surface_try = Instant::now() + Duration::from_millis(300);
                 match app.native_window() {
                     Some(window) => {
                         let ptr = window.ptr().as_ptr() as *mut c_void;
-                        let (s, why) = match attach_surface(&mut egl, ptr, &mut surface_tried_565) {
+                        let (s, why) = match attach_surface(
+                                &mut egl,
+                                ptr,
+                                &mut surface_tried_565,
+                                &mut surface_format_set,
+                            ) {
                             Ok(s) => (s, None),
                             Err(f) => (std::ptr::null_mut(), Some(f)),
                         };
@@ -2551,6 +2594,7 @@ pub fn run(app: AndroidApp) {
             }
             window_surface = std::ptr::null_mut();
             surface_tried_565 = false;
+            surface_format_set = false;
         }
 
         let frame = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -3302,7 +3346,10 @@ pub fn run(app: AndroidApp) {
                             );
                         }
                         e.presentation_time(job.surface, job.presentation_time_ns());
-                        e.swap(job.surface);
+                        if let Err(code) = e.swap(job.surface) {
+                            egl_swap_error = code;
+                            trace::line(&format!("export swap failed with {}", code));
+                        }
                         job.drain(0);
                         job.frame += 1;
                     } else {
@@ -3400,8 +3447,18 @@ pub fn run(app: AndroidApp) {
                         }
                     }
                     if !held_frame {
-                        e.swap(window_surface);
-                        frame_no = frame_no.wrapping_add(1);
+                        match e.swap(window_surface) {
+                            Ok(()) => frame_no = frame_no.wrapping_add(1),
+                            Err(code) => {
+                                egl_swap_error = code;
+                                trace::line(&format!("swap failed with {}", code));
+                                e.release_current();
+                                e.destroy_surface(window_surface);
+                                window_surface = std::ptr::null_mut();
+                                surface_tried_565 = false;
+                                surface_format_set = false;
+                            }
+                        }
                     }
                     // Out of this frame's closure: the scene stays stopped and
                     // the message stays on the screen.
@@ -3545,6 +3602,14 @@ pub fn run(app: AndroidApp) {
                             crate::gfx::sun_dir(scene.sun_az, scene.sun_el),
                             scene.sun_warm,
                         );
+                        }
+                        if let Some(g) = &gl {
+                            let err = unsafe { g.get_error() };
+                            if err != 0 {
+                                scene_error = err;
+                                last_gl_error = err;
+                                trace::line(&format!("scene pass raised GL error {:#x}", err));
+                            }
                         }
                         if still_wanted {
                             still_wanted = false;
@@ -4127,6 +4192,26 @@ pub fn run(app: AndroidApp) {
                                 [0.95, 0.72, 0.32, 0.95],
                             );
                         }
+                        {
+                            // One line at the foot of the screen: build, path,
+                            // frames presented, and the last GL and EGL errors.
+                            // Small enough to ignore when it works, complete
+                            // enough to diagnose when it does not.
+                            let px = (h / 260.0).clamp(1.5, 2.6);
+                            let strip = format!(
+                                "{} {} F {} GLE {:#x} EGLE {}",
+                                VERSION_TEXT, path_note, frame_no, last_gl_error,
+                                egl_swap_error
+                            );
+                            push_text(
+                                &mut verts,
+                                &strip,
+                                px * 3.2,
+                                h - px * 11.0,
+                                px,
+                                [0.74, 0.80, 0.92, 0.60],
+                            );
+                        }
                         if let Some(note) = backend_note {
                             // One short line, top left, whenever the full
                             // renderer is not the one drawing. A person who
@@ -4330,6 +4415,27 @@ pub fn run(app: AndroidApp) {
                             ExportState::Finished(..) => 1.0,
                             ExportState::Idle => 0.0,
                         };
+                        if scene_error != 0 {
+                            // The scene pass raised a GL error: say so on the
+                            // screen instead of leaving a black rectangle. A
+                            // black screen with the reason on it is worth ten
+                            // without one.
+                            let (dw, dh) = r.dims();
+                            verts.clear();
+                            push_rect(&mut verts, 0.0, 0.0, dw as f32, dh as f32, 0.0, APP_BG);
+                            let px = (dh as f32 / 150.0).clamp(2.4, 4.6);
+                            let mut y = dh as f32 * 0.30;
+                            for l in [
+                                format!("SCENE PASS FAILED  GL ERROR {:#06x}", scene_error),
+                                format!("BUILD {}  PATH {}", VERSION_TEXT, path_note),
+                                "SEND A SCREENSHOT OF THIS SCREEN".to_string(),
+                            ]
+                            .iter()
+                            {
+                                push_text(&mut verts, l, px * 4.0, y, px, [0.97, 0.87, 0.87, 1.0]);
+                                y += px * 9.0;
+                            }
+                        }
                         if DIAGNOSTIC {
                             let (dw, dh) = r.dims();
                             verts.clear();
@@ -4422,8 +4528,24 @@ pub fn run(app: AndroidApp) {
                     }
                 }
                 if !held_frame {
-                    e.swap(window_surface);
-                    frame_no = frame_no.wrapping_add(1);
+                    match e.swap(window_surface) {
+                        Ok(()) => frame_no = frame_no.wrapping_add(1),
+                        Err(code) => {
+                            // The surface is dead: take it down and let the
+                            // loop attach a fresh one rather than drawing
+                            // into it for another thousand frames.
+                            egl_swap_error = code;
+                            trace::line(&format!("swap failed with {}", code));
+                            e.release_current();
+                            e.destroy_surface(window_surface);
+                            window_surface = std::ptr::null_mut();
+                            surface_tried_565 = false;
+                            surface_format_set = false;
+                            renderer = None;
+                            built_surface = false;
+                            renderer_pending = true;
+                        }
+                    }
                 }
                 // A frame of the real scene is on screen: that is the last
                 // step, and the Java layer takes its lines away.
