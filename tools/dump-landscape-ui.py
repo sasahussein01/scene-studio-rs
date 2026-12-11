@@ -249,7 +249,7 @@ source= (stub+f'#[path="{root}/src/font.rs"] mod font;\n#[path="{root}/src/ui_fo
         +cut('fn backdrop_name(', '\n}',s.index('fn backdrop_name('))+'\n}\n'
         +head+cut('let mut verts = Vec::new();','// What the selected object',s.index('let (w, h) = (dw as f32, dh as f32);'))
         +startup_call
-        +cut('for b in &buttons {','if let Some((at, note)) = &note')+tail)
+        +cut('for b in &buttons {','if hint {')+tail)
 
 def compile_ui(directory):
     path=Path(directory)/'landscape_ui.rs'; path.write_text(source)
