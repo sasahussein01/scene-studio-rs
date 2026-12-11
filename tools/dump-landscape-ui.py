@@ -134,7 +134,7 @@ fn main() {
     for aspect in 0..3u8 {
         let ratio = match aspect { 1 => 9.0/16.0, 2 => 1.0, _ => 16.0/9.0 };
         for open_sheet in [false, true] {
-            let (bx, by, bw, bh) = preview_box(w, h, aspect, open_sheet);
+            let (bx, by, bw, bh) = preview_box(w, h, aspect, open_sheet, false);
             let got = bw / bh;
             assert!((got - ratio).abs() < 0.02,
                     "box aspect {:.3} is not {:.3} for aspect {} @ {}x{}", got, ratio, aspect, w, h);
@@ -147,7 +147,7 @@ fn main() {
                         bx + bw, px, w, h);
             }
             // Full height unless the width is what limits it.
-            let (_, _, fw, fh) = preview_box(w, h, aspect, open_sheet);
+            let (_, _, fw, fh) = preview_box(w, h, aspect, open_sheet, false);
             assert!(fh <= h && fw <= w, "box larger than the screen @ {}x{}", w, h);
         }
     }

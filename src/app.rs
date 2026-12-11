@@ -874,9 +874,12 @@ fn push_row(out: &mut Vec<Button>, x: f32, y: f32, w: f32, h: f32, action: Actio
 }
 
 fn build_buttons_landscape(width: f32, height: f32, open: bool, scene_scroll: f32, move_label: &'static str, _shot_label: &'static str, ease_label: &'static str, play_label: &'static str, playing: bool) -> Vec<Button> {
-    // The playing mode is handled before this is reached, in build_buttons.
-    // Kept in the signature so both arrangements take the same arguments.
-    let _ = playing;
+    // Same rule as build_buttons, for the same reason: a running preview has
+    // no chrome whichever way the screen is turned, and the dump calls this
+    // builder directly, so the rule has to live here too or the two disagree.
+    if playing {
+        return stop_target(width, height);
+    }
     let pad = (width * 0.014).clamp(16.0, 34.0);
     let rail = rail_width(width);
     let gap = 10.0;
@@ -2056,12 +2059,22 @@ fn ease_name(e: u8) -> &'static str {
 /// Where the scene is drawn: a rectangle with the export's shape, as tall as
 /// the space allows, centred in what the rail and the open sheet leave free.
 /// Returns (x, y, w, h) in screen pixels, top-left origin.
-fn preview_box(w: f32, h: f32, aspect: u8, sheet_open: bool) -> (f32, f32, f32, f32) {
-    let top = (h * 0.075).max(72.0) + 8.0;
-    let bottom = (h * 0.055).max(40.0) + 6.0;
+fn preview_box(w: f32, h: f32, aspect: u8, sheet_open: bool, playing: bool) -> (f32, f32, f32, f32) {
+    // A preview runs with no chrome at all, so the frame gets the whole screen
+    // rather than the space the title bar, the status bar and the rail leave.
+    // Otherwise the box would sit off centre by the rail's width while he is
+    // looking at the film, which is the one time there is nothing to avoid.
+    let (top, bottom, left) = if playing {
+        (6.0, 6.0, 6.0)
+    } else {
+        (
+            (h * 0.075).max(72.0) + 8.0,
+            (h * 0.055).max(40.0) + 6.0,
+            rail_width(w) + 6.0,
+        )
+    };
     let avail_h = (h - top - bottom).max(40.0);
-    let left = rail_width(w) + 6.0;
-    let right = if sheet_open {
+    let right = if sheet_open && !playing {
         // The sheet's own left edge, not a guess at it: the box must end
         // before the sheet starts, or opening controls would hide his frame.
         panel_rect(w, h).0 - 8.0
@@ -4207,7 +4220,7 @@ pub fn run(app: AndroidApp) {
                         // The scene goes in the box, which is the export's
                         // shape: the frame he composes is the frame he gets.
                         let (bx, by, bw, bh) =
-                            preview_box(dw as f32, dh as f32, scene.file.export_aspect, scene.menu_open);
+                            preview_box(dw as f32, dh as f32, scene.file.export_aspect, scene.menu_open, scene.playing);
                         // GL's origin is the bottom-left.
                         r.set_origin(bx as i32, (dh as f32 - by - bh) as i32, dw, dh);
                         let (dw, dh) = (bw as i32, bh as i32);
@@ -5139,6 +5152,7 @@ pub fn run(app: AndroidApp) {
                                     dh as f32,
                                     scene.file.export_aspect,
                                     scene.menu_open,
+                                    scene.playing,
                                 );
                                 let mut card = title_card(bw, bh, &t.text, t.place, 0.87);
                                 for v in card.chunks_mut(11) {

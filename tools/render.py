@@ -135,11 +135,16 @@ if os.environ.get("BOX"):
     _ratio = _BOX_ASPECT[os.environ["BOX"]]
     _sheet = os.environ.get("OPEN", "1") == "1"
     _w, _h = float(W), float(H)
-    _top = max(_h * 0.075, 72.0) + 8.0
-    _bottom = max(_h * 0.055, 40.0) + 6.0
+    _playing = os.environ.get("PLAYING", "0") == "1"
+    if _playing:
+        # No chrome at all: the frame gets the whole screen.
+        _top = _bottom = _left = 6.0
+    else:
+        _top = max(_h * 0.075, 72.0) + 8.0
+        _bottom = max(_h * 0.055, 40.0) + 6.0
+        _left = min(max(_w * 0.045, 96.0), 148.0) + 6.0
     _avail_h = max(_h - _top - _bottom, 40.0)
-    _left = min(max(_w * 0.045, 96.0), 148.0) + 6.0
-    if _sheet:
+    if _sheet and not _playing:
         _pad = min(max(_w * 0.014, 16.0), 34.0)
         _pw = min(max(_w * 0.26, 320.0), 460.0)
         _right = (_w - _pad - _pw) - 8.0
