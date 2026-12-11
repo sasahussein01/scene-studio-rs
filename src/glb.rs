@@ -1,0 +1,410 @@
+//! A glTF binary (.glb) reader: enough of the format to bring a model in with
+//! its texture coordinates and its base-colour image.
+//!
+//! The container is a twelve byte header and a run of chunks; the first chunk
+//! is the JSON scene description and the second is the binary blob every
+//! bufferView points into. Inside the JSON this reads only what a still life
+//! needs: the first mesh's first primitive, its POSITION, NORMAL and
+//! TEXCOORD_0 accessors, its indices, and the base-colour image of its
+//! material. Everything else in the file is skipped, not rejected.
+
+use crate::obj::{MAX_POSITIONS, MAX_TRIS};
+
+/// A model read from a .glb, ready for the renderer: eight floats a vertex
+/// (position, normal, texture coordinate) and 16-bit indices.
+pub struct Glb {
+    pub verts: Vec<f32>,
+    pub idx: Vec<u16>,
+    /// The base-colour image bytes exactly as stored, with its mime type.
+    pub image: Option<(Vec<u8>, String)>,
+}
+
+impl Glb {
+    pub fn tris(&self) -> usize {
+        self.idx.len() / 3
+    }
+    pub fn verts_count(&self) -> usize {
+        self.verts.len() / 8
+    }
+}
+
+struct View<'a> {
+    data: &'a [u8],
+    at: usize,
+}
+
+impl<'a> View<'a> {
+    fn ws(&mut self) {
+        while self.at < self.data.len() {
+            match self.data[self.at] {
+                b' ' | b'\n' | b'\r' | b'\t' => self.at += 1,
+                _ => break,
+            }
+        }
+    }
+    fn eat(&mut self, c: u8) -> Result<(), String> {
+        self.ws();
+        if self.data.get(self.at) == Some(&c) {
+            self.at += 1;
+            Ok(())
+        } else {
+            Err(format!("expected '{}' at {}", c as char, self.at))
+        }
+    }
+    fn peek(&mut self) -> Option<u8> {
+        self.ws();
+        self.data.get(self.at).copied()
+    }
+    fn string(&mut self) -> Result<String, String> {
+        self.eat(b'"')?;
+        let mut out = String::new();
+        while self.at < self.data.len() {
+            let c = self.data[self.at];
+            self.at += 1;
+            match c {
+                b'"' => return Ok(out),
+                b'\\' => {
+                    let e = *self.data.get(self.at).ok_or("escape cut short")?;
+                    self.at += 1;
+                    match e {
+                        b'"' => out.push('"'),
+                        b'\\' => out.push('\\'),
+                        b'/' => out.push('/'),
+                        b'n' => out.push('\n'),
+                        b't' => out.push('\t'),
+                        b'r' => out.push('\r'),
+                        b'b' => out.push('\u{8}'),
+                        b'f' => out.push('\u{c}'),
+                        b'u' => {
+                            let hex = self
+                                .data
+                                .get(self.at..self.at + 4)
+                                .ok_or("escape cut short")?;
+                            self.at += 4;
+                            let s = std::str::from_utf8(hex).map_err(|_| "bad escape")?;
+                            let v = u32::from_str_radix(s, 16).map_err(|_| "bad escape")?;
+                            out.push(char::from_u32(v).unwrap_or('?'));
+                        }
+                        other => return Err(format!("escape '\\{}'", other as char)),
+                    }
+                }
+                _ => out.push(c as char),
+            }
+        }
+        Err("string cut short".into())
+    }
+    fn number(&mut self) -> Result<f64, String> {
+        self.ws();
+        let start = self.at;
+        while self.at < self.data.len() {
+            match self.data[self.at] {
+                b'-' | b'+' | b'.' | b'e' | b'E' | b'0'..=b'9' => self.at += 1,
+                _ => break,
+            }
+        }
+        let s = std::str::from_utf8(&self.data[start..self.at]).map_err(|_| "bad number")?;
+        s.parse::<f64>().map_err(|_| format!("bad number '{}'", s))
+    }
+}
+
+/// The few shapes a glTF field takes that this reader cares about. Objects keep
+/// their keys so a lookup is a scan of a handful of entries.
+#[derive(Clone, Debug)]
+enum Json {
+    Null,
+    Bool(bool),
+    Num(f64),
+    Str(String),
+    Arr(Vec<Json>),
+    Obj(Vec<(String, Json)>),
+}
+
+impl Json {
+    fn get(&self, key: &str) -> Option<&Json> {
+        match self {
+            Json::Obj(kv) => kv.iter().find(|(k, _)| k == key).map(|(_, v)| v),
+            _ => None,
+        }
+    }
+    fn at(&self, i: usize) -> Option<&Json> {
+        match self {
+            Json::Arr(v) => v.get(i),
+            _ => None,
+        }
+    }
+    fn num(&self) -> Option<f64> {
+        match self {
+            Json::Num(v) => Some(*v),
+            _ => None,
+        }
+    }
+    fn int(&self) -> Option<usize> {
+        self.num().map(|v| v as usize)
+    }
+    fn text(&self) -> Option<&str> {
+        match self {
+            Json::Str(s) => Some(s),
+            _ => None,
+        }
+    }
+}
+
+fn parse_json(data: &[u8]) -> Result<Json, String> {
+    let mut v = View { data, at: 0 };
+    let out = value(&mut v)?;
+    Ok(out)
+}
+
+fn value(v: &mut View) -> Result<Json, String> {
+    match v.peek().ok_or("json ended early")? {
+        b'{' => {
+            v.eat(b'{')?;
+            let mut kv = Vec::new();
+            if v.peek() == Some(b'}') {
+                v.eat(b'}')?;
+                return Ok(Json::Obj(kv));
+            }
+            loop {
+                let k = v.string()?;
+                v.eat(b':')?;
+                let val = value(v)?;
+                kv.push((k, val));
+                match v.peek() {
+                    Some(b',') => {
+                        v.eat(b',')?;
+                    }
+                    Some(b'}') => {
+                        v.eat(b'}')?;
+                        return Ok(Json::Obj(kv));
+                    }
+                    _ => return Err("object cut short".into()),
+                }
+            }
+        }
+        b'[' => {
+            v.eat(b'[')?;
+            let mut items = Vec::new();
+            if v.peek() == Some(b']') {
+                v.eat(b']')?;
+                return Ok(Json::Arr(items));
+            }
+            loop {
+                items.push(value(v)?);
+                match v.peek() {
+                    Some(b',') => {
+                        v.eat(b',')?;
+                    }
+                    Some(b']') => {
+                        v.eat(b']')?;
+                        return Ok(Json::Arr(items));
+                    }
+                    _ => return Err("array cut short".into()),
+                }
+            }
+        }
+        b'"' => Ok(Json::Str(v.string()?)),
+        b't' => {
+            v.at += 4;
+            Ok(Json::Bool(true))
+        }
+        b'f' => {
+            v.at += 5;
+            Ok(Json::Bool(false))
+        }
+        b'n' => {
+            v.at += 4;
+            Ok(Json::Null)
+        }
+        _ => Ok(Json::Num(v.number()?)),
+    }
+}
+
+fn u32_at(b: &[u8], at: usize) -> Result<u32, String> {
+    b.get(at..at + 4)
+        .map(|s| u32::from_le_bytes([s[0], s[1], s[2], s[3]]))
+        .ok_or_else(|| "chunk header cut short".to_string())
+}
+
+/// Read one accessor into floats, honouring its view, its own offset, its
+/// component type and how many components a element has.
+fn floats(
+    json: &Json,
+    bin: &[u8],
+    accessor: usize,
+    want: usize,
+) -> Result<(Vec<f32>, usize), String> {
+    let acc = json
+        .get("accessors")
+        .and_then(|a| a.at(accessor))
+        .ok_or_else(|| format!("no accessor {}", accessor))?;
+    let view_i = acc
+        .get("bufferView")
+        .and_then(|v| v.int())
+        .ok_or("accessor without a view")?;
+    let view = json
+        .get("bufferViews")
+        .and_then(|v| v.at(view_i))
+        .ok_or("no bufferView")?;
+    let offset = view.get("byteOffset").and_then(|v| v.int()).unwrap_or(0)
+        + acc.get("byteOffset").and_then(|v| v.int()).unwrap_or(0);
+    let count = acc.get("count").and_then(|v| v.int()).ok_or("no count")?;
+    let comps = match acc.get("type").and_then(|t| t.text()) {
+        Some("SCALAR") => 1,
+        Some("VEC2") => 2,
+        Some("VEC3") => 3,
+        Some("VEC4") => 4,
+        other => return Err(format!("accessor type {:?}", other)),
+    };
+    if comps != want {
+        return Err(format!("wanted {} components, got {}", want, comps));
+    }
+    let component = acc.get("componentType").and_then(|v| v.int()).unwrap_or(5126);
+    let stride = view
+        .get("byteStride")
+        .and_then(|v| v.int())
+        .unwrap_or(comps * if component == 5126 { 4 } else { 2 });
+    let mut out = Vec::with_capacity(count * comps);
+    for i in 0..count {
+        for c in 0..comps {
+            let at = offset + i * stride + c * 4;
+            match component {
+                5126 => {
+                    let s = bin
+                        .get(at..at + 4)
+                        .ok_or("accessor ran past the buffer")?;
+                    out.push(f32::from_le_bytes([s[0], s[1], s[2], s[3]]));
+                }
+                5123 => {
+                    let s = bin.get(at..at + 2).ok_or("accessor ran past the buffer")?;
+                    out.push(u16::from_le_bytes([s[0], s[1]]) as f32);
+                }
+                other => return Err(format!("component type {}", other)),
+            }
+        }
+    }
+    Ok((out, count))
+}
+
+/// Read a .glb into a mesh and its base-colour image.
+pub fn parse(bytes: &[u8]) -> Result<Glb, String> {
+    if bytes.len() < 20 || &bytes[0..4] != b"glTF" {
+        return Err("not a glb".into());
+    }
+    let version = u32_at(bytes, 4)?;
+    if version != 2 {
+        return Err(format!("glb version {}", version));
+    }
+    let total = u32_at(bytes, 8)? as usize;
+    if total != bytes.len() {
+        return Err(format!("header says {} bytes, file is {}", total, bytes.len()));
+    }
+    let json_len = u32_at(bytes, 12)? as usize;
+    let json_kind = &bytes[16..20];
+    if json_kind != b"JSON" {
+        return Err("first chunk is not JSON".into());
+    }
+    let json = parse_json(
+        bytes
+            .get(20..20 + json_len)
+            .ok_or("json chunk cut short")?,
+    )?;
+    // The binary chunk follows the JSON chunk, padded to four bytes.
+    let mut at = 20 + json_len;
+    let mut bin: &[u8] = &[];
+    while at + 8 <= bytes.len() {
+        let len = u32_at(bytes, at)? as usize;
+        let kind = &bytes[at + 4..at + 8];
+        let body = bytes.get(at + 8..at + 8 + len).ok_or("chunk cut short")?;
+        if kind == b"BIN\0" {
+            bin = body;
+            break;
+        }
+        at += 8 + len;
+    }
+    if bin.is_empty() {
+        return Err("no binary chunk".into());
+    }
+
+    let prim = json
+        .get("meshes")
+        .and_then(|m| m.at(0))
+        .and_then(|m| m.get("primitives"))
+        .and_then(|p| p.at(0))
+        .ok_or("no mesh")?;
+    let attr = prim.get("attributes").ok_or("primitive without attributes")?;
+    let pos_i = attr.get("POSITION").and_then(|v| v.int()).ok_or("no POSITION")?;
+    let (pos, count) = floats(&json, bin, pos_i, 3)?;
+    if count > MAX_POSITIONS {
+        return Err(format!("{} positions is over the limit", count));
+    }
+    let nrm = match attr.get("NORMAL").and_then(|v| v.int()) {
+        Some(i) => floats(&json, bin, i, 3)?.0,
+        None => vec![0.0; count * 3],
+    };
+    let uv = match attr.get("TEXCOORD_0").and_then(|v| v.int()) {
+        Some(i) => floats(&json, bin, i, 2)?.0,
+        None => vec![0.0; count * 2],
+    };
+    let idx: Vec<u16> = match prim.get("indices").and_then(|v| v.int()) {
+        Some(i) => {
+            let (v, _) = floats(&json, bin, i, 1)?;
+            v.iter().map(|f| *f as u16).collect()
+        }
+        None => (0..count as u16).collect(),
+    };
+    if idx.len() / 3 > MAX_TRIS {
+        return Err(format!("{} triangles is over the limit", idx.len() / 3));
+    }
+    if let Some(bad) = idx.iter().find(|i| **i as usize >= count) {
+        return Err(format!("index {} is past the {} positions", bad, count));
+    }
+
+    // The base colour image: material -> texture -> image -> bufferView.
+    let mut image = None;
+    if let Some(mat) = prim
+        .get("material")
+        .and_then(|m| m.int())
+        .and_then(|i| json.get("materials").and_then(|m| m.at(i)))
+    {
+        if let Some(tex) = mat
+            .get("pbrMetallicRoughness")
+            .and_then(|p| p.get("baseColorTexture"))
+            .and_then(|t| t.get("index"))
+            .and_then(|i| i.int())
+        {
+            let src = json
+                .get("textures")
+                .and_then(|t| t.at(tex))
+                .and_then(|t| t.get("source"))
+                .and_then(|s| s.int());
+            if let Some(img) = src.and_then(|i| json.get("images").and_then(|m| m.at(i))) {
+                let mime = img.text_or("mimeType").unwrap_or("image/png").to_string();
+                if let Some(view_i) = img.get("bufferView").and_then(|v| v.int()) {
+                    let view = json
+                        .get("bufferViews")
+                        .and_then(|v| v.at(view_i))
+                        .ok_or("image bufferView missing")?;
+                    let off = view.get("byteOffset").and_then(|v| v.int()).unwrap_or(0);
+                    let len = view.get("byteLength").and_then(|v| v.int()).unwrap_or(0);
+                    if let Some(slice) = bin.get(off..off + len) {
+                        image = Some((slice.to_vec(), mime));
+                    }
+                }
+            }
+        }
+    }
+
+    let mut verts = Vec::with_capacity(count * 8);
+    for i in 0..count {
+        verts.extend_from_slice(&[pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2]]);
+        verts.extend_from_slice(&[nrm[i * 3], nrm[i * 3 + 1], nrm[i * 3 + 2]]);
+        verts.extend_from_slice(&[uv[i * 2], uv[i * 2 + 1]]);
+    }
+    Ok(Glb { verts, idx, image })
+}
+
+impl Json {
+    fn text_or(&self, key: &str) -> Option<&str> {
+        self.get(key).and_then(|v| v.text())
+    }
+}
