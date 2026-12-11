@@ -7,51 +7,10 @@ use std::rc::Rc;
 
 use crate::shapes;
 
-/// One primitive: where it stands, its colour, packed shape+material, turn
-/// about the vertical axis in radians, and uniform size. A struct rather than
-/// a tuple, so a per-object field can be added without every call site having
-/// to re-learn what the third float means.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Prim {
-    pub pos: Vec3,
-    pub color: Vec3,
-    pub packed: u8,
-    pub yaw: f32,
-    pub scale: f32,
-    /// Where the object ends up by the last frame. None means it stays put,
-    /// which is every object in every scene saved before this field existed.
-    pub anim: Option<Anim>,
-}
-
-/// The pose an object moves to: where it ends and how far round it has turned.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Anim {
-    pub to: Vec3,
-    pub yaw: f32,
-}
-
-impl Prim {
-    pub fn new(pos: Vec3, color: Vec3, packed: u8, yaw: f32, scale: f32) -> Prim {
-        Prim { pos, color, packed, yaw, scale, anim: None }
-    }
-
-    /// The primitive as it stands `t` of the way through the clip, t in 0..=1.
-    /// t of 0 is the pose it was placed at, so a still frame is unchanged by
-    /// this existing.
-    pub fn pose_at(&self, t: f32) -> Prim {
-        match self.anim {
-            None => *self,
-            Some(a) => {
-                let t = t.clamp(0.0, 1.0);
-                Prim {
-                    pos: self.pos.lerp(a.to, t),
-                    yaw: self.yaw + (a.yaw - self.yaw) * t,
-                    ..*self
-                }
-            }
-        }
-    }
-}
+// The primitive and its animation live in the format crate, so the renderer
+// draws exactly the type the file holds and there is no conversion to get
+// wrong.
+pub use scene_format::Prim;
 
 /// The model matrix for a primitive: turn, size, then place.
 pub fn prim_model(pos: Vec3, yaw: f32, scale: f32) -> Mat4 {

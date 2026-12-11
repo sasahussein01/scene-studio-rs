@@ -612,6 +612,9 @@ dependencies = [
 [[package]]
 name = "scene-format"
 version = "0.1.0"
+dependencies = [
+ "glam",
+]
 
 [[package]]
 name = "scenestudio"

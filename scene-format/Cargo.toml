@@ -3,6 +3,9 @@ name = "scene-format"
 version = "0.1.0"
 edition = "2021"
 
+[dependencies]
+glam = "0.30"
+
 [lib]
 name = "scene_format"
 path = "src/lib.rs"

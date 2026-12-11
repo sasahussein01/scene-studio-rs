@@ -8,23 +8,49 @@
 //!   - one bad line costs that line and nothing else;
 //!   - a scene saved before a field existed loads with that field's default.
 
+use glam::Vec3;
+
 /// Where an object ends up, for the object that moves.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Anim {
-    pub to: [f32; 3],
+    pub to: Vec3,
     pub yaw: f32,
 }
 
 /// One object: where it stands, its colour, packed shape+material, turn, size,
-/// and where it moves to.
+/// and where it moves to. This is the type the renderer draws and the type the
+/// file holds, so there is no conversion between the two to get wrong.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Prim {
-    pub pos: [f32; 3],
-    pub color: [f32; 3],
+    pub pos: Vec3,
+    pub color: Vec3,
     pub packed: u8,
     pub yaw: f32,
     pub scale: f32,
     pub anim: Option<Anim>,
+}
+
+impl Prim {
+    pub fn new(pos: Vec3, color: Vec3, packed: u8, yaw: f32, scale: f32) -> Prim {
+        Prim { pos, color, packed, yaw, scale, anim: None }
+    }
+
+    /// The primitive as it stands `t` of the way through the clip, t in 0..=1.
+    /// t of 0 is the pose it was placed at, so a still frame is unchanged by
+    /// this existing.
+    pub fn pose_at(&self, t: f32) -> Prim {
+        match self.anim {
+            None => *self,
+            Some(a) => {
+                let t = t.clamp(0.0, 1.0);
+                Prim {
+                    pos: self.pos.lerp(a.to, t),
+                    yaw: self.yaw + (a.yaw - self.yaw) * t,
+                    ..*self
+                }
+            }
+        }
+    }
 }
 
 /// A camera shot: where the camera looks from and at.
@@ -87,7 +113,7 @@ pub fn write(s: &SceneFile) -> String {
     for p in &s.prims {
         text.push_str(&format!(
             "{:.4} {:.4} {:.4} {:.4} {:.4} {:.4} {} {:.4} {:.4}",
-            p.pos[0], p.pos[1], p.pos[2], p.color[0], p.color[1], p.color[2],
+            p.pos.x, p.pos.y, p.pos.z, p.color.x, p.color.y, p.color.z,
             p.packed, p.yaw, p.scale
         ));
         // Where the object ends up rides on its own line, as four more
@@ -99,7 +125,7 @@ pub fn write(s: &SceneFile) -> String {
         if let Some(an) = p.anim {
             text.push_str(&format!(
                 " {:.4} {:.4} {:.4} {:.4}",
-                an.to[0], an.to[1], an.to[2], an.yaw
+                an.to.x, an.to.y, an.to.z, an.yaw
             ));
         }
         text.push('\n');
@@ -191,7 +217,7 @@ pub fn parse(text: &str) -> Option<SceneFile> {
                 if let Some(nums) = numbers(&words[2..]) {
                     anims.push((
                         idx,
-                        Anim { to: [nums[0], nums[1], nums[2]], yaw: nums[3] },
+                        Anim { to: Vec3::new(nums[0], nums[1], nums[2]), yaw: nums[3] },
                     ));
                 }
                 continue;
@@ -260,15 +286,15 @@ pub fn parse(text: &str) -> Option<SceneFile> {
                 let scale = if nums.len() >= 9 { nums[8].clamp(0.2, 5.0) } else { 1.0 };
                 let anim = if nums.len() >= 13 {
                     Some(Anim {
-                        to: [nums[9], nums[10], nums[11]],
+                        to: Vec3::new(nums[9], nums[10], nums[11]),
                         yaw: nums[12],
                     })
                 } else {
                     None
                 };
                 scene.prims.push(Prim {
-                    pos: [nums[0], nums[1], nums[2]],
-                    color: [nums[3], nums[4], nums[5]],
+                    pos: Vec3::new(nums[0], nums[1], nums[2]),
+                    color: Vec3::new(nums[3], nums[4], nums[5]),
                     packed,
                     yaw,
                     scale,
@@ -291,8 +317,8 @@ mod tests {
 
     fn obj(x: f32, anim: Option<Anim>) -> Prim {
         Prim {
-            pos: [x, 0.5, -1.25],
-            color: [0.25, 0.5, 0.75],
+            pos: Vec3::new(x, 0.5, -1.25),
+            color: Vec3::new(0.25, 0.5, 0.75),
             packed: 7,
             yaw: 0.5,
             scale: 1.25,
@@ -304,7 +330,7 @@ mod tests {
         SceneFile {
             prims: vec![
                 obj(0.0, None),
-                obj(1.5, Some(Anim { to: [3.0, 0.5, 2.0], yaw: 1.75 })),
+                obj(1.5, Some(Anim { to: Vec3::new(3.0, 0.5, 2.0), yaw: 1.75 })),
                 obj(-2.0, None),
             ],
             export_aspect: 1,
@@ -328,7 +354,7 @@ mod tests {
         let s = full();
         let back = parse(&write(&s)).expect("a written scene must parse");
         assert_eq!(back, s);
-        assert_eq!(back.prims[1].anim, Some(Anim { to: [3.0, 0.5, 2.0], yaw: 1.75 }));
+        assert_eq!(back.prims[1].anim, Some(Anim { to: Vec3::new(3.0, 0.5, 2.0), yaw: 1.75 }));
         assert!(write(&back).contains("1.5000 0.5000 -1.2500 0.2500 0.5000 0.7500 7 0.5000 1.2500 3.0000 0.5000 2.0000 1.7500"));
     }
 
@@ -438,7 +464,7 @@ mod tests {
         let s = parse(&format!("scenestudio 2\n{}\n", line)).expect("parse");
         assert_eq!(s.prims.len(), 1);
         assert_eq!(s.prims[0].anim, None);
-        assert_eq!(s.prims[0].pos, [1.5, 0.5, -1.25]);
+        assert_eq!(s.prims[0].pos, Vec3::new(1.5, 0.5, -1.25));
     }
 
     // An anim line pointing at an object that is not there is dropped, not
@@ -453,6 +479,6 @@ mod tests {
         // An anim line naming an object that exists still applies.
         let text = format!("{}\nanim 2 9.0000 0.5000 9.0000 0.0000\n", write(&full()).trim_end());
         let s = parse(&text).expect("parse");
-        assert_eq!(s.prims[2].anim, Some(Anim { to: [9.0, 0.5, 9.0], yaw: 0.0 }));
+        assert_eq!(s.prims[2].anim, Some(Anim { to: Vec3::new(9.0, 0.5, 9.0), yaw: 0.0 }));
     }
 }

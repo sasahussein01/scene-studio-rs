@@ -472,6 +472,9 @@ gl.glGenVertexArrays(1, C.byref(empty_vao))
 
 # default scene from app.rs
 _app = source("app.rs")
+# The scene defaults live in the format crate now, so the harness reads them
+# from there instead of from the app that used to hold them.
+_scene_defaults = (ROOT / "scene-format" / "src" / "lib.rs").read_text()
 _rm = re.search(r"const ROOM: \[\(usize, f32, f32, f32, f32, usize\); \d+\] = \[(.*?)\];", _app, re.S)
 room = [tuple(float(v) for v in trip.split(",")) for trip in
         re.findall(r"\(([-\d.,\s]+)\)", _rm.group(1))]
@@ -581,7 +584,7 @@ for _k in list(os.environ):
 # The sun is scene state now: azimuth, elevation, warmth. Read the app's own
 # defaults and turn them into the direction the shader and the shadow use.
 _sunv = re.search(r"sun_az: ([-\d.]+),\s*sun_el: ([-\d.]+),\s*sun_warm: ([-\d.]+)",
-                  _app)
+                  _scene_defaults)
 sun_az = float(os.environ.get("SUN_AZ", _sunv.group(1)))
 sun_el = float(os.environ.get("SUN_EL", _sunv.group(2)))
 sun_warm = float(os.environ.get("SUN_WARM", _sunv.group(3)))

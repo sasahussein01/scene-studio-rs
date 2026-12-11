@@ -240,27 +240,14 @@ const ROOM: [(usize, f32, f32, f32, f32, usize); 5] = [
 ];
 
 struct Scene {
+    /// Everything that goes in the file, in the file's own type: the sun, the
+    /// export settings, the look, the camera shots and the objects. The
+    /// renderer draws `cubes`, which is moved in and out of this on load and
+    /// save, so there is no field by field mapping between the scene and the
+    /// file that could be silently wrong.
+    file: scene_format::SceneFile,
     cubes: Vec<crate::gfx::Prim>,
     next_color: usize,
-    /// Where the sun is: azimuth and elevation in radians, and how warm it
-    /// is, from cool at 0 to amber at 1.
-    sun_az: f32,
-    sun_el: f32,
-    sun_warm: f32,
-    /// Export shape: 0 landscape 16:9, 1 portrait 9:16, 2 square.
-    export_aspect: u8,
-    /// Export length in seconds.
-    export_seconds: i32,
-    /// 0 high, 1 medium, 2 small: a bitrate that scales with the frame, so a
-    /// 9:16 phone clip is not spending 16 Mbit/s on a picture a third the size.
-    export_quality: u8,
-    /// Which backdrop tone, and whether the floor draws its grid.
-    backdrop: u8,
-    floor_grid: bool,
-    /// Camera poses the export flies between, saved with the scene so a
-    /// move survives closing the app.
-    key_a: Option<Pose>,
-    key_b: Option<Pose>,
     /// Whether the control panel is open. Closed is the resting state: the
     /// scene gets the whole viewport.
     menu_open: bool,
@@ -271,18 +258,9 @@ struct Scene {
 impl Scene {
     fn empty() -> Scene {
         Scene {
-            sun_az: -0.78,
-            sun_el: 0.67,
-            sun_warm: 0.35,
-            export_aspect: 0,
-            export_seconds: 10,
-            export_quality: 0,
-            backdrop: 0,
-            floor_grid: true,
+            file: scene_format::SceneFile::default(),
             cubes: Vec::new(),
             next_color: 0,
-            key_a: None,
-            key_b: None,
             menu_open: false,
             panel_scroll: 0.0,
         }
@@ -1401,36 +1379,13 @@ fn scene_text(scene: &Scene) -> String {
 /// The scene as the file format's own type. The format crate knows nothing
 /// about the renderer, so this is where glam vectors become plain numbers.
 fn to_file(scene: &Scene) -> scene_format::SceneFile {
-    let prim = |p: &crate::gfx::Prim| scene_format::Prim {
-        pos: p.pos.to_array(),
-        color: p.color.to_array(),
-        packed: p.packed,
-        yaw: p.yaw,
-        scale: p.scale,
-        anim: p.anim.map(|a| scene_format::Anim { to: a.to.to_array(), yaw: a.yaw }),
-    };
-    let shot = |k: Option<Pose>| {
-        k.map(|k| scene_format::Shot {
-            yaw: k.yaw,
-            pitch: k.pitch,
-            distance: k.distance,
-            target: k.target.to_array(),
-        })
-    };
-    scene_format::SceneFile {
-        prims: scene.cubes.iter().map(prim).collect(),
-        export_aspect: scene.export_aspect,
-        export_seconds: scene.export_seconds,
-        export_quality: scene.export_quality,
-        backdrop: scene.backdrop,
-        floor_grid: scene.floor_grid,
-        sun_az: scene.sun_az,
-        sun_el: scene.sun_el,
-        sun_warm: scene.sun_warm,
-        key_a: shot(scene.key_a),
-        key_b: shot(scene.key_b),
-        old_packing: false,
-    }
+    // The scene already holds the file's own type; only the objects the
+    // renderer draws live beside it, and they are the same type the file
+    // holds, so this is a copy and not a mapping.
+    let mut file = scene.file.clone();
+    file.prims = scene.cubes.clone();
+    file.old_packing = false;
+    file
 }
 
 /// Whether a new project is open whose first save has not happened yet. Until
@@ -1892,7 +1847,7 @@ fn load_scene(app: &AndroidApp) -> Option<Scene> {
 }
 
 fn scene_from_text(text: &str) -> Option<Scene> {
-    let file = match scene_format::parse(text) {
+    let mut file = match scene_format::parse(text) {
         Some(f) => f,
         None => {
             log::warn!("scene file has an unknown header, starting fresh");
@@ -1902,41 +1857,18 @@ fn scene_from_text(text: &str) -> Option<Scene> {
     if file.prims.is_empty() {
         return None;
     }
-    let mut scene = Scene::empty();
-    scene.export_aspect = file.export_aspect;
-    scene.export_seconds = file.export_seconds;
-    scene.export_quality = file.export_quality;
-    scene.backdrop = file.backdrop;
-    scene.floor_grid = file.floor_grid;
-    scene.sun_az = file.sun_az;
-    scene.sun_el = file.sun_el;
-    scene.sun_warm = file.sun_warm;
-    let shot = |k: Option<scene_format::Shot>| {
-        k.map(|k| Pose {
-            yaw: k.yaw,
-            pitch: k.pitch,
-            distance: k.distance,
-            target: Vec3::from_array(k.target),
-        })
-    };
-    scene.key_a = shot(file.key_a);
-    scene.key_b = shot(file.key_b);
-    for p in &file.prims {
-        let packed = if file.old_packing {
-            crate::shapes::repack_old(p.packed)
-        } else {
-            p.packed
-        };
-        let mut prim = crate::gfx::Prim::new(
-            Vec3::from_array(p.pos),
-            Vec3::from_array(p.color),
-            packed,
-            p.yaw,
-            p.scale,
-        );
-        prim.anim = p.anim.map(|a| crate::gfx::Anim { to: Vec3::from_array(a.to), yaw: a.yaw });
-        scene.cubes.push(prim);
+    // A version 1 file packed its shape byte differently; convert once, here,
+    // so the rest of the app only ever sees the current packing.
+    if file.old_packing {
+        for p in &mut file.prims {
+            p.packed = crate::shapes::repack_old(p.packed);
+        }
+        file.old_packing = false;
     }
+    let cubes: Vec<crate::gfx::Prim> = file.prims.clone();
+    let mut scene = Scene::empty();
+    scene.file = file;
+    scene.cubes = cubes;
     scene.next_color = scene.cubes.len();
     log::info!("scene loaded: {} primitives", scene.cubes.len());
     Some(scene)
@@ -3010,7 +2942,7 @@ pub fn run(app: AndroidApp) {
                                 if let Some(r) = renderer.as_ref() {
                                     let (dw, dh) = r.dims();
                                     let (wx, _, ww, _) = warm_rect(dw as f32, dh as f32);
-                                    scene.sun_warm =
+                                    scene.file.sun_warm =
                                         ((p.x() - wx) / ww.max(1.0)).clamp(0.0, 1.0);
                                 }
                                 tap_moved += 40.0;
@@ -3036,8 +2968,8 @@ pub fn run(app: AndroidApp) {
                                     let reach = (len / rad).clamp(0.0, 1.0);
                                     // Around the dial is the azimuth; distance
                                     // from the middle is the height.
-                                    scene.sun_az = dy.atan2(dx);
-                                    scene.sun_el = (reach * 1.35).clamp(0.10, 1.35);
+                                    scene.file.sun_az = dy.atan2(dx);
+                                    scene.file.sun_el = (reach * 1.35).clamp(0.10, 1.35);
                                 }
                                 tap_moved += 40.0;
                             } else if m.pointer_count() >= 2 && grab.is_some() {
@@ -3275,21 +3207,21 @@ pub fn run(app: AndroidApp) {
                                                 }
                                             },
                                             Action::KeyA => {
-                                                scene.key_a = Some(Pose {
+                                                scene.file.key_a = Some(scene_format::Shot {
                                                     yaw: camera.yaw,
                                                     pitch: camera.pitch,
                                                     distance: camera.distance,
-                                                    target: camera.target,
+                                                    target: camera.target.to_array(),
                                                 });
                                                 save_scene(&app, &scene);
                                                 trace::line("camera key A set");
                                             }
                                             Action::KeyB => {
-                                                scene.key_b = Some(Pose {
+                                                scene.file.key_b = Some(scene_format::Shot {
                                                     yaw: camera.yaw,
                                                     pitch: camera.pitch,
                                                     distance: camera.distance,
-                                                    target: camera.target,
+                                                    target: camera.target.to_array(),
                                                 });
                                                 save_scene(&app, &scene);
                                                 trace::line("camera key B set");
@@ -3308,25 +3240,25 @@ pub fn run(app: AndroidApp) {
                                                     match egl.as_ref() {
                                                         Some(e) => {
                                                             let (ew, eh) =
-                                                                export_size(scene.export_aspect);
-                                                            let efps = export_fps(scene.export_aspect);
+                                                                export_size(scene.file.export_aspect);
+                                                            let efps = export_fps(scene.file.export_aspect);
                                                             let ebr = export_bitrate(
                                                                 ew,
                                                                 eh,
                                                                 efps,
-                                                                scene.export_quality,
+                                                                scene.file.export_quality,
                                                             );
                                                             trace::line(&format!(
                                                                 "export {}x{} {}fps {} bits/s quality {}",
                                                                 ew, eh, efps, ebr,
-                                                                scene.export_quality
+                                                                scene.file.export_quality
                                                             ));
                                                             match start_export(
                                                                 &app,
                                                                 e,
                                                                 ew,
                                                                 eh,
-                                                                scene.export_seconds,
+                                                                scene.file.export_seconds,
                                                                 efps,
                                                                 ebr,
                                                             ) {
@@ -3425,42 +3357,42 @@ pub fn run(app: AndroidApp) {
                                                 ));
                                             }
                                             Action::Aspect => {
-                                                scene.export_aspect =
-                                                    (scene.export_aspect + 1) % 3;
+                                                scene.file.export_aspect =
+                                                    (scene.file.export_aspect + 1) % 3;
                                                 save_scene(&app, &scene);
                                                 trace::line(&format!(
                                                     "export shape {}",
-                                                    aspect_name(scene.export_aspect)
+                                                    aspect_name(scene.file.export_aspect)
                                                 ));
                                             }
                                             Action::Backdrop => {
-                                                scene.backdrop = (scene.backdrop + 1) % 4;
+                                                scene.file.backdrop = (scene.file.backdrop + 1) % 4;
                                                 save_scene(&app, &scene);
                                                 trace::line(&format!(
                                                     "backdrop {}",
-                                                    scene.backdrop
+                                                    scene.file.backdrop
                                                 ));
                                             }
                                             Action::Floor => {
-                                                scene.floor_grid = !scene.floor_grid;
+                                                scene.file.floor_grid = !scene.file.floor_grid;
                                                 save_scene(&app, &scene);
                                                 trace::line(&format!(
                                                     "floor grid {}",
-                                                    scene.floor_grid
+                                                    scene.file.floor_grid
                                                 ));
                                             }
                                             Action::Quality => {
-                                                scene.export_quality =
-                                                    (scene.export_quality + 1) % 3;
+                                                scene.file.export_quality =
+                                                    (scene.file.export_quality + 1) % 3;
                                                 save_scene(&app, &scene);
                                                 trace::line(&format!(
                                                     "export quality {}",
-                                                    quality_name(scene.export_quality)
+                                                    quality_name(scene.file.export_quality)
                                                 ));
                                             }
                                             Action::Length => {
-                                                scene.export_seconds =
-                                                    match scene.export_seconds {
+                                                scene.file.export_seconds =
+                                                    match scene.file.export_seconds {
                                                         5 => 10,
                                                         10 => 20,
                                                         _ => 5,
@@ -3468,7 +3400,7 @@ pub fn run(app: AndroidApp) {
                                                 save_scene(&app, &scene);
                                                 trace::line(&format!(
                                                     "export length {}s",
-                                                    scene.export_seconds
+                                                    scene.file.export_seconds
                                                 ));
                                             }
                                             Action::Still => {
@@ -3541,12 +3473,13 @@ pub fn run(app: AndroidApp) {
                         let t = job.frame as f32 / job.total.max(1) as f32;
                         // A gentle ease in and out of the move.
                         let ease = t * t * (3.0 - 2.0 * t);
-                        let cam = match (scene.key_a, scene.key_b) {
+                        let cam = match (scene.file.key_a, scene.file.key_b) {
                             (Some(a), Some(b)) => Camera {
                                 yaw: a.yaw + (b.yaw - a.yaw) * ease,
                                 pitch: a.pitch + (b.pitch - a.pitch) * ease,
                                 distance: a.distance + (b.distance - a.distance) * ease,
-                                target: a.target + (b.target - a.target) * ease,
+                                target: Vec3::from_array(a.target)
+                                    .lerp(Vec3::from_array(b.target), ease),
                             },
                             _ => Camera {
                                 yaw: camera.yaw + t * std::f32::consts::TAU,
@@ -3559,7 +3492,7 @@ pub fn run(app: AndroidApp) {
                         // a move and a shot never disagree about time.
                         let posed: Vec<crate::gfx::Prim> =
                             scene.cubes.iter().map(|p| p.pose_at(ease)).collect();
-                        r.set_look(scene.backdrop, scene.floor_grid);
+                        r.set_look(scene.file.backdrop, scene.file.floor_grid);
                         r.draw(
                             &cam,
                             &posed,
@@ -3567,8 +3500,8 @@ pub fn run(app: AndroidApp) {
                             0.18,
                             job.width,
                             job.height,
-                            crate::gfx::sun_dir(scene.sun_az, scene.sun_el),
-                            scene.sun_warm,
+                            crate::gfx::sun_dir(scene.file.sun_az, scene.file.sun_el),
+                            scene.file.sun_warm,
                         );
                         // A video carries the attribution too: the CC-BY
                         // models ship inside the app, and a clip of them
@@ -3837,7 +3770,7 @@ pub fn run(app: AndroidApp) {
                     match &mut renderer {
                     Some(r) => {
                         let (dw, dh) = r.dims();
-                        r.set_look(scene.backdrop, scene.floor_grid);
+                        r.set_look(scene.file.backdrop, scene.file.floor_grid);
                         if !DIAGNOSTIC {
                         r.draw(
                             &camera,
@@ -3846,8 +3779,8 @@ pub fn run(app: AndroidApp) {
                             0.35,
                             dw,
                             dh,
-                            crate::gfx::sun_dir(scene.sun_az, scene.sun_el),
-                            scene.sun_warm,
+                            crate::gfx::sun_dir(scene.file.sun_az, scene.file.sun_el),
+                            scene.file.sun_warm,
                         );
                         }
                         if let Some(g) = &gl {
@@ -4018,11 +3951,11 @@ pub fn run(app: AndroidApp) {
                             );
                             }
                             let dpx = (rad * 0.05).max(2.0);
-                            let dot = rad * (scene.sun_el / 1.35).clamp(0.0, 0.92);
+                            let dot = rad * (scene.file.sun_el / 1.35).clamp(0.0, 0.92);
                             push_rect(
                                 &mut verts,
-                                cx + scene.sun_az.cos() * dot - dpx * 3.0,
-                                cy - scene.sun_az.sin() * dot - dpx * 3.0,
+                                cx + scene.file.sun_az.cos() * dot - dpx * 3.0,
+                                cy - scene.file.sun_az.sin() * dot - dpx * 3.0,
                                 dpx * 6.0,
                                 dpx * 6.0,
                                 1.0,
@@ -4041,7 +3974,7 @@ pub fn run(app: AndroidApp) {
                                 0.0,
                                 [0.09, 0.10, 0.14, 0.75],
                             );
-                            let fill = (ww * scene.sun_warm).max(wh * 0.6);
+                            let fill = (ww * scene.file.sun_warm).max(wh * 0.6);
                             push_rect(
                                 &mut verts,
                                 wx,
@@ -4054,7 +3987,7 @@ pub fn run(app: AndroidApp) {
                             let knob = wh * 1.25;
                             push_rect(
                                 &mut verts,
-                                (wx + ww * scene.sun_warm - knob * 0.5).clamp(wx, wx + ww - knob),
+                                (wx + ww * scene.file.sun_warm - knob * 0.5).clamp(wx, wx + ww - knob),
                                 wy - (knob - wh) * 0.5,
                                 knob,
                                 knob,
@@ -4215,22 +4148,22 @@ pub fn run(app: AndroidApp) {
                                 {
                                     let value = match b.action {
                                         Action::Aspect => {
-                                            aspect_name(scene.export_aspect).to_string()
+                                            aspect_name(scene.file.export_aspect).to_string()
                                         }
                                         Action::Quality => {
-                                            quality_name(scene.export_quality).to_string()
+                                            quality_name(scene.file.export_quality).to_string()
                                         }
                                         Action::Backdrop => {
-                                            backdrop_name(scene.backdrop).to_string()
+                                            backdrop_name(scene.file.backdrop).to_string()
                                         }
                                         Action::Floor => {
-                                            if scene.floor_grid {
+                                            if scene.file.floor_grid {
                                                 "GRID".to_string()
                                             } else {
                                                 "CLEAN".to_string()
                                             }
                                         }
-                                        _ => format!("{}s", scene.export_seconds),
+                                        _ => format!("{}s", scene.file.export_seconds),
                                     };
                                     let vw = crate::font::width(&value, lpx);
                                     push_text(
