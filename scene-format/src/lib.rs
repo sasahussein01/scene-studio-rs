@@ -130,6 +130,10 @@ pub struct SceneFile {
     /// None means the clip carries no track, which is what every scene saved
     /// before music existed says.
     pub music: Option<String>,
+    /// How loud the track plays, 0 to 1, and whether it is muted. Kept apart
+    /// from the track itself so muting does not lose the level he set.
+    pub music_volume: f32,
+    pub music_muted: bool,
     /// True when the file says `scenestudio 1`, whose shape byte was packed
     /// differently. The caller converts; this module only reports it.
     pub old_packing: bool,
@@ -154,6 +158,8 @@ impl Default for SceneFile {
             shots: Vec::new(),
             title: None,
             music: None,
+            music_volume: 0.8,
+            music_muted: false,
             old_packing: false,
         }
     }
@@ -215,6 +221,11 @@ pub fn write(s: &SceneFile) -> String {
         // it and a scene saved with a track still opens there without one.
         let clean: String = m.chars().filter(|c| *c != '\n' && *c != '\r').collect();
         text.push_str(&format!("music {}\n", clean));
+        text.push_str(&format!(
+            "volume {:.3} {}\n",
+            s.music_volume,
+            if s.music_muted { 1 } else { 0 }
+        ));
     }
     for (i, k) in s.shots.iter().enumerate() {
         text.push_str(&format!(
@@ -363,6 +374,15 @@ pub fn parse(text: &str) -> Option<SceneFile> {
                 }
                 continue;
             }
+            "volume" => {
+                if let Some(nums) = numbers(&words[1..]) {
+                    if nums.len() >= 2 {
+                        scene.music_volume = nums[0].clamp(0.0, 1.0);
+                        scene.music_muted = nums[1] > 0.5;
+                    }
+                }
+                continue;
+            }
             "music" => {
                 // The rest of the line, spaces and all: a URI can contain
                 // them, and a mangled URI is a track that will not open.
@@ -497,6 +517,8 @@ mod tests {
             sun_warm: 0.6,
             title: Some(Title { text: "THE ONLY WAY OUT IS THROUGH".to_string(), place: 0 }),
             music: Some("content://com.android.providers.media.documents/document/audio%3A42".to_string()),
+            music_volume: 0.45,
+            music_muted: true,
             shots: vec![
                 Shot { yaw: 0.1, pitch: 0.2, distance: 6.5, target: [0.0, 0.5, 0.0], ease: 0 },
                 Shot { yaw: 0.9, pitch: 0.3, distance: 7.5, target: [1.0, 0.5, -1.0], ease: 2 },
@@ -625,6 +647,19 @@ mod tests {
         // with an empty one.
         let none = parse("scenestudio 2\n0.0 0.5 0.0 1.0 0.0 0.0 7 0.0 1.0\n").expect("parse");
         assert_eq!(none.music, None);
+    }
+
+    #[test]
+    fn the_level_and_the_mute_are_kept_apart_from_the_track() {
+        let s = full();
+        let back = parse(&write(&s)).expect("parse");
+        assert_eq!(back.music_volume, s.music_volume);
+        assert!(back.music_muted);
+        // An old scene with no volume line opens at the default level, not at
+        // silence: a missing line must never mute anything.
+        let old = parse("scenestudio 2\n0.0 0.5 0.0 1.0 0.0 0.0 7 0.0 1.0\n").expect("parse");
+        assert_eq!(old.music_volume, SceneFile::default().music_volume);
+        assert!(!old.music_muted);
     }
 
     #[test]
