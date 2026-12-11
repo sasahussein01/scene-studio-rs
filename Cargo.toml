@@ -14,6 +14,9 @@ android_logger = "0.14"
 log = "0.4"
 glow = "0.16"
 glam = { version = "0.30", features = ["bytemuck"] }
+# The scene file format lives in its own crate with no Android in it, so the
+# round trip can be tested on a host instead of on his phone.
+scene-format = { path = "scene-format" }
 bytemuck = { version = "1", features = ["derive"] }
 libc = "0.2"
 jni = "0.21"

@@ -1395,53 +1395,42 @@ fn hint_mark(app: &AndroidApp) {
 /// The scene as the text that goes in a file. One writer, so the working
 /// scene and a named copy can never disagree about the format.
 fn scene_text(scene: &Scene) -> String {
-    let mut text = String::from("scenestudio 2\n");
-    for _prim in &scene.cubes {
-        let (pos, color, shape, yaw, scale) = (&_prim.pos, &_prim.color, &_prim.packed, &_prim.yaw, &_prim.scale);
-        text.push_str(&format!(
-            "{:.4} {:.4} {:.4} {:.4} {:.4} {:.4} {} {:.4} {:.4}\n",
-            pos.x, pos.y, pos.z, color.x, color.y, color.z, shape, yaw, scale
-        ));
+    scene_format::write(&to_file(scene))
+}
+
+/// The scene as the file format's own type. The format crate knows nothing
+/// about the renderer, so this is where glam vectors become plain numbers.
+fn to_file(scene: &Scene) -> scene_format::SceneFile {
+    let prim = |p: &crate::gfx::Prim| scene_format::Prim {
+        pos: p.pos.to_array(),
+        color: p.color.to_array(),
+        packed: p.packed,
+        yaw: p.yaw,
+        scale: p.scale,
+        anim: p.anim.map(|a| scene_format::Anim { to: a.to.to_array(), yaw: a.yaw }),
+    };
+    let shot = |k: Option<Pose>| {
+        k.map(|k| scene_format::Shot {
+            yaw: k.yaw,
+            pitch: k.pitch,
+            distance: k.distance,
+            target: k.target.to_array(),
+        })
+    };
+    scene_format::SceneFile {
+        prims: scene.cubes.iter().map(prim).collect(),
+        export_aspect: scene.export_aspect,
+        export_seconds: scene.export_seconds,
+        export_quality: scene.export_quality,
+        backdrop: scene.backdrop,
+        floor_grid: scene.floor_grid,
+        sun_az: scene.sun_az,
+        sun_el: scene.sun_el,
+        sun_warm: scene.sun_warm,
+        key_a: shot(scene.key_a),
+        key_b: shot(scene.key_b),
+        old_packing: false,
     }
-    // One line per moving object, after the objects, so a reader that does
-    // not know the key can skip it and a scene without one opens unmoved.
-    for (i, p) in scene.cubes.iter().enumerate() {
-        if let Some(an) = p.anim {
-            text.push_str(&format!(
-                "anim {} {:.4} {:.4} {:.4} {:.4}\n",
-                i, an.to.x, an.to.y, an.to.z, an.yaw
-            ));
-        }
-    }
-    text.push_str(&format!(
-        "export {} {} {}\n",
-        scene.export_aspect, scene.export_seconds, scene.export_quality
-    ));
-    // Written as its own line so a scene saved before this build still opens:
-    // a reader that does not know the key skips it, and a scene without it
-    // gets the studio tone and the grid.
-    text.push_str(&format!(
-        "look {} {}\n",
-        scene.backdrop,
-        if scene.floor_grid { 1 } else { 0 }
-    ));
-    text.push_str(&format!(
-        "sun {:.4} {:.4} {:.4}\n",
-        scene.sun_az, scene.sun_el, scene.sun_warm
-    ));
-    if let Some(k) = scene.key_a {
-        text.push_str(&format!(
-            "key a {:.4} {:.4} {:.4} {:.4} {:.4} {:.4}\n",
-            k.yaw, k.pitch, k.distance, k.target.x, k.target.y, k.target.z
-        ));
-    }
-    if let Some(k) = scene.key_b {
-        text.push_str(&format!(
-            "key b {:.4} {:.4} {:.4} {:.4} {:.4} {:.4}\n",
-            k.yaw, k.pitch, k.distance, k.target.x, k.target.y, k.target.z
-        ));
-    }
-    text
 }
 
 /// Whether a new project is open whose first save has not happened yet. Until
@@ -1903,109 +1892,50 @@ fn load_scene(app: &AndroidApp) -> Option<Scene> {
 }
 
 fn scene_from_text(text: &str) -> Option<Scene> {
-    let mut lines = text.lines();
-    let header = lines.next()?;
-    // Version 1 packed four shapes into a byte; version 2 has six. The old
-    // packing is converted on the way in, so a scene from last night still
-    // opens with the right shapes and materials.
-    let old_packing = match header {
-        "scenestudio 2" => false,
-        "scenestudio 1" => true,
-        _ => {
+    let file = match scene_format::parse(text) {
+        Some(f) => f,
+        None => {
             log::warn!("scene file has an unknown header, starting fresh");
             return None;
         }
     };
-    let mut scene = Scene::empty();
-    for line in lines {
-        let mut words = line.split_whitespace();
-        if let (Some("export"), Some(_)) = (words.next(), words.next()) {
-            let nums: Vec<f32> = words.filter_map(|t| t.parse().ok()).collect();
-            if nums.len() >= 2 {
-                scene.export_aspect = nums[0].max(0.0).min(2.0) as u8;
-                scene.export_seconds = (nums[1] as i32).clamp(3, 30);
-                if nums.len() >= 3 {
-                    scene.export_quality = (nums[2].max(0.0) as u8).min(2);
-                }
-            }
-            continue;
-        }
-        if let (Some("look"), Some(_)) = (words.next(), words.next()) {
-            let nums: Vec<f32> = words.filter_map(|t| t.parse().ok()).collect();
-            if nums.len() >= 2 {
-                scene.backdrop = (nums[0].max(0.0) as u8).min(3);
-                scene.floor_grid = nums[1] > 0.5;
-            }
-            continue;
-        }
-        if let (Some("sun"), Some(_)) = (words.next(), words.next()) {
-            let nums: Vec<f32> = words.filter_map(|t| t.parse().ok()).collect();
-            if nums.len() >= 3 {
-                scene.sun_az = nums[0];
-                scene.sun_el = nums[1].clamp(0.08, 1.45);
-                scene.sun_warm = nums[2].clamp(0.0, 1.0);
-            }
-            continue;
-        }
-        if let (Some("anim"), Some(idx)) = (words.next(), words.next()) {
-            let nums: Vec<f32> = words.filter_map(|t| t.parse().ok()).collect();
-            if let (Ok(i), 4) = (idx.parse::<usize>(), nums.len()) {
-                if let Some(p) = scene.cubes.get_mut(i) {
-                    p.anim = Some(crate::gfx::Anim {
-                        to: Vec3::new(nums[0], nums[1], nums[2]),
-                        yaw: nums[3],
-                    });
-                }
-            }
-            continue;
-        }
-        if let (Some("key"), Some(which)) = (words.next(), words.next()) {
-            let nums: Vec<f32> = words.filter_map(|t| t.parse().ok()).collect();
-            if nums.len() == 6 {
-                let pose = Pose {
-                    yaw: nums[0],
-                    pitch: nums[1],
-                    distance: nums[2],
-                    target: Vec3::new(nums[3], nums[4], nums[5]),
-                };
-                if which == "a" {
-                    scene.key_a = Some(pose);
-                } else {
-                    scene.key_b = Some(pose);
-                }
-            }
-            continue;
-        }
-        let nums: Vec<f32> = line
-            .split_whitespace()
-            .filter_map(|token| token.parse().ok())
-            .collect();
-        if nums.len() >= 6 {
-            let packed = if nums.len() >= 7 {
-                nums[6].max(0.0).min(255.0) as u8
-            } else {
-                crate::shapes::pack(crate::shapes::SHAPE_CUBE, 0)
-            };
-            let shape = if old_packing {
-                crate::shapes::repack_old(packed)
-            } else {
-                packed
-            };
-            // Older scene files stop at the shape; those primitives load
-            // upright at normal size.
-            let yaw = if nums.len() >= 8 { nums[7] } else { 0.0 };
-            let scale = if nums.len() >= 9 { nums[8].clamp(0.2, 5.0) } else { 1.0 };
-            scene.cubes.push(crate::gfx::Prim::new(
-                Vec3::new(nums[0], nums[1], nums[2]),
-                Vec3::new(nums[3], nums[4], nums[5]),
-                shape,
-                yaw,
-                scale,
-            ));
-        }
-    }
-    if scene.cubes.is_empty() {
+    if file.prims.is_empty() {
         return None;
+    }
+    let mut scene = Scene::empty();
+    scene.export_aspect = file.export_aspect;
+    scene.export_seconds = file.export_seconds;
+    scene.export_quality = file.export_quality;
+    scene.backdrop = file.backdrop;
+    scene.floor_grid = file.floor_grid;
+    scene.sun_az = file.sun_az;
+    scene.sun_el = file.sun_el;
+    scene.sun_warm = file.sun_warm;
+    let shot = |k: Option<scene_format::Shot>| {
+        k.map(|k| Pose {
+            yaw: k.yaw,
+            pitch: k.pitch,
+            distance: k.distance,
+            target: Vec3::from_array(k.target),
+        })
+    };
+    scene.key_a = shot(file.key_a);
+    scene.key_b = shot(file.key_b);
+    for p in &file.prims {
+        let packed = if file.old_packing {
+            crate::shapes::repack_old(p.packed)
+        } else {
+            p.packed
+        };
+        let mut prim = crate::gfx::Prim::new(
+            Vec3::from_array(p.pos),
+            Vec3::from_array(p.color),
+            packed,
+            p.yaw,
+            p.scale,
+        );
+        prim.anim = p.anim.map(|a| crate::gfx::Anim { to: Vec3::from_array(a.to), yaw: a.yaw });
+        scene.cubes.push(prim);
     }
     scene.next_color = scene.cubes.len();
     log::info!("scene loaded: {} primitives", scene.cubes.len());

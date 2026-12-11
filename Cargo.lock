@@ -610,6 +610,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "scene-format"
+version = "0.1.0"
+
+[[package]]
 name = "scenestudio"
 version = "0.67.0"
 dependencies = [
@@ -624,6 +628,7 @@ dependencies = [
  "log",
  "ndk-context",
  "png",
+ "scene-format",
 ]
 
 [[package]]

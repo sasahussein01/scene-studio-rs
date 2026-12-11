@@ -40,6 +40,12 @@ jobs:
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
 
+      # The scene file is the one thing of his that exists nowhere else, and it
+      # is the only part of this app that can be tested without a phone. A
+      # format bug that ships is his work gone, so the test gates the build.
+      - name: Scene format tests
+        run: cargo test --manifest-path scene-format/Cargo.toml --offline
+
       - name: Build native libraries
         run: |
           set -euo pipefail
