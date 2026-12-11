@@ -610,6 +610,12 @@ vp = proj @ view
 # A knob set under the wrong name silently renders the same picture, which has
 # already cost two round trips. Any environment variable that matches a knob
 # case-insensitively but not exactly is a typo, and it is loud from here.
+# How many objects the library holds, read from the source that defines them:
+# a hardcoded count here is how the picker panel silently cropped when the
+# library grew.
+_LIB_COUNT = int(re.search(r"LIBRARY_COUNT: usize = (\d+);",
+                           (ROOT / "src/shapes.rs").read_text()).group(1))
+
 _KNOBS = ["OUT", "HINT", "SCENES", "PICKER", "LAND", "NOTE", "OBJ", "PRIM0", "SHAPES", "MOVE", "ANIM", "SHOT", "EASE", "SHOTS", "PLAY", "PLAYING", "SCROLL", "LIGHTS", "TITLE", "TITLE_PLACE", "TITLE_BOTTOM", "BOX",
           "SUN_AZ", "SUN_EL", "SUN_WARM", "SEL", "KEY", "POSTSAT", "AO", "MAT", "YAW",
           "PITCH", "DIST", "W", "H"]
@@ -1205,7 +1211,9 @@ if os.environ.get("PICKER", "0") == "1":
     _rh = max(58.0, min(Hf * 0.062, 112.0))
     _head = _rh * 1.30
     _foot = _rh * 1.30
-    _rows = 4.0
+    # Rows come from the library's own count, the way objects_ui() computes
+    # them: a hardcoded 4 here silently cropped the panel when the library grew.
+    _rows = math.ceil(_LIB_COUNT / 2.0)
     _ph = _head + _rh * _rows + _foot
     _py = max((Hf - _ph) * 0.40, Hf * 0.07)
     push_rect(verts, -Wf * 0.1, -Hf * 0.1, Wf * 1.2, Hf * 1.2, 6.0, [0.02, 0.03, 0.05, 0.88])
@@ -1216,7 +1224,7 @@ if os.environ.get("PICKER", "0") == "1":
     _inner = _pw * 0.92
     _gap = _inner * 0.045
     _bw = (_inner - _gap) * 0.5
-    _names = ["TABLE", "CHAIR", "LAMP", "TREE", "HOUSE", "CAR", "BENCH", "PLANT"]
+    _names = ["TABLE", "CHAIR", "LAMP", "TREE", "HOUSE", "CAR", "BENCH", "PLANT", "STOOL", "RUG"]
     for i, name in enumerate(_names):
         _col = float(i % 2)
         _row = float(i // 2)

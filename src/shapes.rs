@@ -338,7 +338,7 @@ fn torus(big: f32, small: f32, around: usize, through: usize) -> (Vec<f32>, Vec<
 // chairs round it, a lamp, a plant, a tree by a house.
 
 /// How many objects the library holds.
-pub const LIBRARY_COUNT: usize = 8;
+pub const LIBRARY_COUNT: usize = 10;
 
 pub fn library_name(slot: usize) -> &'static str {
     match slot {
@@ -349,7 +349,10 @@ pub fn library_name(slot: usize) -> &'static str {
         4 => "HOUSE",
         5 => "CAR",
         6 => "BENCH",
-        _ => "PLANT",
+        7 => "PLANT",
+        8 => "STOOL",
+        9 => "RUG",
+        _ => "RUG",
     }
 }
 
@@ -368,7 +371,9 @@ pub fn library_material(slot: usize) -> u8 {
         5 => 2, // car: metal
         6 => 0, // bench: timber
         7 => 1, // plant: satin leaves and terracotta
-        _ => 0,
+        8 => 0, // stool: timber
+        9 => 1, // rug: cloth, not a mirror
+        _ => 1,
     }
 }
 
@@ -623,6 +628,20 @@ fn library_parts(slot: usize) -> Vec<Part> {
             part(box3(0.60, 0.17, 0.030), [0.0, 0.62, -0.17]),
             part(box3(0.035, 0.21, 0.16), [-0.52, 0.21, 0.0]),
             part(box3(0.035, 0.21, 0.16), [0.52, 0.21, 0.0]),
+        ],
+        8 => vec![
+            // STOOL: a round seat on three legs. Every part starts at the
+            // floor, because merge centres an object on its own height.
+            part(cylinder(0.19, 0.0175, 20), [0.0, 0.4625, 0.0]),
+            part(box3(0.014, 0.2225, 0.014), [-0.13, 0.2225, -0.09]),
+            part(box3(0.014, 0.2225, 0.014), [0.13, 0.2225, -0.09]),
+            part(box3(0.014, 0.2225, 0.014), [0.0, 0.2225, 0.15]),
+        ],
+        9 => vec![
+            // RUG: a flat rectangle with a border, so a floor has a place to
+            // stand on. Low enough to walk the camera over, flat on the floor.
+            part(box3(0.55, 0.004, 0.35), [0.0, 0.004, 0.0]),
+            tinted(box3(0.58, 0.002, 0.38), [0.0, 0.002, 0.0], [0.42, 0.30, 0.26]),
         ],
         _ => {
             // Terracotta from the floor to y=.31; soil and stem support the

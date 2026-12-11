@@ -156,6 +156,32 @@ fn main() {
         }
     }
 
+    // The object picker has to fit the screen it is opened on: every slot
+    // inside the panel, the panel inside the screen, no two slots overlapping.
+    // It is checked here rather than trusted, because a library that grows
+    // pushes the last row off a short screen and nothing else would notice.
+    {
+        let ui = objects_ui(w, h);
+        let (px0, py0, pw0, ph0) = (ui.panel[0], ui.panel[1], ui.panel[2], ui.panel[3]);
+        assert!(px0 >= -0.01 && py0 >= -0.01 && px0 + pw0 <= w + 0.01 && py0 + ph0 <= h + 0.01,
+                "picker panel {:.0},{:.0} {:.0}x{:.0} leaves the screen @ {}x{}", px0, py0, pw0, ph0, w, h);
+        for (i, a) in ui.slots.iter().enumerate() {
+            let r = a.1;
+            assert!(r[0] >= px0 - 0.01 && r[1] >= py0 - 0.01
+                    && r[0] + r[2] <= px0 + pw0 + 0.01 && r[1] + r[3] <= py0 + ph0 + 0.01,
+                    "picker slot {} leaves the panel @ {}x{}", i, w, h);
+            assert!(r[2] >= 40.0 && r[3] >= 30.0,
+                    "picker slot {} is too small to tap: {:.0}x{:.0} @ {}x{}", i, r[2], r[3], w, h);
+            for (j, b) in ui.slots.iter().enumerate().skip(i + 1) {
+                let q = b.1;
+                assert!(r[0] + r[2] <= q[0] + 0.01 || q[0] + q[2] <= r[0] + 0.01
+                        || r[1] + r[3] <= q[1] + 0.01 || q[1] + q[3] <= r[1] + 0.01,
+                        "picker slots {} and {} overlap @ {}x{}", i, j, w, h);
+            }
+        }
+        assert!(ui.from_file[1] + ui.from_file[3] <= py0 + ph0 + 0.01,
+                "the FROM FILE row leaves the panel @ {}x{}", w, h);
+    }
     let (wx,_,ww,_)=warm_rect(w,h);
     let first_chip=match hit_buttons.iter().find(|b| b.action==Action::Aspect) {
         Some(b) => b,
@@ -171,10 +197,10 @@ tail='''
 }
 '''
 version='const VERSION_TEXT: &str = "harness";'
-source= (stub+f'#[path="{root}/src/font.rs"] mod font;\n#[path="{root}/src/ui_font.rs"] mod ui_font;\n'+version+'\n'
+source= (stub+f'#[path="{root}/src/font.rs"] mod font;\n#[path="{root}/src/ui_font.rs"] mod ui_font;\n#[path="{root}/src/shapes.rs"] mod shapes;\n'+version+'\n'
         +cut('#[derive(Clone, Copy, PartialEq)]','/// A camera pose')
         +cut('struct Button {','enum ExportState {')
-        +cut('fn stop_target(', 'fn build_buttons(')
+        +cut('struct ObjectUi {', 'fn build_buttons(')
         +cut('fn build_buttons(', '/// Take a copy')
         +cut('fn push_text(', 'fn distance_between(')
         +cut('fn panel_rect(', 'fn dial_centre(')

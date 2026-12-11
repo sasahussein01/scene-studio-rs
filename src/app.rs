@@ -508,7 +508,7 @@ fn scene_ui(w: f32, h: f32, list: &[String]) -> SceneUi {
     }
 }
 
-/// The object picker: eight built-in objects in two columns, and a row for a
+/// The object picker: the built-in objects in two columns, and a row for a
 /// model read from a file, which is where the old MODELS button now lives.
 struct ObjectUi {
     panel: [f32; 4],
@@ -520,10 +520,15 @@ struct ObjectUi {
 fn objects_ui(w: f32, h: f32) -> ObjectUi {
     let pw = (w * 0.90).min(920.0);
     let px = (w - pw) * 0.5;
-    let row_h = (h * 0.062).clamp(58.0, 112.0);
+    let rows = (crate::shapes::LIBRARY_COUNT as f32 / 2.0).ceil();
+    // A row shrinks rather than the panel running off the screen: the header
+    // and the footer are 1.3 rows each, so the whole panel is row_h * (2.6 +
+    // rows) and it has to fit in nine tenths of the height. A fixed row height
+    // put the last row off a 412dp screen the moment the library grew past
+    // eight objects.
+    let row_h = (h * 0.062).clamp(58.0, 112.0).min(h * 0.90 / (2.6 + rows)).max(34.0);
     let head = row_h * 1.30;
     let foot = row_h * 1.30;
-    let rows = (crate::shapes::LIBRARY_COUNT as f32 / 2.0).ceil();
     let ph = head + row_h * rows + foot;
     let py = ((h - ph) * 0.40).max(h * 0.07);
     let inner = pw * 0.92;
