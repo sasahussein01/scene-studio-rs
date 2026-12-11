@@ -570,7 +570,7 @@ vp = proj @ view
 # A knob set under the wrong name silently renders the same picture, which has
 # already cost two round trips. Any environment variable that matches a knob
 # case-insensitively but not exactly is a typo, and it is loud from here.
-_KNOBS = ["OUT", "HINT", "SCENES", "PICKER", "LAND", "NOTE", "OBJ", "PRIM0", "SHAPES",
+_KNOBS = ["OUT", "HINT", "SCENES", "PICKER", "LAND", "NOTE", "OBJ", "PRIM0", "SHAPES", "MOVE",
           "SUN_AZ", "SUN_EL", "SUN_WARM", "SEL", "KEY", "POSTSAT", "AO", "MAT", "YAW",
           "PITCH", "DIST", "W", "H"]
 _upper = {k.upper(): k for k in _KNOBS}
@@ -802,16 +802,17 @@ def build_buttons(width, height):
                 "icon": [1.0, 0.97, 0.94, 1.0], "export": True, "bg": 0.0,
                 "lpx": bar_lpx, "mid": False})
     bar_w = total
-    per_row = 4
+    per_row = 3
     kw = (bar_w - gap * (per_row - 1)) / per_row
     key = size * 0.62
     key_lpx = min(max((kw * 0.74) / 29.0, 3.0), 8.0)
     krow = 12.0 * key_lpx
     key_y = y - krow - gap * 0.8
     row_gap = gap * 0.55
-    _keys = ["SHAPE", "MAT", "DUP", "UNDO", "REDO", "STILL", "KEY A", "KEY B"]
-    for row in range(2):
-        row_y = key_y - (1 - row) * (krow + row_gap)
+    _keys = ["SHAPE", "MAT", "DUP", "UNDO", "REDO", "STILL", "KEY A", "KEY B",
+             os.environ.get("MOVE", "MOVE")]
+    for row in range(3):
+        row_y = key_y - (2 - row) * (krow + row_gap)
         out.append({"x": x0, "y": row_y, "w": bar_w, "h": krow, "label": "",
                     "shape": 0.0, "tint": [0.09, 0.11, 0.15, 0.92],
                     "icon": [0.0, 0.0, 0.0, 0.0], "export": False, "bg": 0.0,

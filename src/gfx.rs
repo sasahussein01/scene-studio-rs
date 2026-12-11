@@ -10,7 +10,7 @@ use crate::shapes;
 // The primitive and its animation live in the format crate, so the renderer
 // draws exactly the type the file holds and there is no conversion to get
 // wrong.
-pub use scene_format::Prim;
+pub use scene_format::{Anim, Prim};
 
 /// The model matrix for a primitive: turn, size, then place.
 pub fn prim_model(pos: Vec3, yaw: f32, scale: f32) -> Mat4 {

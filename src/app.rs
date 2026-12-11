@@ -253,6 +253,10 @@ struct Scene {
     menu_open: bool,
     /// How far the panel's rows are scrolled, in pixels.
     panel_scroll: f32,
+    /// While on, dragging the selected object sets where it ends up instead of
+    /// where it stands. Never saved: it is a way of holding the tool, not a
+    /// property of the scene.
+    move_mode: bool,
 }
 
 impl Scene {
@@ -263,6 +267,7 @@ impl Scene {
             next_color: 0,
             menu_open: false,
             panel_scroll: 0.0,
+            move_mode: false,
         }
     }
 
@@ -350,6 +355,9 @@ enum Action {
     Export,
     KeyA,
     KeyB,
+    /// The selected object's end pose: MOVE, MOVING while it is being set,
+    /// MOVES once it has one.
+    Move,
     Shape,
     Material,
     Undo,
@@ -508,12 +516,12 @@ fn objects_ui(w: f32, h: f32) -> ObjectUi {
     }
 }
 
-fn build_buttons(width: f32, height: f32, open: bool, scroll: f32) -> Vec<Button> {
+fn build_buttons(width: f32, height: f32, open: bool, scroll: f32, move_label: &'static str) -> Vec<Button> {
     // A wider-than-tall screen gets its own arrangement rather than a squeezed
     // copy of the portrait one: the rail down the left, the keys in one row
     // along the bottom, the chips in a row across the top right.
     if width > height * 1.15 {
-        return build_buttons_landscape(width, height, open, scroll);
+        return build_buttons_landscape(width, height, open, scroll, move_label);
     }
     // Big controls with real hit targets: the toolbar is the thing he
     // complained was too small, so it is sized from the screen.
@@ -569,6 +577,9 @@ fn build_buttons(width: f32, height: f32, open: bool, scroll: f32) -> Vec<Button
     // Above the toolbar: the keys that change what the scene is made of, plus
     // the camera keys the export flies between. They share the toolbar's width.
     let key = size * 0.62;
+    // The move key says what the selected object is doing, so a second tap
+    // cannot quietly wipe or duplicate an end pose he has already set: MOVE
+    // when it has none, MOVING while he is placing one, MOVES when it has one.
     let keys = [
         (Action::Shape, "SHAPE"),
         (Action::Material, "MAT"),
@@ -578,13 +589,15 @@ fn build_buttons(width: f32, height: f32, open: bool, scroll: f32) -> Vec<Button
         (Action::Still, "STILL"),
         (Action::KeyA, "KEY A"),
         (Action::KeyB, "KEY B"),
+        (Action::Move, move_label),
     ];
     // Two rows of four. Eight keys in one row left each label about a third of
     // the width it needed, and a caption nobody can read is decoration: these
     // are the words that explain the control above them, so they get the room.
     // They read left to right then down, the order they were in as one row, so
     // the first key he ever learned is still the first one he meets.
-    let per_row = 4usize;
+    // Nine keys: three rows of three, so every label keeps the room it had.
+    let per_row = 3usize;
     let bar_w = total;
     let kw = (bar_w - gap * (per_row as f32 - 1.0)) / per_row as f32;
     // The caption sets the height: a key is as tall as a five-letter word
@@ -596,8 +609,8 @@ fn build_buttons(width: f32, height: f32, open: bool, scroll: f32) -> Vec<Button
     let krow = 12.0 * key_lpx;
     let key_y = y - krow - gap * 0.8;
     let row_gap = gap * 0.55;
-    for row in 0..2usize {
-        let row_y = key_y - (1.0 - row as f32) * (krow + row_gap);
+    for row in 0..3usize {
+        let row_y = key_y - (2.0 - row as f32) * (krow + row_gap);
         // One continuous bar behind each row, so the pair reads as a toolbar
         // and not as eight loose chips.
         out.push(Button {
@@ -767,7 +780,7 @@ fn push_row(out: &mut Vec<Button>, x: f32, y: f32, w: f32, h: f32, action: Actio
     });
 }
 
-fn build_buttons_landscape(width: f32, height: f32, open: bool, scene_scroll: f32) -> Vec<Button> {
+fn build_buttons_landscape(width: f32, height: f32, open: bool, scene_scroll: f32, move_label: &'static str) -> Vec<Button> {
     let pad = (width * 0.014).clamp(16.0, 34.0);
     let rail = rail_width(width);
     let gap = 10.0;
@@ -902,6 +915,7 @@ fn build_buttons_landscape(width: f32, height: f32, open: bool, scene_scroll: f3
     let frame_rows = [
         (Action::KeyA, "CAMERA A"),
         (Action::KeyB, "CAMERA B"),
+        (Action::Move, move_label),
         (Action::Aspect, "FRAME"),
         (Action::Length, "LENGTH"),
     ];
@@ -2688,11 +2702,23 @@ pub fn run(app: AndroidApp) {
                                     built_surface = false;
                                 }
                             }
+                            // What the move key says about the selection: MOVE
+                            // when it has no end pose, MOVING while he is
+                            // placing one, MOVES once it has one.
+                            let move_label: &'static str = match selected.and_then(|i| scene.cubes.get(i)) {
+                                None => "MOVE",
+                                Some(p) => match (p.anim.is_some(), scene.move_mode) {
+                                    (_, true) => "MOVING",
+                                    (true, false) => "MOVES",
+                                    (false, false) => "MOVE",
+                                },
+                            };
                             buttons = build_buttons(
                                 w as f32,
                                 h as f32,
                                 scene.menu_open,
                                 scene.panel_scroll,
+                                move_label,
                             );
                         }
                     }
@@ -3052,9 +3078,23 @@ pub fn run(app: AndroidApp) {
                                         if let Some(entry) = scene.cubes.get_mut(i) {
                                             let target = hit + grab_offset;
                                             let step = Vec3::new(target.x, entry.pos.y, target.z);
-                                            moved = step.distance(entry.pos) > 1.0e-4;
-                                            if moved {
-                                                entry.pos = step;
+                                            if scene.move_mode {
+                                                // Where it ends up, not where
+                                                // it stands: the object keeps
+                                                // its start pose underneath.
+                                                let here = entry.anim.map(|a| a.to).unwrap_or(entry.pos);
+                                                moved = step.distance(here) > 1.0e-4;
+                                                if moved {
+                                                    entry.anim = Some(crate::gfx::Anim {
+                                                        to: step,
+                                                        yaw: entry.yaw,
+                                                    });
+                                                }
+                                            } else {
+                                                moved = step.distance(entry.pos) > 1.0e-4;
+                                                if moved {
+                                                    entry.pos = step;
+                                                }
                                             }
                                         }
                                         if moved && !grab_dirty {
@@ -3230,6 +3270,28 @@ pub fn run(app: AndroidApp) {
                                                 _ => {
                                                     trace::line("duplicate needs a selection")
                                                 }
+                                            },
+                                            Action::Move => match selected {
+                                                Some(i) if i < scene.cubes.len() => {
+                                                    let has = scene.cubes[i].anim.is_some();
+                                                    if scene.move_mode {
+                                                        // Leaving the tool keeps
+                                                        // what he set.
+                                                        scene.move_mode = false;
+                                                        trace::line("end pose kept");
+                                                    } else if has {
+                                                        // A third tap clears it,
+                                                        // and says so.
+                                                        remember(&mut history, &mut redo, &scene.cubes);
+                                                        scene.cubes[i].anim = None;
+                                                        save_scene(&app, &scene);
+                                                        trace::line("end pose cleared");
+                                                    } else {
+                                                        scene.move_mode = true;
+                                                        trace::line("drag to set where it ends up");
+                                                    }
+                                                }
+                                                _ => trace::line("select an object first"),
                                             },
                                             Action::KeyA => {
                                                 scene.file.key_a = Some(scene_format::Shot {
