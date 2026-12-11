@@ -73,9 +73,15 @@ void main() {
         lit += vec3(1.0, 0.80, 0.40) * pow(1.0 - max(dot(n, v), 0.0), 2.0) * 0.80;
     }
     if (u_grid > 0.5) {
+        // Lines fade out with distance. Without this the far floor turns into
+        // a moire band at the horizon, which is the one thing that makes the
+        // grid read as noise instead of a surface. The GLES3 path already does
+        // this; the fallback now matches it.
+        float gdist = length(v_world.xz - u_eye.xz);
+        float gfade = 1.0 - smoothstep(12.0, 62.0, gdist);
         vec2 c = abs(fract(v_world.xz * 0.5) - 0.5);
         float line = smoothstep(0.045, 0.0, min(c.x, c.y));
-        lit = mix(lit, vec3(0.62, 0.66, 0.72), line * 0.55);
+        lit = mix(lit, vec3(0.62, 0.66, 0.72), line * 0.55 * gfade);
     }
     float fog = clamp(1.0 - length(v_world - u_eye) / 70.0, 0.0, 1.0);
     vec3 bg = vec3(0.055, 0.065, 0.085);

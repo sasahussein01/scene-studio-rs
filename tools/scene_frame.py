@@ -29,6 +29,11 @@ if m:
     pitch, dist = float(m.group(1)), float(m.group(2))
     target = np.array([0.0, float(m.group(3)), 0.0])
     print('demo camera: pitch %.2f distance %.2f target y %.2f' % (pitch, dist, target[1]))
+if os.environ.get('CAM_OVERRIDE'):
+    _y, _p, _d, _ty = [float(x) for x in os.environ['CAM_OVERRIDE'].split(',')]
+    yaw, pitch, dist = _y, _p, _d
+    target = np.array([0.0, _ty, 0.0])
+    print('camera override: yaw %.2f pitch %.2f distance %.2f target y %.2f' % (yaw, pitch, dist, _ty))
 FOV = 50.0 * np.pi / 180.0
 
 # --- where the models stand, read from src/demo.rs ------------------------
@@ -84,18 +89,33 @@ with np.errstate(divide='ignore', invalid='ignore'):
 tt = np.where((dy < -1e-6) & (tt > 0), tt, np.inf)
 hit = eye[None, None, :] + dirs * np.where(np.isfinite(tt), tt, 0)[..., None]
 p = hit.reshape(-1, 3)
+d_flat = np.where(np.isfinite(tt), tt, 0.0).reshape(-1)
 c_grid = np.abs((p[:, [0, 2]] * 0.5) % 1.0 - 0.5)
-line = np.clip(np.minimum(c_grid[:, 0], c_grid[:, 1]) / 0.045, 0, 1)
-line = 1.0 - line                      # smoothstep(0.045, 0, min(c))
-base_floor = np.array([0.075, 0.082, 0.098])
-floor_col = base_floor[None, :] * (1 - (line * 0.55)[:, None]) + \
-    np.array([0.62, 0.66, 0.72])[None, :] * (line * 0.55)[:, None]
-# soft contact shadow under each object, from its own footprint
+dist_xz = np.hypot(p[:, 0] - eye[0], p[:, 2] - eye[2])
+gfade = 1.0 - np.clip((dist_xz - 12.0) / (62.0 - 12.0), 0, 1) ** 2 * (3 - 2 * np.clip((dist_xz - 12.0) / (62.0 - 12.0), 0, 1))
+gx = np.abs((p[:, 0] % 1.0) - 0.5)
+gz = np.abs((p[:, 2] % 1.0) - 0.5)
+minor = np.clip(1.0 - np.minimum(gx, gz) / 0.035, 0, 1)
+g5x = np.abs(((p[:, 0] / 5.0) % 1.0) - 0.5)
+g5z = np.abs(((p[:, 2] / 5.0) % 1.0) - 0.5)
+major = np.clip(1.0 - np.minimum(g5x, g5z) / 0.020, 0, 1)
+base_floor = np.array([0.024, 0.027, 0.034])
+floor_col = np.tile(base_floor, (len(p), 1))
+floor_col = floor_col * (1 - (minor * 0.22 * gfade)[:, None]) + \
+    np.array([0.068, 0.075, 0.090])[None, :] * (minor * 0.22 * gfade)[:, None]
+floor_col = floor_col * (1 - (major * 0.46 * gfade)[:, None]) + \
+    np.array([0.125, 0.138, 0.166])[None, :] * (major * 0.46 * gfade)[:, None]
+# contact shadow under each object, as the app does from the prims' radii
+contact = np.zeros(len(p))
 for mm in models:
     c = np.array(mm['at'])
-    r = 0.55 * mm['scale'] * 3.0
-    dd = ((p[:, 0] - c[0]) ** 2 + (p[:, 2] - c[2]) ** 2) / (r * r)
-    floor_col *= (1.0 - 0.55 * np.exp(-dd * 2.2))[:, None]
+    rr = 0.9 * mm['scale'] * 3.0
+    dd = np.hypot(p[:, 0] - c[0], p[:, 2] - c[2])
+    contact = np.maximum(contact, 1.0 - np.clip((dd - rr * 0.26) / (rr * 1.02 - rr * 0.26), 0, 1))
+floor_col *= (1.0 - 0.86 * (contact ** 2))[:, None]
+gfog = np.clip((dist_xz - 22.0) / (95.0 - 22.0), 0, 1)
+fog = 1.0 - gfog
+floor_col = BG[None, :] * (1 - fog)[:, None] + floor_col * fog[:, None]
 d_floor = np.where(np.isfinite(tt), tt, np.inf).reshape(-1)
 fog = np.clip(1.0 - d_floor / 70.0, 0.0, 1.0)[:, None]
 floor_col = BG[None, :] * (1 - fog) + floor_col * fog
