@@ -36,7 +36,7 @@
         <!-- The editor: still android.app.NativeActivity, still all Rust. Only
              the home screen starts it, so it is not exported. -->
         <activity
-            android:name="android.app.NativeActivity"
+            android:name=".SceneActivity"
             android:exported="false"
             android:configChanges="orientation|keyboardHidden|screenSize|screenLayout|uiMode|density"
             android:screenOrientation="sensorLandscape"

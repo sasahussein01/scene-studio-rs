@@ -1,7 +1,7 @@
 package com.mostafa.scenestudiorust;
 
 import android.app.Activity;
-import android.app.NativeActivity;
+import com.mostafa.scenestudiorust.SceneActivity;
 import android.content.Intent;
 import android.content.res.ColorStateList;
 import android.graphics.Typeface;
@@ -240,7 +240,7 @@ public class HomeActivity extends Activity implements View.OnClickListener {
             marker.discard();
         }
         try {
-            startActivity(new Intent(this, NativeActivity.class));
+            startActivity(new Intent(this, SceneActivity.class));
         } catch (Throwable t) {
             marker.discard();
             Log.e(TAG, "the editor would not start", t);

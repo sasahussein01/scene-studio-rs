@@ -70,7 +70,7 @@ jobs:
           rm -rf javaout out && mkdir -p javaout out/dex
           javac -source 8 -target 8 -nowarn -classpath "$JAR" -d javaout \
             android/ExportService.java android/HomeActivity.java \
-            android/NewProjectMarker.java
+            android/NewProjectMarker.java android/SceneActivity.java
           "$BT/d8" --release --lib "$JAR" --output out/dex $(find javaout -name '*.class')
           ls -l out/dex/classes.dex
 
