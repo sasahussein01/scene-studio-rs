@@ -7,6 +7,7 @@
 //! caught, written to a file and shown on screen, and the activity stays up.
 
 mod app;
+mod demo;
 mod egl;
 mod es2;
 mod font;

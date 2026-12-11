@@ -9,7 +9,7 @@
 pub const MAX_FILE_BYTES: u64 = 4 * 1024 * 1024;
 /// Triangles, not corners: the vertex buffer is three vertices a triangle and
 /// the indices are 16 bit, so this is the ceiling that keeps both honest.
-pub const MAX_TRIS: usize = 64_000;
+pub const MAX_TRIS: usize = 80_000;
 /// Positions a file may declare. More than this is not a still life.
 pub const MAX_POSITIONS: usize = 200_000;
 

@@ -230,6 +230,8 @@ enum Action {
     Objects,
     /// A model read from a file, from the row inside that picker.
     Import,
+    /// The scene that ships with the app.
+    Demo,
     /// Opens and closes the control panel.
     Menu,
     /// Not a target: a bar or a divider behind the buttons.
@@ -611,7 +613,7 @@ fn build_buttons_landscape(width: f32, height: f32, open: bool, scene_scroll: f3
     let top = (height * 0.075).max(72.0) + pad;
     let size = (rail - 24.0)
         .min((height * 0.24).clamp(96.0, 168.0))
-        .min(((height - top - pad - gap * 4.0) / 5.35).max(24.0));
+        .min(((height - top - pad - gap * 5.0) / 6.35).max(24.0));
     let export_h = size * 1.35;
     // Sized to the longest word in the rail, not to the key: a label that is
     // wider than its key is the defect the frame showed, and the drawing uses
@@ -624,6 +626,7 @@ fn build_buttons_landscape(width: f32, height: f32, open: bool, scene_scroll: f3
         (Action::SetColor, "COLOR", 2.0, [0.105, 0.111, 0.128, 0.98], [0.88, 0.72, 0.42, 1.0]),
         (Action::Delete, "DEL", 5.0, [0.105, 0.111, 0.128, 0.98], [0.85, 0.52, 0.48, 1.0]),
         (Action::ResetCamera, "RESET", 5.0, [0.105, 0.111, 0.128, 0.98], [0.86, 0.89, 0.94, 1.0]),
+        (Action::Demo, "DEMO", 0.0, [0.105, 0.111, 0.128, 0.98], [0.62, 0.84, 0.72, 1.0]),
     ];
     let mut y = top;
     for (action, label, shape, tint, icon) in squares {
@@ -1394,6 +1397,62 @@ fn add_tangents(verts: &mut Vec<f32>, idx: &[u16]) {
     }
 }
 
+/// One .glb in memory, turned into the parts the renderer wants.
+fn parts_of_glb(bytes: &[u8]) -> Option<Vec<LoadedPart>> {
+    let g = match std::panic::catch_unwind(|| crate::glb::parse(bytes)) {
+        Ok(Ok(g)) => g,
+        Ok(Err(e)) => {
+            trace::line(&format!("demo model: {}", e));
+            return None;
+        }
+        Err(_) => {
+            trace::line("demo model: the reader panicked");
+            return None;
+        }
+    };
+    let mut parts: Vec<LoadedPart> = Vec::with_capacity(g.parts.len());
+    for part in &g.parts {
+        let mut verts = Vec::with_capacity(part.verts.len() / 8 * 14);
+        for v in part.verts.chunks(8) {
+            verts.extend_from_slice(&v[0..6]);
+            verts.extend_from_slice(&[1.0, 1.0, 1.0]);
+            verts.extend_from_slice(&v[6..8]);
+        }
+        add_tangents(&mut verts, &part.idx);
+        let tex = part
+            .image
+            .as_ref()
+            .and_then(|(b, _m)| crate::glb::decode_image(b, true));
+        let nrm = part
+            .normal
+            .as_ref()
+            .and_then(|(b, _m)| crate::glb::decode_image(b, false));
+        let mr = part
+            .mr
+            .as_ref()
+            .and_then(|(b, _m)| crate::glb::decode_image(b, false));
+        let occl = part
+            .occlusion
+            .as_ref()
+            .and_then(|(b, _m)| crate::glb::decode_image(b, false));
+        let emis = part
+            .emissive
+            .as_ref()
+            .and_then(|(b, _m)| crate::glb::decode_image(b, true));
+        parts.push((
+            verts,
+            part.idx.clone(),
+            tex,
+            Some(part.material),
+            nrm,
+            mr,
+            occl,
+            emis,
+        ));
+    }
+    Some(parts)
+}
+
 fn load_models(app: &AndroidApp) -> Vec<LoadedModel> {
     let mut out: Vec<LoadedModel> = Vec::new();
     let dir = match models_dir(app) {
@@ -1528,6 +1587,26 @@ fn load_models(app: &AndroidApp) -> Vec<LoadedModel> {
             }
             Ok(Err(e)) => trace::line(&format!("model {}: {}", name, e)),
             Err(_) => trace::line(&format!("model {}: the reader panicked, skipped", name)),
+        }
+    }
+    // The demo models ship inside the app, so they are always there and always
+    // at the end of the list: the demo scene works on a phone with no files of
+    // its own.
+    for d in crate::demo::MODELS.iter() {
+        if out.len() >= MAX_MODELS {
+            break;
+        }
+        match parts_of_glb(d.bytes) {
+            Some(parts) => {
+                trace::line(&format!(
+                    "demo model {}: {} parts, {} bytes",
+                    d.name,
+                    parts.len(),
+                    d.bytes.len()
+                ));
+                out.push((d.name.to_string(), parts));
+            }
+            None => trace::line(&format!("demo model {}: skipped", d.name)),
         }
     }
     trace::line(&format!("models: {} ready", out.len()));
@@ -2149,6 +2228,9 @@ pub fn run(app: AndroidApp) {
     // what he gets is the frame he was looking at.
     let mut still_wanted = false;
     let mut note: Option<(Instant, String)> = None;
+    // The credits card is shown when the demo scene is opened, and a tap
+    // anywhere dismisses it.
+    let mut demo_card = false;
     let mut dial_drag = false;
     let mut panel_drag = false;
     let mut warm_drag = false;
@@ -2362,7 +2444,10 @@ pub fn run(app: AndroidApp) {
                 if let InputEvent::MotionEvent(m) = event {
                     match m.action() {
                         MotionAction::Down => {
-                            if hint {
+                            if demo_card {
+                                demo_card = false;
+                                trace::line("demo credits dismissed");
+                            } else if hint {
                                 hint = false;
                                 hint_mark(&app);
                                 trace::line("first-run hint dismissed");
@@ -2907,6 +2992,42 @@ pub fn run(app: AndroidApp) {
                                             Action::Objects => {
                                                 objects_open = true;
                                                 trace::line("object picker opened");
+                                            }
+                                            Action::Demo => {
+                                                // The shipped models sit at the
+                                                // end of the model list, so
+                                                // their slots are the last few.
+                                                let n = models.len();
+                                                let k = crate::demo::MODELS.len();
+                                                if n >= k {
+                                                    remember(&mut history, &mut redo, &scene.cubes);
+                                                    scene.cubes.clear();
+                                                    for (i, d) in
+                                                        crate::demo::MODELS.iter().enumerate()
+                                                    {
+                                                        let slot = (n - k + i) as u8;
+                                                        scene.cubes.push((
+                                                            Vec3::new(d.at[0], d.at[1], d.at[2]),
+                                                            Vec3::new(1.0, 1.0, 1.0),
+                                                            crate::shapes::pack_slot(
+                                                                crate::shapes::SHAPE_IMPORTED,
+                                                                0,
+                                                                slot,
+                                                            ),
+                                                            d.yaw,
+                                                            d.scale,
+                                                        ));
+                                                    }
+                                                    demo_card = true;
+                                                    trace::line(&format!(
+                                                        "demo scene: {} models placed",
+                                                        k
+                                                    ));
+                                                } else {
+                                                    trace::line(
+                                                        "demo scene: the models did not load",
+                                                    );
+                                                }
                                             }
                                             Action::Scenes => {
                                                 scene_list = scene_files(&app);
@@ -3756,6 +3877,36 @@ pub fn run(app: AndroidApp) {
                                 foot_px,
                                 [0.95, 0.72, 0.32, 0.95],
                             );
+                        }
+                        if demo_card {
+                            // The credits for the models that ship in the app.
+                            // Two lines along the foot of the screen over a dim
+                            // wash, and a tap anywhere puts them away.
+                            let band = (h * 0.11).max(54.0);
+                            push_rect(
+                                &mut verts,
+                                -w * 0.05,
+                                h - band,
+                                w * 1.1,
+                                band * 1.2,
+                                6.0,
+                                [0.02, 0.03, 0.05, 0.82],
+                            );
+                            let px = (w / 108.0).clamp(7.0, 15.0);
+                            let line_h = 7.0 * px;
+                            let mut y = h - band + (band - line_h * 2.0) * 0.5;
+                            for line in crate::demo::CREDITS.iter() {
+                                let lw = crate::font::width(line, px);
+                                push_text(
+                                    &mut verts,
+                                    line,
+                                    (w - lw) * 0.5,
+                                    y,
+                                    px,
+                                    [0.90, 0.93, 0.99, 0.96],
+                                );
+                                y += line_h;
+                            }
                         }
                         if objects_open {
                             let ui = objects_ui(w, h);

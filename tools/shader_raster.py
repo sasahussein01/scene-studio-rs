@@ -112,12 +112,21 @@ model, out_path = sys.argv[1], sys.argv[2]
 # ---- geometry and texture, from the app's own reader ----------------------
 ROW = model == '--row'
 if PART is not None:
-    _mat = [float(x) for x in open('/tmp/glb_p%s_mat.txt' % PART).read().split()]
-    verts = np.fromfile('/tmp/glb_p%s_verts.bin' % PART, np.float32).reshape(-1, 11).astype(np.float64)
-    idx = np.fromfile('/tmp/glb_p%s_idx.bin' % PART, np.uint16).reshape(-1, 3)
-    _ip = Path('/tmp/glb_p%s_image.png' % PART)
-    _rp = Path('/tmp/glb_p%s_normal.png' % PART)
-    _mp = Path('/tmp/glb_p%s_mr.png' % PART)
+    DUMP = _os.environ.get('DUMP_DIR', '/tmp')
+    _mat = [float(x) for x in open('%s/glb_p%s_mat.txt' % (DUMP, PART)).read().split()]
+    verts = np.fromfile('%s/glb_p%s_verts.bin' % (DUMP, PART), np.float32).reshape(-1, 11).astype(np.float64)
+    idx = np.fromfile('%s/glb_p%s_idx.bin' % (DUMP, PART), np.uint16).reshape(-1, 3)
+    if _os.environ.get('PLACE_AT'):
+        _at = np.array([float(x) for x in _os.environ['PLACE_AT'].split(',')])
+        _yaw = float(_os.environ.get('PLACE_YAW', '0'))
+        _sc = float(_os.environ.get('PLACE_SCALE', '1'))
+        _c, _s = np.cos(_yaw), np.sin(_yaw)
+        _rot = np.array([[_c, 0, _s], [0, 1, 0], [-_s, 0, _c]])
+        verts[:, 0:3] = (verts[:, 0:3] @ _rot.T) * _sc + _at
+        verts[:, 3:6] = verts[:, 3:6] @ _rot.T
+    _ip = Path('%s/glb_p%s_image.png' % (DUMP, PART))
+    _rp = Path('%s/glb_p%s_normal.png' % (DUMP, PART))
+    _mp = Path('%s/glb_p%s_mr.png' % (DUMP, PART))
     if _ip.exists():
         _rgba0 = np.asarray(Image.open(_ip).convert('RGBA'), dtype=np.float64) / 255.0
         _rgba0[..., :3] = np.where(_rgba0[..., :3] <= 0.04045, _rgba0[..., :3] / 12.92,
@@ -137,8 +146,8 @@ if PART is not None:
         MRH, MRW = mrmap.shape[:2]
     else:
         mrmap, MRH, MRW = None, 1, 1
-    _op = Path('/tmp/glb_p%s_occl.png' % PART)
-    _ep = Path('/tmp/glb_p%s_emis.png' % PART)
+    _op = Path('%s/glb_p%s_occl.png' % (DUMP, PART))
+    _ep = Path('%s/glb_p%s_emis.png' % (DUMP, PART))
     if _op.exists():
         aomap = np.asarray(Image.open(_op).convert('RGB'), dtype=np.float64)[..., 0] / 255.0
         AOH, AOW = aomap.shape
@@ -464,8 +473,8 @@ img[:, :] = (srgb(np.array([0.055, 0.060, 0.070])) * 255).round()
 img[covered] = (srgb(c) * 255).round().astype(np.uint8)
 Image.fromarray(img).save(out_path)
 if PART is not None:
-    np.save('/tmp/part_%s_rgba.npy' % PART, img)
-    np.save('/tmp/part_%s_depth.npy' % PART, depth)
+    np.save('%s/part_%s_rgba.npy' % (DUMP, PART), img)
+    np.save('%s/part_%s_depth.npy' % (DUMP, PART), depth)
     a = np.zeros((H, W))
     _has_img = Path('/tmp/glb_p%s_image.png' % PART).exists()
     if covered.any() and _has_img:
@@ -478,7 +487,7 @@ if PART is not None:
     elif covered.any():
         # No image: the opacity is the material's base colour alpha.
         a[covered] = _mat[3]
-    np.save('/tmp/part_%s_alpha.npy' % PART, a)
+    np.save('%s/part_%s_alpha.npy' % (DUMP, PART), a)
 print('wrote %s %dx%d covered %.2f%% mean rgb %s' % (
     out_path, W, H, 100.0 * covered.mean(),
     np.round(img[covered].mean(0), 1) if covered.any() else 'none'))
