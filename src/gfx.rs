@@ -23,16 +23,19 @@ const SCENE_VS: &str = r#"#version 300 es
 layout(location=0) in vec3 a_pos;
 layout(location=1) in vec3 a_nrm;
 layout(location=2) in vec3 a_col;
+layout(location=3) in vec2 a_uv;
 uniform mat4 u_viewproj;
 uniform mat4 u_model;
 out vec3 v_world;
 out vec3 v_nrm;
 out vec3 v_col;
+out vec2 v_uv;
 void main() {
     vec4 w = u_model * vec4(a_pos, 1.0);
     v_world = w.xyz;
     v_nrm = mat3(u_model) * a_nrm;
     v_col = a_col;
+    v_uv = a_uv;
     gl_Position = u_viewproj * w;
 }
 "#;
@@ -100,7 +103,11 @@ void main() {
     vec3 v = normalize(u_cam - v_world);
     // The object's colour is the object colour times the colour this part was
     // built with, so one mesh can be a pale shade over a dark stem.
-    vec3 base = u_base * v_col;
+    vec3 albedo = v_col;
+    if (u_has_tex > 0.5) {
+        albedo = texture(u_albedo, v_uv).rgb;
+    }
+    vec3 base = u_base * albedo;
     float rough = u_rough;
     float metal = u_metal;
     float ground_fog = 0.0;
@@ -669,6 +676,23 @@ pub fn failure(gl: &glow::Context, w: i32, h: i32, stage: i32, total: i32, f: &c
 }
 
 fn mesh(gl: &glow::Context, verts: &[f32], indices: &[u16]) -> Mesh {
+    // Callers that predate textures pass nine floats a vertex: position,
+    // normal, colour. Widen them with a zero coordinate so the one layout and
+    // the one shader serve both, and an untextured object looks untouched.
+    let widened: Vec<f32>;
+    let verts: &[f32] = if verts.len() % 11 == 0 && verts.len() % 9 != 0 {
+        verts
+    } else {
+        let n = verts.len() / 9;
+        let mut w = Vec::with_capacity(n * 11);
+        for i in 0..n {
+            w.extend_from_slice(&verts[i * 9..i * 9 + 9]);
+            w.push(0.0);
+            w.push(0.0);
+        }
+        widened = w;
+        &widened
+    };
     unsafe {
         let vao = gl.create_vertex_array().expect("vao");
         gl.bind_vertex_array(Some(vao));
@@ -686,13 +710,15 @@ fn mesh(gl: &glow::Context, verts: &[f32], indices: &[u16]) -> Mesh {
             bytemuck::cast_slice(indices),
             glow::STATIC_DRAW,
         );
-        let stride = 9 * 4;
+        let stride = 11 * 4;
         gl.enable_vertex_attrib_array(0);
         gl.vertex_attrib_pointer_f32(0, 3, glow::FLOAT, false, stride, 0);
         gl.enable_vertex_attrib_array(1);
         gl.vertex_attrib_pointer_f32(1, 3, glow::FLOAT, false, stride, 3 * 4);
         gl.enable_vertex_attrib_array(2);
         gl.vertex_attrib_pointer_f32(2, 3, glow::FLOAT, false, stride, 6 * 4);
+        gl.enable_vertex_attrib_array(3);
+        gl.vertex_attrib_pointer_f32(3, 2, glow::FLOAT, false, stride, 9 * 4);
         gl.bind_vertex_array(None);
         Mesh {
             vao,
