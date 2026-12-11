@@ -31,6 +31,14 @@ pub const EXPORT_AUDIO: bool = false;
 /// decode and encode chain, so it waits for the muxer to be proven.
 pub const EXPORT_OWN_TRACK: bool = false;
 
+/// The two switches as one runtime question. Deliberately not a const-folded
+/// `if`: the call sites have to stay in the compiled code so the linker keeps
+/// the decode-and-encode module, and a bad extern shows up in CI.
+#[inline(never)]
+fn own_track_wanted() -> bool {
+    EXPORT_AUDIO && EXPORT_OWN_TRACK
+}
+
 /// The track that ships inside the app. A four second tone: it is here to
 /// prove the muxing path, not to be music, and the file says so in its name.
 const AUDIO_TRACK: &[u8] = include_bytes!("../assets/music-test-tone.aac");
@@ -233,6 +241,21 @@ impl ExportJob {
                 audio: if EXPORT_AUDIO {
                     audio_format::Adts::parse(AUDIO_TRACK)
                 } else {
+                    // Nothing to hear, but the decode-and-encode path is called
+                    // here on purpose: while the switch is off this costs
+                    // nothing, and it keeps the module in the binary, so a
+                    // missing symbol or a wrong extern fails the build in CI
+                    // instead of failing on a phone.
+                    if own_track_wanted() {
+                        match crate::track_decode::audio_from_track(-1, 0, 0, 1.0) {
+                            Some(enc) => log::info!(
+                                "own track: {} frames at {} Hz",
+                                enc.frames.len(),
+                                enc.sample_rate
+                            ),
+                            None => log::info!("own track: nothing decodable"),
+                        }
+                    }
                     None
                 },
                 muxer_started: false,

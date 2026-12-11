@@ -447,6 +447,13 @@ pub fn encode_aac(decoded: &Decoded, volume: f32) -> Option<Encoded> {
     }
 }
 
+/// Both halves in the order the export needs them: the file's audio track
+/// decoded, the scene's level applied, the result encoded for the muxer.
+pub fn audio_from_track(fd: i32, offset: i64, length: i64, volume: f32) -> Option<Encoded> {
+    let decoded = decode_fd(fd, offset, length)?;
+    encode_aac(&decoded, volume)
+}
+
 #[allow(dead_code)]
 fn keep_the_encoder_symbols(codec: *mut c_void) {
     // Referenced so the declarations above stay honest about what this module
