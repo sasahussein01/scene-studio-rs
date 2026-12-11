@@ -53,6 +53,13 @@ jobs:
           rustc --edition 2021 -o /tmp/storecheck tools/scene-store-check.rs
           /tmp/storecheck
 
+      # The landscape editor is the one he actually sees (SceneActivity is
+      # sensorLandscape). This compiles the real layout code and fails on a key
+      # that is off screen, untappable, overlapping, or too small for its label.
+      # It sat dead for hours because nothing ran it; now a build goes red.
+      - name: Landscape layout checks
+        run: python3 tools/dump-landscape-ui.py
+
       - name: Build native libraries
         run: |
           set -euo pipefail

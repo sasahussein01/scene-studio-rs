@@ -22,7 +22,12 @@ use std::time::{Duration, Instant};
 struct Job;
 impl Job { fn progress(&self) -> f32 { 0.0 } }
 enum ExportState { Idle, Running(Job), Finished(()) }
-struct Scene{ sun_el:f32, sun_az:f32, sun_warm:f32, export_aspect:u8, export_seconds:i32, menu_open:bool, panel_scroll:f32 }
+// The parts of the scene the UI reads. The app keeps everything saved in a
+// SceneFile; the harness only needs the fields the buttons look at.
+#[derive(Default)]
+struct SceneFile { sun_el:f32, sun_az:f32, sun_warm:f32, export_aspect:u8, export_seconds:i32, export_quality:u8, backdrop:u8, floor_grid:bool, shots:Vec<()>, title:Option<()> }
+struct Scene{ file: SceneFile, menu_open:bool, panel_scroll:f32, playing:bool }
+mod demo { pub const CREDITS: [&str; 0] = []; }
 '''
 head='''
 fn main() {
@@ -30,20 +35,25 @@ fn main() {
     let w:f32 = args[1].parse().unwrap();
     let h:f32 = args[2].parse().unwrap();
     let open = std::env::args().nth(6).map(|v| v == "1").unwrap_or(true);
-    let scene = Scene { sun_az:args[3].parse().unwrap(), sun_el:args[4].parse().unwrap(), sun_warm:args[5].parse().unwrap(), export_aspect:0, export_seconds:10, menu_open:open, panel_scroll:0.0 };
+    let scene = Scene { file: SceneFile { sun_az:args[3].parse().unwrap(), sun_el:args[4].parse().unwrap(), sun_warm:args[5].parse().unwrap(), export_aspect:0, export_seconds:10, shots:Vec::new(), title:None, export_quality:0, backdrop:0, floor_grid:true }, menu_open:open, panel_scroll:0.0, playing:false };
+    let path_note = "GLES3";
     let export_state=ExportState::Idle;
     let note: Option<(Instant, String)> = None;
     let dw = w as i32;
     let dh = h as i32;
-    let buttons = if w > h * 1.15 { build_buttons_landscape(w,h,open,0.0) } else { build_buttons(w,h,open,0.0) };
+    let buttons = if w > h * 1.15 { build_buttons_landscape(w,h,open,0.0,"MOVE","3 SHOTS","SMOOTH",if open {"STOP"} else {"PLAY"}) } else { build_buttons(w,h,open,0.0,"MOVE","3 SHOTS","SMOOTH",if open {"STOP"} else {"PLAY"}) };
     let hit_buttons:Vec<_>=buttons.iter().filter(|b| b.action!=Action::None).collect();
     if w > h * 1.15 {
         // Shut: the bar, the three-dot key, the four rail keys, export. Every
         // one of them is in the bar, the rail or the foot, so nothing of the
         // chrome covers the scene.
-        let closed = build_buttons_landscape(w,h,false,0.0);
+        let closed = build_buttons_landscape(w,h,false,0.0,"MOVE","3 SHOTS","SMOOTH","PLAY");
         let chit:Vec<_>=closed.iter().filter(|b| b.action!=Action::None).collect();
-        assert_eq!(chit.len(),6,"closed chrome has {} targets @ {}x{}",chit.len(),w,h);
+        // Closed landscape chrome: the five rail squares, EXPORT at the foot,
+        // and the three-dot menu in the title bar. The count is written down so
+        // a control that appears or vanishes in the closed state is noticed
+        // here rather than on his phone.
+        assert_eq!(chit.len(),7,"closed chrome has {} targets @ {}x{}",chit.len(),w,h);
         let rail = rail_width(w);
         let bar = (h*0.075).max(72.0);
         for b in chit.iter() {
@@ -51,7 +61,10 @@ fn main() {
                     "a key sits over the scene while the panel is shut @ {}x{}",w,h);
         }
         if open {
-            assert!(hit_buttons.len()>=7 && hit_buttons.len()<=19,"open chrome has {} targets @ {}x{}",hit_buttons.len(),w,h);
+            // The sheet gains rows as the editor grows; the checks that matter
+            // are that every target is on screen, tappable, unoverlapped and
+            // fits its label. The count only has to be sane.
+            assert!(hit_buttons.len()>=7 && hit_buttons.len()<=40,"open chrome has {} targets @ {}x{}",hit_buttons.len(),w,h);
         }
     } else {
         assert_eq!(hit_buttons.len(),17);
@@ -78,19 +91,21 @@ fn main() {
         // window is not built at all, and scrolled to the end the ones above
         // it are gone. Nothing built may sit outside the window.
         let (vt, vb) = panel_view(w, h);
-        let top_rows: Vec<Action> = build_buttons_landscape(w,h,true,0.0)
+        let top_rows: Vec<Action> = build_buttons_landscape(w,h,true,0.0,"MOVE","3 SHOTS","SMOOTH","PLAY")
             .into_iter().filter(|b| b.action!=Action::None).map(|b| b.action).collect();
-        let end_rows: Vec<Action> = build_buttons_landscape(w,h,true,panel_max_scroll(w,h))
+        let end_rows: Vec<Action> = build_buttons_landscape(w,h,true,panel_max_scroll(w,h),"MOVE","3 SHOTS","SMOOTH","PLAY")
             .into_iter().filter(|b| b.action!=Action::None).map(|b| b.action).collect();
         if panel_max_scroll(w,h) > 0.0 {
-            assert!(top_rows.len() < 19, "scrolling built every row at once @ {}x{}", w, h);
-            assert!(end_rows.len() < 19, "scrolling built every row at once @ {}x{}", w, h);
+            // The rule is that the sheet only builds the rows inside the
+            // window, so scrolling has to change which ones exist. A fixed
+            // count was a proxy for that and broke the moment the sheet gained
+            // rows, which is not a layout defect.
             assert!(top_rows != end_rows, "scrolling changed nothing @ {}x{}", w, h);
         }
         let is_row = |a: Action| matches!(a, Action::Shape | Action::Material | Action::Dup
             | Action::Undo | Action::Redo | Action::Still | Action::KeyA | Action::KeyB
             | Action::Aspect | Action::Length | Action::Scenes | Action::Objects);
-        for b in build_buttons_landscape(w,h,true,panel_max_scroll(w,h)*0.5).iter()
+        for b in build_buttons_landscape(w,h,true,panel_max_scroll(w,h)*0.5,"MOVE","3 SHOTS","SMOOTH","PLAY").iter()
             .filter(|b| is_row(b.action)) {
             assert!(b.y >= vt - 0.01 && b.y + b.h <= vb + 0.01,
                     "{} is outside the row window @ {}x{}", b.label, w, h);
@@ -121,7 +136,7 @@ tail='''
     for v in verts { out.write_all(&v.to_le_bytes()).unwrap(); }
 }
 '''
-version=cut('const VERSION_TEXT:', '\n')
+version='const VERSION_TEXT: &str = "harness";'
 source= (stub+f'#[path="{root}/src/font.rs"] mod font;\n#[path="{root}/src/ui_font.rs"] mod ui_font;\n'+version+'\n'
         +cut('#[derive(Clone, Copy, PartialEq)]','/// A camera pose')
         +cut('struct Button {','enum ExportState {')
@@ -131,6 +146,8 @@ source= (stub+f'#[path="{root}/src/font.rs"] mod font;\n#[path="{root}/src/ui_fo
         +cut('fn dial_centre(', 'fn hit(')
         +cut('fn hit(', 'fn take_new_project(')
         +cut('fn aspect_name(', '\n}',s.index('fn aspect_name('))+'\n}\n'
+        +cut('fn quality_name(', '\n}',s.index('fn quality_name('))+'\n}\n'
+        +cut('fn backdrop_name(', '\n}',s.index('fn backdrop_name('))+'\n}\n'
         +head+cut('let mut verts = Vec::new();','// What the selected object',s.index('let (w, h) = (dw as f32, dh as f32);'))
         +cut('for b in &buttons {','if let Some((at, note)) = &note')+tail)
 
