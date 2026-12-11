@@ -2242,6 +2242,7 @@ fn start_export(
     seconds: i32,
     fps: i32,
     bitrate: i32,
+    track: Option<String>,
 ) -> Option<ExportJob> {
     let stamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -2264,6 +2265,7 @@ fn start_export(
             target.uri,
             None,
             target.fd,
+            track.clone(),
         )?
     } else {
         let dir = app.external_data_path()?;
@@ -2289,6 +2291,7 @@ fn start_export(
             path.to_string_lossy().to_string(),
             Some(file),
             fd,
+            track,
         )?
     };
 
@@ -3709,6 +3712,7 @@ pub fn run(app: AndroidApp) {
                                                                 scene.file.export_seconds,
                                                                 efps,
                                                                 ebr,
+                                                                scene.file.music.clone(),
                                                             ) {
                                                                 Some(job) => {
                                                                     export_state =

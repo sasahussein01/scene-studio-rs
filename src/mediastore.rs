@@ -153,6 +153,83 @@ fn service_intent<'local>(
     .ok()
 }
 
+/// Opens the file the scene remembers as its track, read only.
+///
+/// Returns the descriptor, the offset and the length, which is what the
+/// extractor takes: it can seek inside a descriptor, so the whole file never
+/// has to be read into memory.
+pub fn open_track(uri: &str) -> Option<(i32, i64, i64)> {
+    let context = ndk_context::android_context();
+    let vm = match unsafe { JavaVM::from_raw(context.vm().cast()) } {
+        Ok(vm) => vm,
+        Err(_) => return None,
+    };
+    let mut env = match vm.attach_current_thread() {
+        Ok(env) => env,
+        Err(_) => return None,
+    };
+    let activity = unsafe { JObject::from_raw(context.context().cast()) };
+    let resolver = env
+        .call_method(
+            &activity,
+            "getContentResolver",
+            "()Landroid/content/ContentResolver;",
+            &[],
+        )
+        .ok()?
+        .l()
+        .ok()?;
+    let uri_string = env.new_string(uri).ok()?;
+    let uri_object = JObject::from(uri_string);
+    let parsed = env
+        .call_static_method(
+            "android/net/Uri",
+            "parse",
+            "(Ljava/lang/String;)Landroid/net/Uri;",
+            &[JValue::Object(&uri_object)],
+        )
+        .ok()?
+        .l()
+        .ok()?;
+    if parsed.is_null() {
+        log::error!("the saved track is not a uri the phone understands");
+        return None;
+    }
+    let mode = JObject::from(env.new_string("r").ok()?);
+    let pfd = env
+        .call_method(
+            &resolver,
+            "openFileDescriptor",
+            "(Landroid/net/Uri;Ljava/lang/String;)Landroid/os/ParcelFileDescriptor;",
+            &[JValue::Object(&parsed), JValue::Object(&mode)],
+        )
+        .ok()?
+        .l()
+        .ok()?;
+    if pfd.is_null() {
+        // The usual cause is a grant that did not survive a restart, or the
+        // file being deleted since it was chosen.
+        log::error!("the saved track could not be opened");
+        return None;
+    }
+    let size = env
+        .call_method(&pfd, "getStatSize", "()J", &[])
+        .ok()
+        .and_then(|v| v.j().ok())
+        .unwrap_or(0);
+    let fd = env
+        .call_method(&pfd, "detachFd", "()I", &[])
+        .ok()?
+        .i()
+        .ok()?;
+    if fd < 0 {
+        log::error!("the saved track gave no descriptor");
+        return None;
+    }
+    log::info!("track opened: fd {} of {} bytes", fd, size);
+    Some((fd, 0, size.max(0)))
+}
+
 /// Starts the foreground service that keeps the export alive when the app is
 /// not in front, and shows the notification that says so.
 pub fn start_export_service() {

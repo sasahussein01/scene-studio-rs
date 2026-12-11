@@ -152,6 +152,7 @@ impl ExportJob {
         path: String,
         file: Option<File>,
         fd: i32,
+        track: Option<String>,
     ) -> Option<ExportJob> {
         unsafe {
             let format = AMediaFormat_new();
@@ -251,13 +252,26 @@ impl ExportJob {
                     // missing symbol or a wrong extern fails the build in CI
                     // instead of failing on a phone.
                     if own_track_wanted() {
-                        match crate::track_decode::audio_from_track(-1, 0, 0, 1.0) {
-                            Some(enc) => log::info!(
-                                "own track: {} frames at {} Hz",
-                                enc.frames.len(),
-                                enc.sample_rate
-                            ),
-                            None => log::info!("own track: nothing decodable"),
+                        // The descriptor comes from the file he picked, opened
+                        // read only through the resolver that gave the picker
+                        // its uri. Decoding and encoding happen here; the
+                        // result is not muxed yet, so the export still carries
+                        // no audio while the switch is off.
+                        let opened = track.as_deref().and_then(|uri| {
+                            crate::mediastore::open_track(uri)
+                        });
+                        match opened {
+                            Some((tfd, off, len)) => {
+                                match crate::track_decode::audio_from_track(tfd, off, len, 1.0) {
+                                    Some(enc) => log::info!(
+                                        "own track: {} frames at {} Hz",
+                                        enc.frames.len(),
+                                        enc.sample_rate
+                                    ),
+                                    None => log::info!("own track: nothing decodable"),
+                                }
+                            }
+                            None => log::info!("own track: no descriptor"),
                         }
                     }
                     None
