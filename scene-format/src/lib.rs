@@ -657,10 +657,12 @@ mod tests {
         let back = parse(&write(&s)).expect("parse");
         assert_eq!(back.music_volume, s.music_volume);
         assert!(back.music_muted);
-        // An old scene with no volume line opens at the default level, not at
-        // silence: a missing line must never mute anything.
+        // An old scene with no volume line opens at full, which is the default
+        // now: a missing line must never mute anything, and it must not quietly
+        // pick a level for him either. A scene that did save a level keeps it,
+        // which the round trip above checks.
         let old = parse("scenestudio 2\n0.0 0.5 0.0 1.0 0.0 0.0 7 0.0 1.0\n").expect("parse");
-        assert_eq!(old.music_volume, SceneFile::default().music_volume);
+        assert_eq!(old.music_volume, 1.0);
         assert!(!old.music_muted);
     }
 
