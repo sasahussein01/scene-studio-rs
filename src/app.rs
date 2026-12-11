@@ -1904,6 +1904,29 @@ fn scene_from_text(text: &str) -> Option<Scene> {
     Some(scene)
 }
 
+/// The camera `t` of the way through the clip, flying through the shots in
+/// order. Each segment is the same length, and the ease it uses is the one on
+/// the shot it arrives at, so adding a shot never changes how the shots before
+/// it move. Fewer than two shots is no move at all.
+fn shot_camera(shots: &[scene_format::Shot], t: f32) -> Option<Camera> {
+    if shots.len() < 2 {
+        return None;
+    }
+    let segments = shots.len() - 1;
+    let x = t.clamp(0.0, 1.0) * segments as f32;
+    let i = (x.floor() as usize).min(segments - 1);
+    let local = x - i as f32;
+    let a = shots[i];
+    let b = shots[i + 1];
+    let e = b.eased(local);
+    Some(Camera {
+        yaw: a.yaw + (b.yaw - a.yaw) * e,
+        pitch: a.pitch + (b.pitch - a.pitch) * e,
+        distance: a.distance + (b.distance - a.distance) * e,
+        target: Vec3::from_array(a.target).lerp(Vec3::from_array(b.target), e),
+    })
+}
+
 /// The frame size for each export shape. Landscape 1920x1080 is what earlier
 /// builds always made, so it stays the default.
 /// Bits per pixel per frame for each quality: what the encoder is asked for.
@@ -3303,24 +3326,37 @@ pub fn run(app: AndroidApp) {
                                                 _ => trace::line("select an object first"),
                                             },
                                             Action::KeyA => {
-                                                scene.file.key_a = Some(scene_format::Shot {
+                                                let shot = scene_format::Shot {
                                                     yaw: camera.yaw,
                                                     pitch: camera.pitch,
                                                     distance: camera.distance,
                                                     target: camera.target.to_array(),
-                                                });
+                                                    ease: 0,
+                                                };
+                                                if scene.file.shots.is_empty() {
+                                                    scene.file.shots.push(shot);
+                                                } else {
+                                                    scene.file.shots[0] = shot;
+                                                }
                                                 save_scene(&app, &scene);
                                                 trace::line("camera key A set");
                                             }
                                             Action::KeyB => {
-                                                scene.file.key_b = Some(scene_format::Shot {
+                                                let shot = scene_format::Shot {
                                                     yaw: camera.yaw,
                                                     pitch: camera.pitch,
                                                     distance: camera.distance,
                                                     target: camera.target.to_array(),
-                                                });
+                                                    ease: 0,
+                                                };
+                                                // Every press adds the shot
+                                                // the camera is looking at
+                                                // now, so a clip can fly
+                                                // through more than two.
+                                                scene.file.shots.push(shot);
+                                                let n = scene.file.shots.len();
                                                 save_scene(&app, &scene);
-                                                trace::line("camera key B set");
+                                                trace::line(&format!("shot {} added", n));
                                             }
                                             Action::Menu => {
                                                 scene.menu_open = !scene.menu_open;
@@ -3569,15 +3605,9 @@ pub fn run(app: AndroidApp) {
                         let t = job.frame as f32 / job.total.max(1) as f32;
                         // A gentle ease in and out of the move.
                         let ease = t * t * (3.0 - 2.0 * t);
-                        let cam = match (scene.file.key_a, scene.file.key_b) {
-                            (Some(a), Some(b)) => Camera {
-                                yaw: a.yaw + (b.yaw - a.yaw) * ease,
-                                pitch: a.pitch + (b.pitch - a.pitch) * ease,
-                                distance: a.distance + (b.distance - a.distance) * ease,
-                                target: Vec3::from_array(a.target)
-                                    .lerp(Vec3::from_array(b.target), ease),
-                            },
-                            _ => Camera {
+                        let cam = match shot_camera(&scene.file.shots, t) {
+                            Some(c) => c,
+                            None => Camera {
                                 yaw: camera.yaw + t * std::f32::consts::TAU,
                                 pitch: camera.pitch * 0.6 + 0.28,
                                 distance: camera.distance,

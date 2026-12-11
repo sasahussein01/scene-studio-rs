@@ -53,13 +53,31 @@ impl Prim {
     }
 }
 
-/// A camera shot: where the camera looks from and at.
+/// A camera shot: where the camera looks from and at, and how the move into
+/// it eases. The ease belongs to the shot it arrives at, so adding a shot does
+/// not change how the shots before it move.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Shot {
     pub yaw: f32,
     pub pitch: f32,
     pub distance: f32,
     pub target: [f32; 3],
+    /// 0 smooth in and out, 1 linear, 2 ease in, 3 ease out.
+    pub ease: u8,
+}
+
+impl Shot {
+    /// How far along this shot's segment the camera is at `t`, with the shot's
+    /// own ease applied. `t` is 0..=1 within the segment.
+    pub fn eased(&self, t: f32) -> f32 {
+        let t = t.clamp(0.0, 1.0);
+        match self.ease {
+            1 => t,
+            2 => t * t,
+            3 => 1.0 - (1.0 - t) * (1.0 - t),
+            _ => t * t * (3.0 - 2.0 * t),
+        }
+    }
 }
 
 /// The whole saved scene.
@@ -74,8 +92,9 @@ pub struct SceneFile {
     pub sun_az: f32,
     pub sun_el: f32,
     pub sun_warm: f32,
-    pub key_a: Option<Shot>,
-    pub key_b: Option<Shot>,
+    /// The shots the clip flies through, in order. Two or more make a move;
+    /// one or none leaves the camera doing its slow turn.
+    pub shots: Vec<Shot>,
     /// True when the file says `scenestudio 1`, whose shape byte was packed
     /// differently. The caller converts; this module only reports it.
     pub old_packing: bool,
@@ -96,8 +115,7 @@ impl Default for SceneFile {
             sun_az: -0.78,
             sun_el: 0.67,
             sun_warm: 0.35,
-            key_a: None,
-            key_b: None,
+            shots: Vec::new(),
             old_packing: false,
         }
     }
@@ -143,17 +161,22 @@ pub fn write(s: &SceneFile) -> String {
         "sun {:.4} {:.4} {:.4}\n",
         s.sun_az, s.sun_el, s.sun_warm
     ));
-    if let Some(k) = s.key_a {
+    for (i, k) in s.shots.iter().enumerate() {
         text.push_str(&format!(
-            "key a {:.4} {:.4} {:.4} {:.4} {:.4} {:.4}\n",
-            k.yaw, k.pitch, k.distance, k.target[0], k.target[1], k.target[2]
+            "shot {} {:.4} {:.4} {:.4} {:.4} {:.4} {:.4} {}\n",
+            i, k.yaw, k.pitch, k.distance, k.target[0], k.target[1], k.target[2], k.ease
         ));
     }
-    if let Some(k) = s.key_b {
-        text.push_str(&format!(
-            "key b {:.4} {:.4} {:.4} {:.4} {:.4} {:.4}\n",
-            k.yaw, k.pitch, k.distance, k.target[0], k.target[1], k.target[2]
-        ));
+    // The first two shots are also written the way older builds read them, so
+    // a two-shot move saved here still flies in a build from before this line
+    // existed. A newer build reads the shot lines and ignores these.
+    for (i, name) in ["a", "b"].iter().enumerate() {
+        if let Some(k) = s.shots.get(i) {
+            text.push_str(&format!(
+                "key {} {:.4} {:.4} {:.4} {:.4} {:.4} {:.4}\n",
+                name, k.yaw, k.pitch, k.distance, k.target[0], k.target[1], k.target[2]
+            ));
+        }
     }
     text
 }
@@ -181,6 +204,7 @@ fn shot(nums: &[f32]) -> Option<Shot> {
         pitch: nums[1],
         distance: nums[2],
         target: [nums[3], nums[4], nums[5]],
+        ease: 0,
     })
 }
 
@@ -200,6 +224,10 @@ pub fn parse(text: &str) -> Option<SceneFile> {
     // before or after them in a hand-edited file, so they are applied at the
     // end.
     let mut anims: Vec<(usize, Anim)> = Vec::new();
+    // Shot lines win; the older `key a` / `key b` lines are what a scene saved
+    // before them has, and they fill the same list.
+    let mut shots: Vec<Option<Shot>> = Vec::new();
+    let mut legacy_keys: Vec<Option<Shot>> = Vec::new();
     for line in lines {
         let words: Vec<&str> = line.split_whitespace().collect();
         if words.is_empty() {
@@ -257,10 +285,37 @@ pub fn parse(text: &str) -> Option<SceneFile> {
                 if words.len() >= 2 {
                     if let Some(nums) = numbers(&words[2..]) {
                         if let Some(s) = shot(&nums) {
-                            if words[1] == "a" {
-                                scene.key_a = Some(s);
-                            } else if words[1] == "b" {
-                                scene.key_b = Some(s);
+                            let i = if words[1] == "a" { 0 } else { 1 };
+                            while legacy_keys.len() <= i {
+                                legacy_keys.push(None);
+                            }
+                            legacy_keys[i] = Some(s);
+                        }
+                    }
+                }
+                continue;
+            }
+            "shot" => {
+                if words.len() >= 2 {
+                    if let Ok(i) = words[1].parse::<usize>() {
+                        if let Some(nums) = numbers(&words[2..]) {
+                            // Six numbers is a shot; a seventh is its ease.
+                            if nums.len() == 6 || nums.len() == 7 {
+                                let s = Shot {
+                                    yaw: nums[0],
+                                    pitch: nums[1],
+                                    distance: nums[2],
+                                    target: [nums[3], nums[4], nums[5]],
+                                    ease: if nums.len() == 7 {
+                                        (nums[6].max(0.0) as u8).min(3)
+                                    } else {
+                                        0
+                                    },
+                                };
+                                while shots.len() <= i {
+                                    shots.push(None);
+                                }
+                                shots[i] = Some(s);
                             }
                         }
                     }
@@ -308,6 +363,11 @@ pub fn parse(text: &str) -> Option<SceneFile> {
             p.anim = Some(an);
         }
     }
+    if shots.iter().any(|s| s.is_some()) {
+        scene.shots = shots.into_iter().flatten().collect();
+    } else {
+        scene.shots = legacy_keys.into_iter().flatten().collect();
+    }
     Some(scene)
 }
 
@@ -341,8 +401,11 @@ mod tests {
             sun_az: -0.4,
             sun_el: 0.9,
             sun_warm: 0.6,
-            key_a: Some(Shot { yaw: 0.1, pitch: 0.2, distance: 6.5, target: [0.0, 0.5, 0.0] }),
-            key_b: Some(Shot { yaw: 0.9, pitch: 0.3, distance: 7.5, target: [1.0, 0.5, -1.0] }),
+            shots: vec![
+                Shot { yaw: 0.1, pitch: 0.2, distance: 6.5, target: [0.0, 0.5, 0.0], ease: 0 },
+                Shot { yaw: 0.9, pitch: 0.3, distance: 7.5, target: [1.0, 0.5, -1.0], ease: 2 },
+                Shot { yaw: 1.7, pitch: 0.25, distance: 8.5, target: [2.0, 0.5, -2.0], ease: 3 },
+            ],
             old_packing: false,
         }
     }
@@ -368,6 +431,7 @@ mod tests {
         let s = parse(old).expect("an old scene must still open");
         assert_eq!(s.prims.len(), 1);
         assert_eq!(s.prims[0].anim, None);
+        assert!(s.shots.is_empty(), "a scene with no camera keys has no shots");
         let d = SceneFile::default();
         assert_eq!(s.backdrop, d.backdrop);
         assert_eq!(s.floor_grid, d.floor_grid);
@@ -398,6 +462,56 @@ mod tests {
         assert_eq!(s.prims.len(), 1);
         assert_eq!(s.prims[0].yaw, 0.0);
         assert_eq!(s.prims[0].scale, 1.0);
+    }
+
+    // More than two shots, each with its own ease, survive the file.
+    #[test]
+    fn many_shots_with_their_own_ease_round_trip() {
+        let s = full();
+        let back = parse(&write(&s)).expect("parse");
+        assert_eq!(back.shots, s.shots);
+        assert_eq!(back.shots.len(), 3);
+        assert_eq!(back.shots[1].ease, 2);
+        assert_eq!(back.shots[2].ease, 3);
+        // The ease curve itself: smoothstep, linear, in, out.
+        let (smooth, linear, ein, eout) = (
+            Shot { ease: 0, ..s.shots[0] },
+            Shot { ease: 1, ..s.shots[0] },
+            Shot { ease: 2, ..s.shots[0] },
+            Shot { ease: 3, ..s.shots[0] },
+        );
+        assert!((smooth.eased(0.5) - 0.5).abs() < 1.0e-6);
+        assert!((linear.eased(0.25) - 0.25).abs() < 1.0e-6);
+        assert!((ein.eased(0.5) - 0.25).abs() < 1.0e-6);
+        assert!((eout.eased(0.5) - 0.75).abs() < 1.0e-6);
+        // Every ease starts at 0 and ends at 1, so a move never jumps.
+        for e in 0..4u8 {
+            let sh = Shot { ease: e, ..s.shots[0] };
+            assert!(sh.eased(0.0).abs() < 1.0e-6, "ease {} start", e);
+            assert!((sh.eased(1.0) - 1.0).abs() < 1.0e-6, "ease {} end", e);
+        }
+    }
+
+    // A scene from before the shot list still flies its two keys, and a newer
+    // scene still flies in an older build because the first two shots are
+    // written the old way as well.
+    #[test]
+    fn old_two_key_scenes_still_fly() {
+        let old = "scenestudio 2\n\
+                   0.0000 0.5000 -1.2500 0.2500 0.5000 0.7500 7 0.5000 1.2500\n\
+                   key a 0.1000 0.2000 6.5000 0.0000 0.5000 0.0000\n\
+                   key b 0.9000 0.3000 7.5000 1.0000 0.5000 -1.0000\n";
+        let s = parse(old).expect("old scene");
+        assert_eq!(s.shots.len(), 2);
+        assert_eq!(s.shots[0].yaw, 0.1);
+        assert_eq!(s.shots[1].distance, 7.5);
+        assert_eq!(s.shots[0].ease, 0);
+        // Saving it writes both forms, and re-reading gives the same two shots.
+        let text = write(&s);
+        assert!(text.contains("shot 0 "));
+        assert!(text.contains("key a "));
+        let back = parse(&text).expect("re-read");
+        assert_eq!(back.shots, s.shots);
     }
 
     // 3. one corrupted or truncated line costs that line and nothing else.
