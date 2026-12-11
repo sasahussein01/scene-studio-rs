@@ -31,17 +31,6 @@ pub const EXPORT_AUDIO: bool = false;
 /// decode and encode chain, so it waits for the muxer to be proven.
 pub const EXPORT_OWN_TRACK: bool = false;
 
-/// The two switches as one runtime question. Deliberately not a const-folded
-/// `if`: the call sites have to stay in the compiled code so the linker keeps
-/// the decode-and-encode module, and a bad extern shows up in CI.
-#[inline(never)]
-fn own_track_wanted() -> bool {
-    // black_box is load bearing, not decoration: without it the optimizer sees
-    // a constant false at the one call site, deletes the branch, and the linker
-    // drops the decode-and-encode module again. With it the branch survives, so
-    // the module is in the binary and a bad extern fails the build.
-    std::hint::black_box(EXPORT_AUDIO && EXPORT_OWN_TRACK)
-}
 
 /// The track that ships inside the app. A four second tone: it is here to
 /// prove the muxing path, not to be music, and the file says so in its name.
@@ -200,6 +189,39 @@ pub struct ExportJob {
     pub path: String,
 }
 
+/// Decides where the export's audio comes from, at run time.
+///
+/// A separate function on purpose, and the switch is read through black_box: a
+/// const false folded at the call site deletes this whole path, and with it the
+/// decode-and-encode module, which is how a green build once shipped with the
+/// module absent. Called unconditionally; with the switch off it returns None
+/// and the export has no audio.
+#[inline(never)]
+fn audio_source(track: Option<(String, f32)>) -> Option<Audio> {
+    if !std::hint::black_box(EXPORT_AUDIO) {
+        return None;
+    }
+    if std::hint::black_box(EXPORT_OWN_TRACK) {
+        if let Some((uri, level)) = track.as_ref() {
+            let opened = crate::mediastore::open_track(uri);
+            if let Some((tfd, off, len)) = opened {
+                if let Some(enc) = crate::track_decode::audio_from_track(tfd, off, len, *level) {
+                    log::info!(
+                        "own track: {} frames at {} Hz",
+                        enc.frames.len(),
+                        enc.sample_rate
+                    );
+                    return Some(Audio::Own(enc));
+                }
+                log::info!("own track: nothing decodable");
+            } else {
+                log::info!("own track: no descriptor");
+            }
+        }
+    }
+    audio_format::Adts::parse(AUDIO_TRACK).map(Audio::Tone)
+}
+
 impl ExportJob {
     pub fn new(
         width: i32,
@@ -301,39 +323,7 @@ impl ExportJob {
                 audio_track: -1,
                 audio_next: 0,
                 audio_total: 0,
-                audio: if EXPORT_AUDIO {
-                    // His own file when the switch says so and one is chosen;
-                    // the shipped tone otherwise. The own path is called here
-                    // whatever the switch says, so the module stays in the
-                    // binary and a bad extern fails the build in CI.
-                    let own = if own_track_wanted() {
-                        track.as_ref().and_then(|(uri, level)| {
-                            let (tfd, off, len) = match crate::mediastore::open_track(uri) {
-                                Some(o) => o,
-                                None => {
-                                    log::info!("own track: no descriptor");
-                                    return None;
-                                }
-                            };
-                            crate::track_decode::audio_from_track(tfd, off, len, *level)
-                        })
-                    } else {
-                        None
-                    };
-                    match own {
-                        Some(enc) => {
-                            log::info!(
-                                "own track: {} frames at {} Hz",
-                                enc.frames.len(),
-                                enc.sample_rate
-                            );
-                            Some(Audio::Own(enc))
-                        }
-                        None => audio_format::Adts::parse(AUDIO_TRACK).map(Audio::Tone),
-                    }
-                } else {
-                    None
-                },
+                audio: audio_source(track),
                 muxer_started: false,
                 file,
                 path,
