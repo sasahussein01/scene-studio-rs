@@ -417,6 +417,10 @@ enum Action {
     /// Another light, and taking one away again.
     LightAdd,
     LightDel,
+    /// The track under the clip: choosing one, its level, and its mute.
+    MusicPick,
+    Volume,
+    Mute,
     /// Opens and closes the control panel.
     Menu,
     /// Not a target: a bar or a divider behind the buttons.
@@ -1036,6 +1040,9 @@ fn build_buttons_landscape(width: f32, height: f32, open: bool, scene_scroll: f3
         (Action::TitlePlace, "PLACE"),
         (Action::LightAdd, "LIGHT +"),
         (Action::LightDel, "LIGHT -"),
+        (Action::MusicPick, "MUSIC"),
+        (Action::Volume, "VOLUME"),
+        (Action::Mute, "SOUND"),
     ];
     let file_rows = [(Action::Scenes, "SCENES"), (Action::Objects, "MODELS")];
     // The scroll distance is computed from PANEL_ROWS, so a row that is not
@@ -1429,7 +1436,7 @@ fn panel_view(w: f32, h: f32) -> (f32, f32) {
 /// the row count was a stale 12, the rows added after it could not be scrolled
 /// to at all and simply never appeared.
 const PANEL_SECTIONS: f32 = 3.0;
-const PANEL_ROWS: f32 = 20.0;
+const PANEL_ROWS: f32 = 23.0;
 
 fn panel_content_h(w: f32, h: f32) -> f32 {
     panel_sect_h(w, h) * PANEL_SECTIONS + (panel_row_h(w, h) + 3.0) * PANEL_ROWS + 6.0
@@ -3856,6 +3863,41 @@ pub fn run(app: AndroidApp) {
                                                     scene.file.export_seconds
                                                 ));
                                             }
+                                            Action::MusicPick => {
+                                                // The system's own file
+                                                // dialog, so he picks a track
+                                                // the way he does in any other
+                                                // app. What comes back is a
+                                                // URI the scene keeps.
+                                                crate::music_picker::open();
+                                                trace::line("music picker open");
+                                            }
+                                            Action::Volume => {
+                                                // A step of a fifth at a time,
+                                                // and never zero: zero is the
+                                                // mute's job, and a level of
+                                                // zero that is not the mute
+                                                // reads as a broken track.
+                                                let next = ((scene.file.music_volume * 5.0)
+                                                    .round()
+                                                    + 1.0)
+                                                    .rem_euclid(5.0);
+                                                scene.file.music_volume = (next / 5.0).max(0.2);
+                                                save_scene(&app, &scene);
+                                                trace::line(&format!(
+                                                    "volume {:.0}%",
+                                                    scene.file.music_volume * 100.0
+                                                ));
+                                            }
+                                            Action::Mute => {
+                                                scene.file.music_muted = !scene.file.music_muted;
+                                                save_scene(&app, &scene);
+                                                trace::line(if scene.file.music_muted {
+                                                    "sound muted"
+                                                } else {
+                                                    "sound on"
+                                                });
+                                            }
                                             Action::LightAdd => {
                                                 // A fill from the side the sun
                                                 // is not on, warm, softer than
@@ -4348,6 +4390,16 @@ pub fn run(app: AndroidApp) {
                                 play_cam = shot_camera(&scene.file.shots, t);
                             }
                         }
+                        // A track chosen in the system dialog comes back as a
+                        // URI on a later frame; when it differs from what the
+                        // scene has, the scene keeps it.
+                        if let Some(uri) = crate::music_picker::chosen() {
+                            if scene.file.music.as_deref() != Some(uri.as_str()) {
+                                scene.file.music = Some(uri);
+                                save_scene(&app, &scene);
+                                trace::line("music chosen");
+                            }
+                        }
                         // What he is typing, as he types it: the field is a
                         // real EditText, so this is the phone's text, not a
                         // copy kept in step by hand. None means the field is
@@ -4752,6 +4804,9 @@ pub fn run(app: AndroidApp) {
                                 }
                                 if b.action == Action::Aspect
                                     || b.action == Action::TitlePlace
+                                    || b.action == Action::MusicPick
+                                    || b.action == Action::Volume
+                                    || b.action == Action::Mute
                                     || b.action == Action::LightAdd
                                     || b.action == Action::Length
                                     || b.action == Action::Quality
@@ -4777,6 +4832,23 @@ pub fn run(app: AndroidApp) {
                                         }
                                         Action::LightAdd => {
                                             format!("{}", scene.file.lights.len())
+                                        }
+                                        Action::MusicPick => {
+                                            if scene.file.music.is_some() {
+                                                "SET".to_string()
+                                            } else {
+                                                "NONE".to_string()
+                                            }
+                                        }
+                                        Action::Volume => {
+                                            format!("{:.0}%", scene.file.music_volume * 100.0)
+                                        }
+                                        Action::Mute => {
+                                            if scene.file.music_muted {
+                                                "MUTED".to_string()
+                                            } else {
+                                                "ON".to_string()
+                                            }
                                         }
                                         Action::TitlePlace => place_name(
                                             scene.file.title.as_ref().map(|t| t.place).unwrap_or(0),
