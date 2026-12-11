@@ -251,6 +251,9 @@ struct Scene {
     export_aspect: u8,
     /// Export length in seconds.
     export_seconds: i32,
+    /// 0 high, 1 medium, 2 small: a bitrate that scales with the frame, so a
+    /// 9:16 phone clip is not spending 16 Mbit/s on a picture a third the size.
+    export_quality: u8,
     /// Camera poses the export flies between, saved with the scene so a
     /// move survives closing the app.
     key_a: Option<Pose>,
@@ -270,6 +273,7 @@ impl Scene {
             sun_warm: 0.35,
             export_aspect: 0,
             export_seconds: 10,
+            export_quality: 0,
             cubes: Vec::new(),
             next_color: 0,
             key_a: None,
@@ -370,6 +374,8 @@ enum Action {
     Dup,
     Aspect,
     Length,
+    /// Export quality: high, medium, small.
+    Quality,
     Scenes,
     Still,
     /// The built-in object library: opens the picker.
@@ -643,12 +649,16 @@ fn build_buttons(width: f32, height: f32, open: bool, scroll: f32) -> Vec<Button
     // how long the video runs.
     let chip_w = (width * 0.20).clamp(150.0, 260.0);
     let chip_y = (height * 0.075).max(72.0) + 24.0;
-    for (i, (action, label)) in [(Action::Aspect, "SIZE"), (Action::Length, "LEN")]
-        .into_iter()
-        .enumerate()
+    for (i, (action, label)) in [
+        (Action::Aspect, "SIZE"),
+        (Action::Length, "LEN"),
+        (Action::Quality, "QUALITY"),
+    ]
+    .into_iter()
+    .enumerate()
     {
         out.push(Button {
-            x: width - pad - chip_w * (2 - i) as f32 - gap * (1 - i) as f32,
+            x: width - pad - chip_w * (2 - i) as f32 - gap * (2 - i) as f32,
             y: chip_y,
             w: chip_w,
             h: key,
@@ -1360,8 +1370,8 @@ fn scene_text(scene: &Scene) -> String {
         ));
     }
     text.push_str(&format!(
-        "export {} {}\n",
-        scene.export_aspect, scene.export_seconds
+        "export {} {} {}\n",
+        scene.export_aspect, scene.export_seconds, scene.export_quality
     ));
     text.push_str(&format!(
         "sun {:.4} {:.4} {:.4}\n",
@@ -1862,6 +1872,9 @@ fn scene_from_text(text: &str) -> Option<Scene> {
             if nums.len() >= 2 {
                 scene.export_aspect = nums[0].max(0.0).min(2.0) as u8;
                 scene.export_seconds = (nums[1] as i32).clamp(3, 30);
+                if nums.len() >= 3 {
+                    scene.export_quality = (nums[2].max(0.0) as u8).min(2);
+                }
             }
             continue;
         }
@@ -1929,11 +1942,47 @@ fn scene_from_text(text: &str) -> Option<Scene> {
 
 /// The frame size for each export shape. Landscape 1920x1080 is what earlier
 /// builds always made, so it stays the default.
+/// Bits per pixel per frame for each quality: what the encoder is asked for.
+fn quality_bpp(q: u8) -> f32 {
+    match q {
+        1 => 0.13,
+        2 => 0.06,
+        _ => 0.24,
+    }
+}
+
+/// The bitrate for a frame and a rate. Scaling with both is the point: the
+/// same scene at 1080 square does not need the bandwidth of a 1080p wide one.
+fn export_bitrate(width: i32, height: i32, fps: i32, quality: u8) -> i32 {
+    let px = (width.max(1) as f32) * (height.max(1) as f32);
+    let bps = px * (fps.max(1) as f32) * quality_bpp(quality);
+    (bps as i32).clamp(2_000_000, 40_000_000)
+}
+
+/// Sixty frames a second on the two 1080 shapes, thirty on the square: the
+/// phone encoder carries 1080p60 on this hardware, and the square is the one
+/// shape where it does not.
+fn export_fps(aspect: u8) -> i32 {
+    if aspect == 2 {
+        30
+    } else {
+        60
+    }
+}
+
 fn export_size(aspect: u8) -> (i32, i32) {
     match aspect {
         1 => (1080, 1920),
         2 => (1080, 1080),
         _ => (1920, 1080),
+    }
+}
+
+fn quality_name(q: u8) -> &'static str {
+    match q {
+        1 => "MEDIUM",
+        2 => "SMALL",
+        _ => "HIGH",
     }
 }
 
@@ -1945,13 +1994,21 @@ fn aspect_name(aspect: u8) -> &'static str {
     }
 }
 
-fn start_export(app: &AndroidApp, egl: &Egl, width: i32, height: i32, seconds: i32) -> Option<ExportJob> {
+fn start_export(
+    app: &AndroidApp,
+    egl: &Egl,
+    width: i32,
+    height: i32,
+    seconds: i32,
+    fps: i32,
+    bitrate: i32,
+) -> Option<ExportJob> {
     let stamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0);
     let name = format!("scene-{}.mp4", stamp);
-    let frames = (seconds.max(1)) * EXPORT_FPS;
+    let frames = (seconds.max(1)) * fps.max(1);
 
     // The gallery first: a video he cannot find is worse than no video. If
     // MediaStore refuses (old Android, no scoped storage) fall back to the
@@ -1961,7 +2018,8 @@ fn start_export(app: &AndroidApp, egl: &Egl, width: i32, height: i32, seconds: i
         ExportJob::new(
             width,
             height,
-            EXPORT_FPS,
+            fps,
+            bitrate,
             frames,
             target.uri,
             None,
@@ -1985,7 +2043,8 @@ fn start_export(app: &AndroidApp, egl: &Egl, width: i32, height: i32, seconds: i
         ExportJob::new(
             width,
             height,
-            EXPORT_FPS,
+            fps,
+            bitrate,
             frames,
             path.to_string_lossy().to_string(),
             Some(file),
@@ -2700,14 +2759,26 @@ pub fn run(app: AndroidApp) {
         // the one thing that must keep reporting when nothing draws.
         if Instant::now() >= next_readout {
             next_readout = Instant::now() + Duration::from_millis(250);
-            crate::readout::push(&readout_text(
-                &gl,
-                &egl,
-                window_surface,
-                frame_no,
-                last_gl_error,
-                egl_swap_error,
-            ));
+            // The read-out is a diagnostic, not furniture: it shows for the
+            // first few seconds of a launch, and after that only when
+            // something has actually gone wrong. An empty string hides it.
+            let failing = last_gl_error != 0
+                || egl_swap_error != 0
+                || scene_error != 0
+                || !matches!(path_note, "GLES3");
+            let text = if failing || frame_no < 240 {
+                readout_text(
+                    &gl,
+                    &egl,
+                    window_surface,
+                    frame_no,
+                    last_gl_error,
+                    egl_swap_error,
+                )
+            } else {
+                String::new()
+            };
+            crate::readout::push(&text);
         }
 
         let frame = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -3220,12 +3291,26 @@ pub fn run(app: AndroidApp) {
                                                         Some(e) => {
                                                             let (ew, eh) =
                                                                 export_size(scene.export_aspect);
+                                                            let efps = export_fps(scene.export_aspect);
+                                                            let ebr = export_bitrate(
+                                                                ew,
+                                                                eh,
+                                                                efps,
+                                                                scene.export_quality,
+                                                            );
+                                                            trace::line(&format!(
+                                                                "export {}x{} {}fps {} bits/s quality {}",
+                                                                ew, eh, efps, ebr,
+                                                                scene.export_quality
+                                                            ));
                                                             match start_export(
                                                                 &app,
                                                                 e,
                                                                 ew,
                                                                 eh,
                                                                 scene.export_seconds,
+                                                                efps,
+                                                                ebr,
                                                             ) {
                                                                 Some(job) => {
                                                                     export_state =
@@ -3328,6 +3413,15 @@ pub fn run(app: AndroidApp) {
                                                 trace::line(&format!(
                                                     "export shape {}",
                                                     aspect_name(scene.export_aspect)
+                                                ));
+                                            }
+                                            Action::Quality => {
+                                                scene.export_quality =
+                                                    (scene.export_quality + 1) % 3;
+                                                save_scene(&app, &scene);
+                                                trace::line(&format!(
+                                                    "export quality {}",
+                                                    quality_name(scene.export_quality)
                                                 ));
                                             }
                                             Action::Length => {
@@ -4072,11 +4166,18 @@ pub fn run(app: AndroidApp) {
                                         [0.94, 0.95, 0.98, 0.97],
                                     );
                                 }
-                                if b.action == Action::Aspect || b.action == Action::Length {
-                                    let value = if b.action == Action::Aspect {
-                                        aspect_name(scene.export_aspect).to_string()
-                                    } else {
-                                        format!("{}s", scene.export_seconds)
+                                if b.action == Action::Aspect
+                                    || b.action == Action::Length
+                                    || b.action == Action::Quality
+                                {
+                                    let value = match b.action {
+                                        Action::Aspect => {
+                                            aspect_name(scene.export_aspect).to_string()
+                                        }
+                                        Action::Quality => {
+                                            quality_name(scene.export_quality).to_string()
+                                        }
+                                        _ => format!("{}s", scene.export_seconds),
                                     };
                                     let vw = crate::font::width(&value, lpx);
                                     push_text(

@@ -1,12 +1,10 @@
-The read-out is no longer drawn by GL. It is an Android TextView in the
-activity's own view tree, added in onCreate before any native work, kept as the
-topmost child, and never removed or hidden. It shows the build, the last native
-stage reached, the GL renderer, version and GLSL, the chosen EGL config, the
-surface size, frames actually presented, and the last GL and EGL errors. Every
-line is also written to logcat, so a black screen still leaves a record.
+Export quality is a control now. A QUALITY chip next to SIZE and LEN cycles HIGH,
+MEDIUM and SMALL, and the bitrate is worked out from the frame and the rate
+instead of being a fixed 16 Mbit/s: about 30 Mbit/s at 1080p60 on HIGH, 16 on
+MEDIUM, 7.5 on SMALL. The two 1080 shapes now record at 60 frames a second; the
+square stays at 30. The choice is saved with the scene.
 
-The present path is fixed: eglSwapBuffers is checked and a failed swap tears the
-surface down and reattaches, the old surface is destroyed before a new one is
-attached, the window's buffer geometry is set once before any surface exists,
-painting and attaching are exclusive for the whole pass, and eglSwapInterval(1)
-is asked for explicitly.
+The diagnostic read-out is no longer furniture. It shows for the first few
+seconds of a launch and after that only when something has actually failed: a
+GL error, an EGL error, a scene pass that raised an error, or the fallback
+renderer. When it is not needed it is hidden completely.

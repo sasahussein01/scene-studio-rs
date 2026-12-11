@@ -89,6 +89,7 @@ impl ExportJob {
         width: i32,
         height: i32,
         fps: i32,
+        bitrate: i32,
         frames: i32,
         path: String,
         file: Option<File>,
@@ -105,7 +106,7 @@ impl ExportJob {
             for (k, v) in [
                 ("width", width),
                 ("height", height),
-                ("bitrate", 16_000_000),
+                ("bitrate", bitrate),
                 ("frame-rate", fps),
                 ("i-frame-interval", 1),
                 // A surface-input encoder has to be told that its input is a

@@ -198,7 +198,12 @@ public class SceneActivity extends NativeActivity implements Runnable {
         if (text != null) {
             pendingReadout = null;
             if (readout != null) {
-                readout.setText(text);
+                if (text.length() == 0) {
+                    readout.setVisibility(View.GONE);
+                } else {
+                    readout.setText(text);
+                    readout.setVisibility(View.VISIBLE);
+                }
             }
         }
         poll();
