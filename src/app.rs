@@ -362,6 +362,8 @@ enum Action {
     ShotDel,
     /// Cycle the last shot's ease.
     EaseNext,
+    /// A chip that only reports: the shot count. Tapping it does nothing.
+    Status,
     Shape,
     Material,
     Undo,
@@ -592,9 +594,9 @@ fn build_buttons(width: f32, height: f32, open: bool, scroll: f32, move_label: &
         (Action::Redo, "REDO"),
         (Action::Still, "STILL"),
         (Action::KeyA, "KEY A"),
-        (Action::KeyB, shot_label),
+        (Action::KeyB, "ADD SHOT"),
         (Action::Move, move_label),
-        (Action::ShotDel, "SHOT -"),
+        (Action::ShotDel, "DEL SHOT"),
         (Action::EaseNext, ease_label),
         (Action::ShotDel, "SHOT -"),
         (Action::EaseNext, ease_label),
@@ -638,7 +640,17 @@ fn build_buttons(width: f32, height: f32, open: bool, scroll: f32, move_label: &
             mid: false,
         });
         for i in 0..per_row {
+            if row * per_row + i >= keys.len() {
+                continue; // the last slot of the grid is empty
+            }
             let (action, label) = keys[row * per_row + i];
+            // A long word gets a smaller size rather than running into its
+            // neighbour: six characters is what the cell was measured for.
+            let lpx = if label.len() > 6 {
+                key_lpx * 6.0 / label.len() as f32
+            } else {
+                key_lpx
+            };
             out.push(Button {
                 x: x0 + (kw + gap) * i as f32,
                 y: row_y,
@@ -650,7 +662,7 @@ fn build_buttons(width: f32, height: f32, open: bool, scroll: f32, move_label: &
                 tint: [0.20, 0.22, 0.29, 0.98],
                 icon: [0.55, 0.80, 0.95, 1.0],
                 bg: 0.0,
-                lpx: key_lpx,
+                lpx: lpx,
                 mid: true,
             });
         }
@@ -703,13 +715,30 @@ fn build_buttons(width: f32, height: f32, open: bool, scroll: f32, move_label: &
     });
     // The look of the set, under the list: the backdrop tone and whether the
     // floor keeps its grid. Two chips, same size as the ones above them.
+    // The shot count, where the other state lives: a chip that reports and
+    // does nothing when tapped. He can count his shots without exporting, and
+    // no key has to carry two meanings to tell him.
+    out.push(Button {
+        x: width - pad - chip_w,
+        y: chip_y + key + gap + (key * 0.82 + gap) * 2.0,
+        w: chip_w,
+        h: key * 0.82,
+        action: Action::Status,
+        label: shot_label,
+        shape: 0.0,
+        tint: [0.09, 0.11, 0.15, 0.92],
+        icon: [0.0; 4],
+        bg: 0.0,
+        lpx: (key * 0.82 * 0.034).clamp(2.4, 6.0),
+        mid: false,
+    });
     for (i, (action, label)) in [(Action::Backdrop, "BACK"), (Action::Floor, "FLOOR")]
         .into_iter()
         .enumerate()
     {
         out.push(Button {
             x: width - pad - chip_w,
-            y: chip_y + key + gap + (key * 0.82 + gap) * (2 + i) as f32,
+            y: chip_y + key + gap + (key * 0.82 + gap) * (3 + i) as f32,
             w: chip_w,
             h: key * 0.82,
             action,
@@ -2762,16 +2791,16 @@ pub fn run(app: AndroidApp) {
                             // exporting. The ease key says the last shot's
                             // ease in the same words the log uses.
                             let shot_label: &'static str = match scene.file.shots.len() {
-                                0 => "SHOT 0",
-                                1 => "SHOT 1",
-                                2 => "SHOT 2",
-                                3 => "SHOT 3",
-                                4 => "SHOT 4",
-                                5 => "SHOT 5",
-                                6 => "SHOT 6",
-                                7 => "SHOT 7",
-                                8 => "SHOT 8",
-                                _ => "SHOT 9+",
+                                0 => "0 SHOTS",
+                                1 => "1 SHOT",
+                                2 => "2 SHOTS",
+                                3 => "3 SHOTS",
+                                4 => "4 SHOTS",
+                                5 => "5 SHOTS",
+                                6 => "6 SHOTS",
+                                7 => "7 SHOTS",
+                                8 => "8 SHOTS",
+                                _ => "9+ SHOTS",
                             };
                             let ease_label: &'static str =
                                 match scene.file.shots.last().map(|s| s.ease) {
@@ -3387,6 +3416,9 @@ pub fn run(app: AndroidApp) {
                                                 } else {
                                                     trace::line("no shot to ease yet");
                                                 }
+                                            }
+                                            Action::Status => {
+                                                trace::line("that chip only reports");
                                             }
                                             Action::KeyA => {
                                                 let shot = scene_format::Shot {

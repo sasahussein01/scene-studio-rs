@@ -570,7 +570,7 @@ vp = proj @ view
 # A knob set under the wrong name silently renders the same picture, which has
 # already cost two round trips. Any environment variable that matches a knob
 # case-insensitively but not exactly is a typo, and it is loud from here.
-_KNOBS = ["OUT", "HINT", "SCENES", "PICKER", "LAND", "NOTE", "OBJ", "PRIM0", "SHAPES", "MOVE", "ANIM", "SHOT", "EASE",
+_KNOBS = ["OUT", "HINT", "SCENES", "PICKER", "LAND", "NOTE", "OBJ", "PRIM0", "SHAPES", "MOVE", "ANIM", "SHOT", "EASE", "SHOTS",
           "SUN_AZ", "SUN_EL", "SUN_WARM", "SEL", "KEY", "POSTSAT", "AO", "MAT", "YAW",
           "PITCH", "DIST", "W", "H"]
 _upper = {k.upper(): k for k in _KNOBS}
@@ -852,8 +852,8 @@ def build_buttons(width, height):
     key_y = y - krow - gap * 0.8
     row_gap = gap * 0.55
     _keys = ["SHAPE", "MAT", "DUP", "UNDO", "REDO", "STILL", "KEY A",
-             os.environ.get("SHOT", "SHOT 3"), os.environ.get("MOVE", "MOVE"),
-             "SHOT -", os.environ.get("EASE", "SMOOTH")]
+             "ADD SHOT", os.environ.get("MOVE", "MOVE"),
+             "DEL SHOT", os.environ.get("EASE", "SMOOTH")]
 
     for row in range(4):
         row_y = key_y - (3 - row) * (krow + row_gap)
@@ -865,10 +865,11 @@ def build_buttons(width, height):
             if row * per_row + i >= len(_keys):
                 continue  # the app draws no key in the last empty slot
             label = _keys[row * per_row + i]
+            _lpx = key_lpx * 6.0 / len(label) if len(label) > 6 else key_lpx
             out.append({"x": x0 + (kw + gap) * i, "y": row_y, "w": kw, "h": krow,
                         "label": label, "shape": 4.0, "tint": [0.20, 0.22, 0.29, 0.98],
                         "icon": [0.55, 0.80, 0.95, 1.0], "export": False, "bg": 0.0,
-                        "lpx": key_lpx, "mid": True})
+                        "lpx": _lpx, "mid": True})
     chip_w = min(max(width * 0.155, 120.0), 200.0)
     chip_y = max(height * 0.075, 72.0) + 24.0
     for i, label in enumerate(["SIZE", "LEN", "QUALITY"]):
@@ -883,9 +884,17 @@ def build_buttons(width, height):
                 "tint": [0.09, 0.11, 0.15, 0.92], "icon": [0.0, 0.0, 0.0, 0.0],
                 "export": False, "bg": 0.0,
                 "lpx": min(max(key * 0.82 * 0.034, 2.4), 6.0), "mid": False})
+    # The shot count sits above the look chips, as a chip that only reports.
+    out.append({"x": W - pad - chip_w,
+                "y": chip_y + key + gap + (key * 0.82 + gap) * 2,
+                "w": chip_w, "h": key * 0.82,
+                "label": os.environ.get("SHOTS", "3 SHOTS"), "shape": 0.0,
+                "tint": [0.09, 0.11, 0.15, 0.92], "icon": [0.0, 0.0, 0.0, 0.0],
+                "export": False, "bg": 0.0,
+                "lpx": min(max(key * 0.82 * 0.034, 2.4), 6.0), "mid": False})
     for _i, _lbl in enumerate(["BACK", "FLOOR"]):
         out.append({"x": W - pad - chip_w,
-                    "y": chip_y + key + gap + (key * 0.82 + gap) * (2 + _i),
+                    "y": chip_y + key + gap + (key * 0.82 + gap) * (3 + _i),
                     "w": chip_w, "h": key * 0.82, "label": _lbl, "shape": 0.0,
                     "tint": [0.09, 0.11, 0.15, 0.92], "icon": [0.0, 0.0, 0.0, 0.0],
                     "export": False, "bg": 0.0,
