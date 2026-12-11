@@ -63,6 +63,103 @@ const DIAGNOSTIC: bool = false;
 
 /// A system property, read the way Android's own getprop does. Empty when the
 /// property is not there.
+/// The versionCode the APK was built with, read from the running package so
+/// the screen and the store cannot disagree.
+fn version_code() -> i64 {
+    static CODE: std::sync::OnceLock<i64> = std::sync::OnceLock::new();
+    *CODE.get_or_init(|| {
+        let context = ndk_context::android_context();
+        let vm = match unsafe { jni::JavaVM::from_raw(context.vm().cast()) } {
+            Ok(vm) => vm,
+            Err(_) => return 0,
+        };
+        let mut env = match vm.attach_current_thread() {
+            Ok(env) => env,
+            Err(_) => return 0,
+        };
+        let activity = unsafe { jni::objects::JObject::from_raw(context.context().cast()) };
+        let pkg = match env.call_method(&activity, "getPackageName", "()Ljava/lang/String;", &[]) {
+            Ok(v) => v,
+            Err(_) => return 0,
+        };
+        let pkg = match pkg.l() {
+            Ok(o) => o,
+            Err(_) => return 0,
+        };
+        let pm = match env.call_method(&activity, "getPackageManager", "()Landroid/content/pm/PackageManager;", &[]) {
+            Ok(v) => v,
+            Err(_) => return 0,
+        };
+        let pm = match pm.l() {
+            Ok(o) => o,
+            Err(_) => return 0,
+        };
+        let info = match env.call_method(&pm, "getPackageInfo", "(Ljava/lang/String;I)Landroid/content/pm/PackageInfo;", &[jni::objects::JValue::Object(&pkg), jni::objects::JValue::Int(0)]) {
+            Ok(v) => v,
+            Err(_) => return 0,
+        };
+        let info = match info.l() {
+            Ok(o) => o,
+            Err(_) => return 0,
+        };
+        let code = env.get_field(&info, "versionCode", "I").and_then(|f| f.i()).unwrap_or(0);
+        if let Ok(true) = env.exception_check() {
+            let _ = env.exception_clear();
+        }
+        code as i64
+    })
+}
+
+/// Everything the read-out shows, in one string. Built here so the view, the
+/// log and any future copy cannot drift apart.
+fn readout_text(
+    gl: &Option<std::rc::Rc<glow::Context>>,
+    egl: &Option<crate::egl::Egl>,
+    surface: crate::egl::EGLSurface,
+    frame: u64,
+    gl_error: u32,
+    egl_error: i32,
+) -> String {
+    let (w, h) = match egl {
+        Some(e) if !surface.is_null() => e.surface_size(surface),
+        _ => (0, 0),
+    };
+    let (rend, vers, glsl) = match gl {
+        Some(g) => unsafe {
+            (
+                g.get_parameter_string(glow::RENDERER),
+                g.get_parameter_string(glow::VERSION),
+                g.get_parameter_string(glow::SHADING_LANGUAGE_VERSION),
+            )
+        },
+        None => (
+            "NO GL CONTEXT".to_string(),
+            "NO GL CONTEXT".to_string(),
+            "NO GL CONTEXT".to_string(),
+        ),
+    };
+    let cfg = match egl {
+        Some(e) => e.config_report(),
+        None => "EGL NONE".to_string(),
+    };
+    format!(
+        "BUILD {} vc {}\nSTAGE {}\nGL_RENDERER {}\nGL_VERSION {}\nGLSL {}\n{}\nSURFACE {}x{}\nFRAME {} presented\nGL ERROR {:#06x}\nEGL ERROR {} ({})",
+        VERSION_TEXT,
+        version_code(),
+        crate::stage::get(),
+        rend,
+        vers,
+        glsl,
+        cfg,
+        w,
+        h,
+        frame,
+        gl_error,
+        egl_error,
+        crate::egl::error_name(egl_error),
+    )
+}
+
 fn system_prop(name: &str) -> String {
     #[cfg(target_os = "android")]
     unsafe {
@@ -2329,6 +2426,8 @@ pub fn run(app: AndroidApp) {
     let mut egl_swap_error: i32 = 0;
     // A GL error raised by the scene pass itself, drawn in place of the scene.
     let mut scene_error: u32 = 0;
+    // The read-out is pushed to the Android view about four times a second.
+    let mut next_readout = Instant::now();
     let mut device_line = String::new();
     let mut selected: Option<usize> = None;
     let mut tap_start: Option<(f32, f32)> = None;
@@ -2595,6 +2694,20 @@ pub fn run(app: AndroidApp) {
             window_surface = std::ptr::null_mut();
             surface_tried_565 = false;
             surface_format_set = false;
+        }
+
+        // The read-out goes up every pass, whatever else is happening: it is
+        // the one thing that must keep reporting when nothing draws.
+        if Instant::now() >= next_readout {
+            next_readout = Instant::now() + Duration::from_millis(250);
+            crate::readout::push(&readout_text(
+                &gl,
+                &egl,
+                window_surface,
+                frame_no,
+                last_gl_error,
+                egl_swap_error,
+            ));
         }
 
         let frame = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -4190,26 +4303,6 @@ pub fn run(app: AndroidApp) {
                                 y,
                                 foot_px,
                                 [0.95, 0.72, 0.32, 0.95],
-                            );
-                        }
-                        {
-                            // One line at the foot of the screen: build, path,
-                            // frames presented, and the last GL and EGL errors.
-                            // Small enough to ignore when it works, complete
-                            // enough to diagnose when it does not.
-                            let px = (h / 260.0).clamp(1.5, 2.6);
-                            let strip = format!(
-                                "{} {} F {} GLE {:#x} EGLE {}",
-                                VERSION_TEXT, path_note, frame_no, last_gl_error,
-                                egl_swap_error
-                            );
-                            push_text(
-                                &mut verts,
-                                &strip,
-                                px * 3.2,
-                                h - px * 11.0,
-                                px,
-                                [0.74, 0.80, 0.92, 0.60],
                             );
                         }
                         if let Some(note) = backend_note {

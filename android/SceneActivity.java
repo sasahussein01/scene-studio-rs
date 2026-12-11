@@ -10,6 +10,7 @@ import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
@@ -48,6 +49,9 @@ public class SceneActivity extends NativeActivity implements Runnable {
     private static final int RED = 0xFFFF5555;
 
     private LinearLayout panel;
+    /** The read-out. A plain Android view, so it draws whatever GL is doing. */
+    private TextView readout;
+    private static volatile String pendingReadout;
     private TextView[] rows;
     private TextView note;
     private final Handler handler = new Handler(Looper.getMainLooper());
@@ -67,13 +71,60 @@ public class SceneActivity extends NativeActivity implements Runnable {
             // The library did not load, or the native entry point threw on the
             // way in. Put the panel back and say which.
             setContentView(panel);
+            if (readout != null) {
+                addContentView(readout, readoutParams());
+            }
             fail("native startup failed", t);
             return;
         }
         addContentView(panel, new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT));
+        // The read-out goes on last, so it is above the panel and above the
+        // native view. It is never removed and never hidden.
+        readout = buildReadout();
+        addContentView(readout, readoutParams());
         handler.postDelayed(this, 80);
+    }
+
+    private TextView buildReadout() {
+        TextView v = new TextView(this);
+        v.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10);
+        v.setTypeface(Typeface.MONOSPACE);
+        v.setTextColor(0xFFF4F6FF);
+        v.setBackgroundColor(0xE6000000);
+        v.setPadding(px(8), px(6), px(8), px(6));
+        v.setLineSpacing(px(1), 1.0f);
+        v.setText("BUILD " + versionName() + " vc " + versionCode() + "\nSTAGE START");
+        return v;
+    }
+
+    private ViewGroup.LayoutParams readoutParams() {
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        // Top right, clear of the splash icon at the top left and of the
+        // navigation bar at the foot of the screen.
+        lp.gravity = Gravity.TOP | Gravity.END;
+        lp.topMargin = px(30);
+        lp.rightMargin = px(8);
+        return lp;
+    }
+
+    /** Called from the native side on its own thread, about four times a
+     * second. The text is handed to the UI thread, which is the only thread
+     * allowed to touch a view. */
+    public void pushReadout(String text) {
+        pendingReadout = text;
+        handler.post(this);
+    }
+
+    private int versionCode() {
+        try {
+            return getPackageManager().getPackageInfo(getPackageName(), 0).versionCode;
+        } catch (Throwable t) {
+            return 0;
+        }
     }
 
     private int px(float dp) {
@@ -143,6 +194,13 @@ public class SceneActivity extends NativeActivity implements Runnable {
      * needs no second class at all.
      */
     public void run() {
+        String text = pendingReadout;
+        if (text != null) {
+            pendingReadout = null;
+            if (readout != null) {
+                readout.setText(text);
+            }
+        }
         poll();
     }
 

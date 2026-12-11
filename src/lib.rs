@@ -17,6 +17,7 @@ mod glb;
 mod mediastore;
 mod obj;
 mod paint;
+mod readout;
 mod png;
 mod scenes;
 mod shapes;
