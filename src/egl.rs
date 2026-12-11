@@ -29,6 +29,8 @@ const EGL_HEIGHT: EGLint = 0x3056;
 /// is the platform's own pixel format constant, which is the same number
 /// `ANativeWindow_setBuffersGeometry` takes.
 const EGL_NATIVE_VISUAL_ID: EGLint = 0x302E;
+const EGL_STENCIL_SIZE: EGLint = 0x3026;
+const EGL_SAMPLES: EGLint = 0x3032;
 
 #[link(name = "EGL")]
 extern "C" {
@@ -218,6 +220,33 @@ impl Egl {
     }
 
     /// The pixel format this context's config presents to.
+    /// The chosen config's own numbers, as the driver reports them. This is
+    /// what the diagnostic screen shows, so a phone that misbehaves can be
+    /// read rather than guessed at.
+    pub fn config_report(&self) -> String {
+        unsafe {
+            let get = |attr: EGLint| -> EGLint {
+                let mut v: EGLint = 0;
+                if eglGetConfigAttrib(self.display, self.config, attr, &mut v) == 0 {
+                    -1
+                } else {
+                    v
+                }
+            };
+            format!(
+                "EGL r{} g{} b{} a{} depth {} stencil {} samples {} type {:#x}",
+                get(EGL_RED_SIZE),
+                get(EGL_GREEN_SIZE),
+                get(EGL_BLUE_SIZE),
+                get(EGL_ALPHA_SIZE),
+                get(EGL_DEPTH_SIZE),
+                get(EGL_STENCIL_SIZE),
+                get(EGL_SAMPLES),
+                get(EGL_RENDERABLE_TYPE),
+            )
+        }
+    }
+
     pub fn visual_id(&self) -> EGLint {
         self.visual_id
     }

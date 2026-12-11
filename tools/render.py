@@ -98,6 +98,8 @@ egl.eglCreatePbufferSurface.restype = EGLSurface
 egl.eglCreatePbufferSurface.argtypes = [EGLDisplay, EGLConfig, C.POINTER(EGLint)]
 egl.eglMakeCurrent.argtypes = [EGLDisplay, EGLSurface, EGLSurface, EGLContext]
 
+egl.eglGetConfigAttrib.argtypes = [C.c_void_p, C.c_void_p, C.c_int, C.POINTER(EGLint)]
+egl.eglGetConfigAttrib.restype = C.c_uint
 dpy = _get_display(EGL_PLATFORM_SURFACELESS_MESA, EGL_DEFAULT_DISPLAY, None)
 if not dpy:
     raise SystemExit("no surfaceless EGL display")
@@ -848,6 +850,7 @@ gl.glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE)
 
 verts = []
 Wf, Hf = float(W), float(H)
+
 if os.environ.get("LAND", "0") != "1":
     bar_h = max(Hf * 0.075, 72.0)
     push_rect(verts, 0.0, 0.0, Wf, bar_h, 0.0, [0.05, 0.06, 0.08, 0.80])
@@ -1095,6 +1098,62 @@ if os.environ.get("SCENES", "0") == "1":
                   _by + (_bh - 7.0 * _apx) * 0.5, _apx, [0.92, 0.94, 1.0, 0.97])
     print("scene list:", round(_px), round(_py), round(_pw), round(_ph))
 
+
+if os.environ.get("DIAG", "0") == "1":
+    # The diagnostic screen app.rs draws when DIAGNOSTIC is on: a solid
+    # background and one block of text, no scene pass. The GL strings are the
+    # ones this context really reports; the device line and the counter are
+    # stand-ins, because there is no phone here.
+    def gstr(enum):
+        gl.glGetString.restype = C.c_char_p
+        p = gl.glGetString(enum)
+        return p.decode() if p else "(none)"
+
+    def cfg_attrib(attr):
+        v = EGLint()
+        if egl.eglGetConfigAttrib(dpy, cfg, attr, C.byref(v)):
+            return v.value
+        return -1
+
+    egl_line = ("EGL r%d g%d b%d a%d depth %d stencil %d samples %d type %#x" % (
+        cfg_attrib(0x3024), cfg_attrib(0x3023), cfg_attrib(0x3022), cfg_attrib(0x3021),
+        cfg_attrib(0x3025), cfg_attrib(0x3026), cfg_attrib(0x3032), cfg_attrib(0x3040)))
+    lines = [
+        os.environ.get("DEVICE", "DEVICE Samsung SM-A725F ANDROID 12 SDK 31"),
+        "GL_RENDERER " + gstr(0x1F01),
+        "GL_VERSION " + gstr(0x1F02),
+        "GLSL " + gstr(0x8B8C),
+        egl_line,
+        "SURFACE %dx%d" % (W, H),
+        "FRAME %s  GL ERROR 0" % os.environ.get("FRAME", "1234"),
+        "PATH GLES3",
+    ]
+    px = min(max(Hf / 170.0, 2.2), 4.2)
+    room = Wf - px * 8.0
+    wrapped = []
+    for l in lines:
+        cur = ""
+        for word in l.split(" "):
+            trial = word if not cur else cur + " " + word
+            if text_width(trial, px) > room and cur:
+                wrapped.append(cur)
+                cur = word
+            else:
+                cur = trial
+        if cur:
+            wrapped.append(cur)
+    verts.clear()
+    push_rect(verts, 0.0, 0.0, Wf, Hf, 0.0, [0.055, 0.065, 0.085, 1.0])
+    hpx = min(max(max(Hf * 0.075, 72.0) * 0.055, 3.0), 7.0)
+    while hpx > 3.0 and text_width("SCENE STUDIO " + VERSION_TEXT + " GLES3", hpx) > Wf * 0.88:
+        hpx -= 0.25
+    push_text(verts, "SCENE STUDIO " + VERSION_TEXT + " GLES3", Wf * 0.06, hpx * 2.2,
+              hpx, [0.95, 0.96, 1.0, 0.96])
+    y = hpx * 8.0
+    for l in wrapped:
+        push_text(verts, l, px * 4.0, y, px, [0.88, 0.92, 1.0, 0.94])
+        y += px * 9.0
+    print("diag lines:", len(wrapped))
 
 gl.glDisable(GL_DEPTH_TEST)
 gl.glEnable(GL_BLEND)

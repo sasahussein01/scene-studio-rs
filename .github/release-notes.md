@@ -1,11 +1,12 @@
-The startup probe colour is gone: there is no green anywhere in the app's own
-drawing at any time. Every frame clears the buffer it is about to draw and swap
-to one fixed dark colour before anything else, so two buffers cannot show two
-different backgrounds.
+This is a read-out build, not a scene build. The scene pass, the models, the
+camera and the scene shaders are all switched off behind DIAGNOSTIC in app.rs:
+the app draws one solid background and one block of text.
 
-Two small lines sit at the top left of every screen: the build number, read from
-the package version, and the renderer path in use, GLES3 or SIMPLE. A screenshot
-answers both questions. The panic screen carries the same build line first.
+The block carries the device and Android version, GL_RENDERER, GL_VERSION and
+the GLSL version exactly as the driver reports them, the EGL config actually
+chosen with its colour, depth, stencil, sample and renderable-type numbers, the
+surface size, a frame counter that increments every frame, the last GL error,
+and the renderer path. The header carries the build.
 
-The version shown in the header is now the real package version instead of a
-hardcoded string that had drifted to 0.47.3.
+With no scene draw, a screenshot separates a surface problem from a scene
+problem, and the counter turns a flicker into a number.

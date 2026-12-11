@@ -56,6 +56,54 @@ const PAINT_HOLD: Duration = Duration::from_millis(700);
 const APP_BG: [f32; 4] = [0.055, 0.065, 0.085, 1.0];
 /// Read from Cargo.toml, so the screen and the build cannot disagree.
 const VERSION_TEXT: &str = env!("CARGO_PKG_VERSION");
+/// Diagnostic build: no scene pass, no models, no camera, no scene shaders.
+/// A solid background and one block of text that says what the device and the
+/// driver actually are, so a screenshot is a read-out instead of a guess.
+const DIAGNOSTIC: bool = true;
+
+/// A system property, read the way Android's own getprop does. Empty when the
+/// property is not there.
+fn system_prop(name: &str) -> String {
+    #[cfg(target_os = "android")]
+    unsafe {
+        let key = std::ffi::CString::new(name).unwrap_or_default();
+        let mut buf = [0u8; 128];
+        let n = libc::__system_property_get(key.as_ptr(), buf.as_mut_ptr());
+        if n > 0 {
+            return String::from_utf8_lossy(&buf[..n as usize]).trim().to_string();
+        }
+        String::new()
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = name;
+        String::new()
+    }
+}
+
+/// Word-wrap one line to the room it has, so a long driver string still reads
+/// on a phone instead of running off the screen.
+fn wrap_line(text: &str, px: f32, room: f32) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut cur = String::new();
+    for word in text.split(' ') {
+        let trial = if cur.is_empty() {
+            word.to_string()
+        } else {
+            format!("{} {}", cur, word)
+        };
+        if crate::font::width(&trial, px) > room && !cur.is_empty() {
+            out.push(cur.clone());
+            cur = word.to_string();
+        } else {
+            cur = trial;
+        }
+    }
+    if !cur.is_empty() {
+        out.push(cur);
+    }
+    out
+}
 
 const EXPORT_W: i32 = 1920;
 const EXPORT_H: i32 = 1080;
@@ -2258,6 +2306,11 @@ pub fn run(app: AndroidApp) {
     // Which renderer is drawing, kept as a string so the screen can say it
     // without borrowing the renderer.
     let mut path_note: &'static str = "NONE";
+    // Counts every frame and remembers the last GL error, so a flicker shows
+    // as a jump in the number rather than a guess.
+    let mut frame_no: u64 = 0;
+    let mut last_gl_error: u32 = 0;
+    let mut device_line = String::new();
     let mut selected: Option<usize> = None;
     let mut tap_start: Option<(f32, f32)> = None;
     let mut tap_moved = 0.0f32;
@@ -3359,6 +3412,22 @@ pub fn run(app: AndroidApp) {
                 if let Some(gl) = &gl {
                     gfx::clear(gl, APP_BG);
                 }
+                frame_no = frame_no.wrapping_add(1);
+                if let Some(gl) = &gl {
+                    let err = unsafe { gl.get_error() };
+                    if err != 0 {
+                        last_gl_error = err;
+                    }
+                    if device_line.is_empty() {
+                        let model = system_prop("ro.product.model");
+                        let maker = system_prop("ro.product.manufacturer");
+                        let rel = system_prop("ro.build.version.release");
+                        let sdk = system_prop("ro.build.version.sdk");
+                        let model = if model.is_empty() { "UNKNOWN".to_string() } else { model };
+                        let maker = if maker.is_empty() { String::new() } else { format!("{} ", maker) };
+                        device_line = format!("DEVICE {}{} ANDROID {} SDK {}", maker, model, rel, sdk);
+                    }
+                }
                 {
                     if renderer_pending && renderer.is_none() && !built_surface {
                         built_surface = true;
@@ -3465,6 +3534,7 @@ pub fn run(app: AndroidApp) {
                     match &mut renderer {
                     Some(r) => {
                         let (dw, dh) = r.dims();
+                        if !DIAGNOSTIC {
                         r.draw(
                             &camera,
                             &scene.cubes,
@@ -3475,6 +3545,7 @@ pub fn run(app: AndroidApp) {
                             crate::gfx::sun_dir(scene.sun_az, scene.sun_el),
                             scene.sun_warm,
                         );
+                        }
                         if still_wanted {
                             still_wanted = false;
                             if let Some(gl) = &gl {
@@ -4259,6 +4330,65 @@ pub fn run(app: AndroidApp) {
                             ExportState::Finished(..) => 1.0,
                             ExportState::Idle => 0.0,
                         };
+                        if DIAGNOSTIC {
+                            let (dw, dh) = r.dims();
+                            verts.clear();
+                            let mut lines: Vec<String> = Vec::new();
+                            if !device_line.is_empty() {
+                                lines.push(device_line.clone());
+                            }
+                            if let Some(g) = &gl {
+                                let (rend, vers, glsl) = unsafe {
+                                    (
+                                        g.get_parameter_string(glow::RENDERER),
+                                        g.get_parameter_string(glow::VERSION),
+                                        g.get_parameter_string(glow::SHADING_LANGUAGE_VERSION),
+                                    )
+                                };
+                                lines.push(format!("GL_RENDERER {}", rend));
+                                lines.push(format!("GL_VERSION {}", vers));
+                                lines.push(format!("GLSL {}", glsl));
+                            }
+                            lines.push(e.config_report());
+                            lines.push(format!("SURFACE {}x{}", dw, dh));
+                            lines.push(format!("FRAME {}  GL ERROR {}", frame_no, last_gl_error));
+                            lines.push(format!("PATH {}", path_note));
+                            let header = format!("SCENE STUDIO {} {}", VERSION_TEXT, path_note);
+                            let px = (dh as f32 / 170.0).clamp(2.2, 4.2);
+                            let room = dw as f32 - px * 8.0;
+                            let mut wrapped: Vec<String> = Vec::new();
+                            for l in lines.iter() {
+                                wrapped.extend(wrap_line(l, px, room));
+                            }
+                            push_rect(&mut verts, 0.0, 0.0, dw as f32, dh as f32, 0.0, APP_BG);
+                            let mut hpx = ((dh as f32 * 0.075).max(72.0) * 0.055)
+                                .clamp(3.0, 7.0);
+                            while hpx > 3.0
+                                && crate::font::width(&header, hpx) > dw as f32 * 0.88
+                            {
+                                hpx -= 0.25;
+                            }
+                            push_text(
+                                &mut verts,
+                                &header,
+                                dw as f32 * 0.06,
+                                hpx * 2.2,
+                                hpx,
+                                [0.95, 0.96, 1.0, 0.96],
+                            );
+                            let mut y = hpx * 11.0;
+                            for l in wrapped.iter() {
+                                push_text(
+                                    &mut verts,
+                                    l,
+                                    px * 4.0,
+                                    y,
+                                    px,
+                                    [0.88, 0.92, 1.0, 0.94],
+                                );
+                                y += px * 9.0;
+                            }
+                        }
                         r.draw_ui(&verts, progress);
                     }
                         None => {
