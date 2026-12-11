@@ -26,6 +26,16 @@ fn main() {
             }
             std::fs::write("/tmp/glb_verts.bin", bytemuck_ish(&widened)).unwrap();
             std::fs::write("/tmp/glb_idx.bin", bytemuck_ish_u16(&g.idx)).unwrap();
+            match &g.mr {
+                Some((bytes, mime)) => {
+                    std::fs::write("/tmp/glb_mr.png", bytes).unwrap();
+                    println!("mr {} {} bytes", mime, bytes.len());
+                }
+                None => {
+                    let _ = std::fs::remove_file("/tmp/glb_mr.png");
+                    println!("mr none");
+                }
+            }
             match &g.normal {
                 Some((bytes, mime)) => {
                     std::fs::write("/tmp/glb_normal.png", bytes).unwrap();

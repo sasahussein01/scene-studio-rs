@@ -19,6 +19,8 @@ pub struct Glb {
     pub image: Option<(Vec<u8>, String)>,
     /// The tangent-space normal map, exactly as stored, with its mime type.
     pub normal: Option<(Vec<u8>, String)>,
+    /// The metallic-roughness map: green is roughness, blue is metalness.
+    pub mr: Option<(Vec<u8>, String)>,
     /// What the material says about how the surface behaves.
     pub material: Material,
 }
@@ -34,6 +36,10 @@ pub struct Material {
     /// How strongly the normal map bends the surface. 1.0 when the file says
     /// nothing, which is the specification's default.
     pub normal_scale: f32,
+    /// 0 opaque, 1 mask, 2 blend.
+    pub alpha_mode: u8,
+    pub alpha_cutoff: f32,
+    pub double_sided: bool,
 }
 
 impl Default for Material {
@@ -43,6 +49,9 @@ impl Default for Material {
             metallic: 1.0,
             roughness: 1.0,
             normal_scale: 1.0,
+            alpha_mode: 0,
+            alpha_cutoff: 0.5,
+            double_sided: false,
         }
     }
 }
@@ -390,6 +399,7 @@ pub fn parse(bytes: &[u8]) -> Result<Glb, String> {
     // The base colour image: material -> texture -> image -> bufferView.
     let mut image = None;
     let mut normal = None;
+    let mut mr = None;
     let mut material = Material::default();
     if let Some(mat) = prim
         .get("material")
@@ -415,6 +425,24 @@ pub fn parse(bytes: &[u8]) -> Result<Glb, String> {
             mat.get("pbrMetallicRoughness")
                 .and_then(|p| p.get("baseColorTexture")),
         )?;
+        mr = image_of(
+            &json,
+            bin,
+            mat.get("pbrMetallicRoughness")
+                .and_then(|p| p.get("metallicRoughnessTexture")),
+        )?;
+        match mat.text_or("alphaMode").unwrap_or("OPAQUE") {
+            "MASK" => material.alpha_mode = 1,
+            "BLEND" => material.alpha_mode = 2,
+            _ => material.alpha_mode = 0,
+        }
+        if let Some(c) = mat.get("alphaCutoff").and_then(|v| v.num()) {
+            material.alpha_cutoff = c as f32;
+        }
+        material.double_sided = mat
+            .get("doubleSided")
+            .map(|v| matches!(v, Json::Bool(true)))
+            .unwrap_or(false);
         if let Some(nt) = mat.get("normalTexture") {
             normal = image_of(&json, bin, Some(nt))?;
             if let Some(sc) = nt.get("scale").and_then(|v| v.num()) {
@@ -434,6 +462,7 @@ pub fn parse(bytes: &[u8]) -> Result<Glb, String> {
         idx,
         image,
         normal,
+        mr,
         material,
     })
 }

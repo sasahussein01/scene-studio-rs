@@ -162,6 +162,13 @@ if NORMAL_MAP.exists():
 else:
     nmap = None
     NMH, NMW = 1, 1
+MR_MAP = Path('/tmp/glb_mr.png')
+if MR_MAP.exists():
+    mrmap = np.asarray(Image.open(MR_MAP).convert('RGB'), dtype=np.float64) / 255.0
+    MRH, MRW = mrmap.shape[:2]
+else:
+    mrmap = None
+    MRH, MRW = 1, 1
 
 pos, nrm, col, uv = verts[:, 0:3], verts[:, 3:6], verts[:, 6:9], verts[:, 9:11]
 
@@ -288,6 +295,16 @@ if ROW:
 else:
     base = U_BASE * tex_rgb
     rough, metal = np.full(len(base), U_ROUGH), np.full(len(base), U_METAL)
+    if mrmap is not None:
+        # Green is roughness, blue is metalness, each multiplied by the
+        # factor the material states.
+        mu = tuv[covered][:, 0] % 1.0
+        mv = tuv[covered][:, 1] % 1.0
+        mi = np.clip((mu * MRW).astype(int), 0, MRW - 1)
+        mj = np.clip(((1.0 - mv) * MRH).astype(int), 0, MRH - 1)
+        msamp = mrmap[mj, mi]
+        rough = np.clip(msamp[:, 1] * U_ROUGH, 0.03, 1.0)
+        metal = np.clip(msamp[:, 2] * U_METAL, 0.0, 1.0)
 
 l = SUN
 key_col = mix(KEY_LO, KEY_HI, U_WARM) * KEY_SCALE

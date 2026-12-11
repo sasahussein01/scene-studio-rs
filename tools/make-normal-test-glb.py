@@ -46,12 +46,22 @@ ln[ln == 0] = 1
 normal = np.stack([nx / ln, ny / ln, nz / ln], -1)
 normal = ((normal * 0.5 + 0.5) * 255).astype(np.uint8)
 
+# metallic-roughness map: the studs are polished metal, the stone between them
+# is rough and dielectric. Green is roughness, blue is metalness, red unused.
+mr = np.zeros((W, W, 3), np.uint8)
+mr[:, :] = (0, 235, 0)
+_stud = (r2 < 1.0)
+mr[_stud] = (0, 30, 255)
+mr[::64, :] = (0, 200, 0)
+mr[:, ::64] = (0, 200, 0)
+
 def png_bytes(arr):
     b = io.BytesIO()
     Image.fromarray(arr).save(b, format='PNG')
     return b.getvalue()
 
 base_png, norm_png = png_bytes(base), png_bytes(normal)
+mr_png = png_bytes(mr)
 
 bin_parts, views, accessors = [], [], []
 def add_view(data, target=None):
@@ -81,6 +91,7 @@ a_uv = add_accessor(np.array(uv, np.float32).reshape(-1, 2), 5126, 'VEC2')
 a_idx = add_accessor(np.array(idx, np.uint16), 5123, 'SCALAR')
 i_base = add_view(base_png)
 i_norm = add_view(norm_png)
+i_mr = add_view(mr_png)
 
 gltf = {
     'asset': {'version': '2.0', 'generator': 'scene-studio normal-map test'},
@@ -93,15 +104,19 @@ gltf = {
         'name': 'Studded stone',
         'pbrMetallicRoughness': {
             'baseColorTexture': {'index': 0},
-            'metallicFactor': 0.0,
-            'roughnessFactor': 0.55,
+            'metallicFactor': 1.0,
+            'roughnessFactor': 1.0,
+            # Per the specification this lives inside pbrMetallicRoughness.
+            'metallicRoughnessTexture': {'index': 2},
         },
         'normalTexture': {'index': 1, 'scale': 1.0},
     }],
-    'textures': [{'source': 0, 'sampler': 0}, {'source': 1, 'sampler': 0}],
+    'textures': [{'source': 0, 'sampler': 0}, {'source': 1, 'sampler': 0},
+                 {'source': 2, 'sampler': 0}],
     'samplers': [{'magFilter': 9729, 'minFilter': 9987, 'wrapS': 10497, 'wrapT': 10497}],
     'images': [{'bufferView': i_base, 'mimeType': 'image/png'},
-               {'bufferView': i_norm, 'mimeType': 'image/png'}],
+               {'bufferView': i_norm, 'mimeType': 'image/png'},
+               {'bufferView': i_mr, 'mimeType': 'image/png'}],
     'buffers': [{'byteLength': 0}],
     'accessors': accessors,
     'bufferViews': views,
@@ -116,5 +131,6 @@ out = b'glTF' + struct.pack('<II', 2, 12 + 8 + len(js) + 8 + len(blob))
 out += struct.pack('<I', len(js)) + b'JSON' + js
 out += struct.pack('<I', len(blob)) + b'BIN\0' + blob
 open(sys.argv[1], 'wb').write(out)
-print('wrote %s: %d bytes, %d verts, %d tris, base %d bytes, normal %d bytes'
-      % (sys.argv[1], len(out), len(P), len(idx) // 3, len(base_png), len(norm_png)))
+print('wrote %s: %d bytes, %d verts, %d tris, base %d, normal %d, mr %d bytes'
+      % (sys.argv[1], len(out), len(P), len(idx) // 3,
+         len(base_png), len(norm_png), len(mr_png)))
