@@ -3,6 +3,14 @@
 //! The encoder is fed from an EGL surface (`createInputSurface`), so frames
 //! go from the GPU straight into the hardware encoder. No pixel readback and
 //! no colour conversion on the CPU.
+//!
+//! The audio track is built behind the constant below rather than behind a
+//! setting in the app: a build turns it on, so the first build he installs
+//! after he renews can be the build that proves the muxing path. A setting
+//! would leave the path off in every build that ever reaches his phone.
+
+/// Whether an export carries the track. Off until a build is made to prove it.
+pub const EXPORT_AUDIO: bool = false;
 
 use std::ffi::{c_char, c_void, CString};
 use std::fs::File;

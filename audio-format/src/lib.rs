@@ -112,6 +112,29 @@ impl<'a> Adts<'a> {
     }
 }
 
+/// When to hand each audio frame to the muxer, given the video's own clock.
+///
+/// The muxer wants samples in presentation order across both tracks, and the
+/// picture is written a frame at a time, so the question this answers is: as
+/// each video frame goes out, which audio frames are due before the next one.
+/// Keeping it here means the interleaving can be tested without a muxer, and
+/// the FFI half only has to follow the plan.
+pub fn audio_before_video(video_frame_us: i64, audio_frame_us: i64, audio_frames: usize) -> Vec<usize> {
+    let mut out = Vec::new();
+    if audio_frame_us <= 0 {
+        return out;
+    }
+    let mut i = 0usize;
+    // Every audio frame whose presentation time is at or before this video
+    // frame's: at most one per video frame at 30fps with 1024-sample AAC, but
+    // written as a loop so a slower video rate cannot starve the audio.
+    while i < audio_frames && (i as i64) * audio_frame_us <= video_frame_us {
+        out.push(i);
+        i += 1;
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -164,6 +187,25 @@ mod tests {
         cut[0] = 0xFF;
         let parsed = Adts::parse(&cut);
         assert!(parsed.is_none() || parsed.unwrap().frame_count() > 0);
+    }
+
+    #[test]
+    fn audio_frames_are_handed_out_in_step_with_the_picture() {
+        let a = Adts::parse(TONE).expect("parses");
+        let step = a.frame_us();
+        // At 30fps a video frame lasts 33.3ms and an audio frame 23.2ms, so
+        // the audio must sometimes get two frames out between one video frame
+        // and the next, and never fall behind.
+        let video_step = 33_333i64;
+        let mut handed = 0usize;
+        for v in 0..30i64 {
+            let due = audio_before_video(v * video_step, step, 10_000);
+            handed = due.len();
+            let expected = (v * video_step / step + 1) as usize;
+            assert_eq!(handed, expected, "at video frame {}", v);
+        }
+        // Over a second of video the audio has kept up: 1000ms / 23.2ms.
+        assert_eq!(handed, (29 * video_step / step + 1) as usize);
     }
 
     #[test]
