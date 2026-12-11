@@ -124,6 +124,38 @@ if not egl.eglInitialize(dpy, C.byref(major), C.byref(minor)):
 egl.eglBindAPI(EGL_OPENGL_ES_API)
 
 W, H = int(os.environ.get('W', 1080)), int(os.environ.get('H', 1920))
+# The preview box, mirroring preview_box() in src/app.rs: the scene is drawn
+# with the export's shape, as tall as the space allows, centred in what the
+# rail and the open sheet leave free. BOX=169|916|11 picks 16:9, 9:16, 1:1;
+# unset keeps the old full-bleed frame. The geometry itself is executed by
+# tools/dump-landscape-ui.py against the app's own function.
+_BOX_ASPECT = {"169": 16.0 / 9.0, "916": 9.0 / 16.0, "11": 1.0}
+_box = None
+if os.environ.get("BOX"):
+    _ratio = _BOX_ASPECT[os.environ["BOX"]]
+    _sheet = os.environ.get("OPEN", "1") == "1"
+    _w, _h = float(W), float(H)
+    _top = max(_h * 0.075, 72.0) + 8.0
+    _bottom = max(_h * 0.055, 40.0) + 6.0
+    _avail_h = max(_h - _top - _bottom, 40.0)
+    _left = min(max(_w * 0.045, 96.0), 148.0) + 6.0
+    if _sheet:
+        _pad = min(max(_w * 0.014, 16.0), 34.0)
+        _pw = min(max(_w * 0.26, 320.0), 460.0)
+        _right = (_w - _pad - _pw) - 8.0
+    else:
+        _right = _w - 6.0
+    _avail_w = max(_right - _left, 40.0)
+    _bh = _avail_h
+    _bw = _bh * _ratio
+    if _bw > _avail_w:
+        _bw = _avail_w
+        _bh = _bw / _ratio
+    _bx = _left + (_avail_w - _bw) * 0.5
+    _by = _top + (_avail_h - _bh) * 0.5
+    _box = (int(_bx), int(_by), max(int(_bw), 8), max(int(_bh), 8))
+    print("preview box:", _box, "aspect", round(_ratio, 3))
+
 cfg_attribs = (EGLint * 15)(
     EGL_SURFACE_TYPE, EGL_PBUFFER_BIT,
     EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT,
@@ -525,7 +557,7 @@ gl.glGenFramebuffers(1, C.byref(sc_fbo))
 gl.glBindFramebuffer(GL_FRAMEBUFFER, sc_fbo)
 gl.glGenTextures(1, C.byref(sc_col))
 gl.glBindTexture(GL_TEXTURE_2D, sc_col)
-gl.glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, W, H, 0, GL_RGBA, GL_HALF_FLOAT, None)
+gl.glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, W if _box is None else _box[2], H if _box is None else _box[3], 0, GL_RGBA, GL_HALF_FLOAT, None)
 gl.glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR)
 gl.glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR)
 gl.glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE)
@@ -533,7 +565,7 @@ gl.glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE)
 gl.glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, sc_col, 0)
 gl.glGenTextures(1, C.byref(sc_depth))
 gl.glBindTexture(GL_TEXTURE_2D, sc_depth)
-gl.glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT24, W, H, 0,
+gl.glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT24, W if _box is None else _box[2], H if _box is None else _box[3], 0,
                 GL_DEPTH_COMPONENT, GL_UNSIGNED_INT, None)
 gl.glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST)
 gl.glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST)
@@ -564,13 +596,13 @@ eye = target + np.array([dist * np.cos(pitch) * np.sin(yaw),
                          dist * np.sin(pitch),
                          dist * np.cos(pitch) * np.cos(yaw)])
 view = look_at_rh(eye, target, [0, 1, 0])
-proj = perspective_rh_gl(np.radians(50.0), W / H, 0.1, 200.0)
+proj = perspective_rh_gl(np.radians(50.0), (W / H) if _box is None else (_box[2] / _box[3]), 0.1, 200.0)
 vp = proj @ view
 
 # A knob set under the wrong name silently renders the same picture, which has
 # already cost two round trips. Any environment variable that matches a knob
 # case-insensitively but not exactly is a typo, and it is loud from here.
-_KNOBS = ["OUT", "HINT", "SCENES", "PICKER", "LAND", "NOTE", "OBJ", "PRIM0", "SHAPES", "MOVE", "ANIM", "SHOT", "EASE", "SHOTS", "PLAY", "TITLE", "TITLE_PLACE", "TITLE_BOTTOM",
+_KNOBS = ["OUT", "HINT", "SCENES", "PICKER", "LAND", "NOTE", "OBJ", "PRIM0", "SHAPES", "MOVE", "ANIM", "SHOT", "EASE", "SHOTS", "PLAY", "TITLE", "TITLE_PLACE", "TITLE_BOTTOM", "BOX",
           "SUN_AZ", "SUN_EL", "SUN_WARM", "SEL", "KEY", "POSTSAT", "AO", "MAT", "YAW",
           "PITCH", "DIST", "W", "H"]
 _upper = {k.upper(): k for k in _KNOBS}
@@ -716,7 +748,14 @@ gl.glBindVertexArray(0)
 
 # ---- post pass to the surface
 gl.glBindFramebuffer(GL_FRAMEBUFFER, 0)
-gl.glViewport(0, 0, W, H)
+if _box is None:
+    gl.glViewport(0, 0, W, H)
+else:
+    # Outside the box is not the film.
+    gl.glViewport(0, 0, W, H)
+    gl.glClearColor(C.c_float(0.02), C.c_float(0.02), C.c_float(0.03), C.c_float(1.0))
+    gl.glClear(GL_COLOR_BUFFER_BIT)
+    gl.glViewport(_box[0], H - _box[1] - _box[3], _box[2], _box[3])
 gl.glDisable(GL_DEPTH_TEST)
 gl.glUseProgram(post_prog)
 gl.glActiveTexture(GL_TEXTURE0)
@@ -732,7 +771,7 @@ uniform1f(post_prog, "u_ao", float(os.environ.get("AO", "0.8")) if scene_ok else
 uniform3f(post_prog, "u_cam", *eye)
 _sky_sun = np.array([float(x) for x in re.search(r"const SUN_DIR: \[f32; 3\] = \[([-\d., ]+)\]", _g).group(1).split(",")])
 uniform3f(post_prog, "u_sun", *(_sky_sun / np.linalg.norm(_sky_sun)))
-uniform2f(post_prog, "u_res", W, H)
+uniform2f(post_prog, "u_res", (W if _box is None else _box[2]), (H if _box is None else _box[3]))
 uniform1f(post_prog, "u_exposure", 1.0)
 uniform1f(post_prog, "u_punch", 1.0)
 uniform1f(post_prog, "u_sat", float(os.environ.get("SAT", "1.0")))
@@ -1274,6 +1313,8 @@ if os.environ.get("DIAG", "0") == "1":
 gl.glDisable(GL_DEPTH_TEST)
 gl.glEnable(GL_BLEND)
 gl.glBlendFunc(0x0302, 0x0303)  # SRC_ALPHA, ONE_MINUS_SRC_ALPHA
+# The chrome is drawn over the whole screen, not inside the box.
+gl.glViewport(0, 0, W, H)
 gl.glUseProgram(ui_prog)
 uniform2f(ui_prog, "u_res", Wf, Hf)
 uniform1f(ui_prog, "u_progress", 0.0)
