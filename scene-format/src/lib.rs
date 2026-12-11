@@ -126,6 +126,10 @@ pub struct SceneFile {
     pub shots: Vec<Shot>,
     /// The title, when the clip has one.
     pub title: Option<Title>,
+    /// The track he chose for the clip, as the URI the picker gave back.
+    /// None means the clip carries no track, which is what every scene saved
+    /// before music existed says.
+    pub music: Option<String>,
     /// True when the file says `scenestudio 1`, whose shape byte was packed
     /// differently. The caller converts; this module only reports it.
     pub old_packing: bool,
@@ -149,6 +153,7 @@ impl Default for SceneFile {
             lights: Vec::new(),
             shots: Vec::new(),
             title: None,
+            music: None,
             old_packing: false,
         }
     }
@@ -204,6 +209,12 @@ pub fn write(s: &SceneFile) -> String {
         // The text is the rest of the line, spaces and all.
         let clean: String = t.text.chars().filter(|c| *c != '\n' && *c != '\r').collect();
         text.push_str(&format!("title {} {}\n", t.place, clean));
+    }
+    if let Some(m) = &s.music {
+        // A URI, on its own line, so a build from before music existed skips
+        // it and a scene saved with a track still opens there without one.
+        let clean: String = m.chars().filter(|c| *c != '\n' && *c != '\r').collect();
+        text.push_str(&format!("music {}\n", clean));
     }
     for (i, k) in s.shots.iter().enumerate() {
         text.push_str(&format!(
@@ -352,6 +363,17 @@ pub fn parse(text: &str) -> Option<SceneFile> {
                 }
                 continue;
             }
+            "music" => {
+                // The rest of the line, spaces and all: a URI can contain
+                // them, and a mangled URI is a track that will not open.
+                let rest: Vec<&str> = words[1..].to_vec();
+                let uri = rest.join(" ");
+                let uri = uri.trim();
+                if !uri.is_empty() {
+                    scene.music = Some(uri.to_string());
+                }
+                continue;
+            }
             "title" => {
                 if words.len() >= 2 {
                     if let Ok(place) = words[1].parse::<u8>() {
@@ -474,6 +496,7 @@ mod tests {
             lights: Vec::new(),
             sun_warm: 0.6,
             title: Some(Title { text: "THE ONLY WAY OUT IS THROUGH".to_string(), place: 0 }),
+            music: Some("content://com.android.providers.media.documents/document/audio%3A42".to_string()),
             shots: vec![
                 Shot { yaw: 0.1, pitch: 0.2, distance: 6.5, target: [0.0, 0.5, 0.0], ease: 0 },
                 Shot { yaw: 0.9, pitch: 0.3, distance: 7.5, target: [1.0, 0.5, -1.0], ease: 2 },
@@ -588,6 +611,22 @@ mod tests {
     }
 
     // A title keeps its words, its spaces and its place.
+    #[test]
+    fn a_chosen_track_round_trips_and_old_scenes_have_none() {
+        let s = full();
+        let back = parse(&write(&s)).expect("parse");
+        assert_eq!(back.music, s.music);
+        // A URI keeps its escapes and its case: a mangled one opens nothing.
+        assert_eq!(
+            back.music.as_deref(),
+            Some("content://com.android.providers.media.documents/document/audio%3A42")
+        );
+        // A scene saved before music existed opens with no track rather than
+        // with an empty one.
+        let none = parse("scenestudio 2\n0.0 0.5 0.0 1.0 0.0 0.0 7 0.0 1.0\n").expect("parse");
+        assert_eq!(none.music, None);
+    }
+
     #[test]
     fn lights_round_trip_on_their_own_line() {
         let mut scene = SceneFile::default();
