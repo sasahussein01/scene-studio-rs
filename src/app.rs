@@ -4759,7 +4759,7 @@ pub fn run(app: AndroidApp) {
                         }
 
                         if std::env::var_os("SCENE_UI_PROBE").is_some() {
-                            log::info!("PROBE loop reached with {} buttons", buttons.len());
+                            eprintln!("PROBE loop reached with {} buttons", buttons.len());
                         }
                         for b in &buttons {
                             // With no track there is nothing for VOLUME or
@@ -4839,7 +4839,7 @@ pub fn run(app: AndroidApp) {
                                     || b.action == Action::Floor
                                 {
                                     if std::env::var_os("SCENE_UI_PROBE").is_some() {
-                                        log::info!("PROBE value column reached");
+                                        eprintln!("PROBE value column reached");
                                     }
                                     let value = match b.action {
                                         Action::Aspect => {
