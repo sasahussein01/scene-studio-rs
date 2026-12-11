@@ -280,23 +280,16 @@ impl SimpleRenderer {
         }
     }
 
-    /// The simple path has no image unit for models, so a textured model is
+    /// The simple path has no image units, so each part of an imported file is
     /// drawn with its vertex colour, which is what this path always did.
-    pub fn set_imported_textured(
-        &mut self,
-        slot: usize,
-        verts: &[f32],
-        idx: &[u16],
-        _tex: Option<(u32, u32, Vec<u8>)>,
-        _mat: Option<crate::glb::Material>,
-        _nrm: Option<(u32, u32, Vec<u8>)>,
-        _mr: Option<(u32, u32, Vec<u8>)>,
-    ) {
-        let mut nine = Vec::with_capacity(verts.len() / 14 * 9);
-        for v in verts.chunks(14) {
-            nine.extend_from_slice(&v[0..9]);
+    pub fn set_imported_parts(&mut self, slot: usize, parts: Vec<crate::gfx::PartInput>) {
+        if let Some(first) = parts.first() {
+            let mut nine = Vec::with_capacity(first.verts.len() / 14 * 9);
+            for v in first.verts.chunks(14) {
+                nine.extend_from_slice(&v[0..9]);
+            }
+            self.set_imported(slot, &nine, &first.idx);
         }
-        self.set_imported(slot, &nine, idx);
     }
 
     /// The mesh a primitive draws: a built-in shape, or the model in its slot.

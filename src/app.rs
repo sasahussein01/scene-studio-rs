@@ -1332,8 +1332,9 @@ fn models_dir(app: &AndroidApp) -> Option<std::path::PathBuf> {
 /// must never leave half an object in the scene.
 /// A model read from the files folder: its name, its vertices, its triangles,
 /// and the base-colour image when the file carried one.
-type LoadedModel = (
-    String,
+/// One primitive of an imported file: its vertices and triangles, and the
+/// maps and material the file gave it.
+type LoadedPart = (
     Vec<f32>,
     Vec<u16>,
     Option<(u32, u32, Vec<u8>)>,
@@ -1341,6 +1342,8 @@ type LoadedModel = (
     Option<(u32, u32, Vec<u8>)>,
     Option<(u32, u32, Vec<u8>)>,
 );
+
+type LoadedModel = (String, Vec<LoadedPart>);
 
 /// Tangents for a mesh that arrived without them, from the positions and the
 /// coordinates: the same accumulation a glTF reader does when TANGENT is
@@ -1451,40 +1454,37 @@ fn load_models(app: &AndroidApp) -> Vec<LoadedModel> {
         if name.to_ascii_lowercase().ends_with(".glb") {
             match std::panic::catch_unwind(|| crate::glb::parse(&bytes)) {
                 Ok(Ok(g)) => {
-                    let mut verts = Vec::with_capacity(g.verts.len() / 8 * 14);
-                    for v in g.verts.chunks(8) {
-                        verts.extend_from_slice(&v[0..6]);
-                        verts.extend_from_slice(&[1.0, 1.0, 1.0]);
-                        verts.extend_from_slice(&v[6..8]);
+                    let mut parts: Vec<LoadedPart> = Vec::with_capacity(g.parts.len());
+                    for part in &g.parts {
+                        let mut verts = Vec::with_capacity(part.verts.len() / 8 * 14);
+                        for v in part.verts.chunks(8) {
+                            verts.extend_from_slice(&v[0..6]);
+                            verts.extend_from_slice(&[1.0, 1.0, 1.0]);
+                            verts.extend_from_slice(&v[6..8]);
+                        }
+                        add_tangents(&mut verts, &part.idx);
+                        let tex = part
+                            .image
+                            .as_ref()
+                            .and_then(|(b, _m)| crate::glb::decode_png(b, true));
+                        let nrm = part
+                            .normal
+                            .as_ref()
+                            .and_then(|(b, _m)| crate::glb::decode_png(b, false));
+                        let mr = part
+                            .mr
+                            .as_ref()
+                            .and_then(|(b, _m)| crate::glb::decode_png(b, false));
+                        parts.push((verts, part.idx.clone(), tex, Some(part.material), nrm, mr));
                     }
-                    let tex = g
-                        .image
-                        .as_ref()
-                        .and_then(|(b, _m)| crate::glb::decode_png(b, true));
-                    let nrm = g
-                        .normal
-                        .as_ref()
-                        .and_then(|(b, _m)| crate::glb::decode_png(b, false));
-                    let mr = g.mr.as_ref().and_then(|(b, _m)| crate::glb::decode_png(b, false));
-                    match &tex {
-                        Some((w, h, px)) => trace::line(&format!(
-                            "model {}: {} triangles, {} vertices, image {}x{} ({} bytes)",
-                            name,
-                            g.tris(),
-                            g.verts_count(),
-                            w,
-                            h,
-                            px.len()
-                        )),
-                        None => trace::line(&format!(
-                            "model {}: {} triangles, {} vertices, no image",
-                            name,
-                            g.tris(),
-                            g.verts_count()
-                        )),
-                    }
-                    add_tangents(&mut verts, &g.idx);
-                    out.push((name, verts, g.idx, tex, Some(g.material), nrm, mr));
+                    trace::line(&format!(
+                        "model {}: {} parts, {} triangles, {} vertices",
+                        name,
+                        g.parts.len(),
+                        g.tris(),
+                        g.verts_count()
+                    ));
+                    out.push((name, parts));
                 }
                 Ok(Err(e)) => trace::line(&format!("model {}: {}", name, e)),
                 Err(_) => trace::line(&format!("model {}: the reader panicked, skipped", name)),
@@ -1502,7 +1502,7 @@ fn load_models(app: &AndroidApp) -> Vec<LoadedModel> {
                     m.tris(),
                     m.verts.len() / 6
                 ));
-                out.push((name, m.verts, m.idx, None, None, None, None));
+                out.push((name, vec![(m.verts, m.idx, None, None, None, None)]));
             }
             Ok(Err(e)) => trace::line(&format!("model {}: {}", name, e)),
             Err(_) => trace::line(&format!("model {}: the reader panicked, skipped", name)),
@@ -1771,19 +1771,10 @@ impl Backend {
         }
     }
 
-    fn set_imported_textured(
-        &mut self,
-        slot: usize,
-        verts: &[f32],
-        idx: &[u16],
-        tex: Option<(u32, u32, Vec<u8>)>,
-        mat: Option<crate::glb::Material>,
-        nrm: Option<(u32, u32, Vec<u8>)>,
-        mr: Option<(u32, u32, Vec<u8>)>,
-    ) {
+    fn set_imported_parts(&mut self, slot: usize, parts: Vec<crate::gfx::PartInput>) {
         match self {
-            Backend::Full(r) => r.set_imported_textured(slot, verts, idx, tex, mat, nrm, mr),
-            Backend::Simple(r) => r.set_imported_textured(slot, verts, idx, tex, mat, nrm, mr),
+            Backend::Full(r) => r.set_imported_parts(slot, parts),
+            Backend::Simple(r) => r.set_imported_parts(slot, parts),
         }
     }
 
@@ -3121,21 +3112,25 @@ pub fn run(app: AndroidApp) {
                     // object draws on whichever path is running.
                     if !models_uploaded {
                         if let Some(r) = renderer.as_mut() {
-                            for (slot, (name, verts, idx, tex, mat, nrm, mr)) in models.iter().enumerate() {
-                                if mat.is_some() || tex.is_some() {
-                                    r.set_imported_textured(
-                                        slot,
-                                        verts,
-                                        idx,
-                                        tex.clone(),
-                                        *mat,
-                                        nrm.clone(),
-                                        mr.clone(),
-                                    );
-                                } else {
-                                    r.set_imported(slot, verts, idx);
-                                }
-                                trace::line(&format!("model {}: in slot {}", name, slot));
+                            for (slot, (name, parts)) in models.iter().enumerate() {
+                                let inputs: Vec<crate::gfx::PartInput> = parts
+                                    .iter()
+                                    .map(|(verts, idx, tex, mat, nrm, mr)| crate::gfx::PartInput {
+                                        verts: verts.clone(),
+                                        idx: idx.clone(),
+                                        base: tex.clone(),
+                                        normal: nrm.clone(),
+                                        mr: mr.clone(),
+                                        mat: *mat,
+                                    })
+                                    .collect();
+                                r.set_imported_parts(slot, inputs);
+                                trace::line(&format!(
+                                    "model {}: {} parts in slot {}",
+                                    name,
+                                    parts.len(),
+                                    slot
+                                ));
                             }
                             models_uploaded = true;
                         }

@@ -538,6 +538,26 @@ void main() {
 }
 "#;
 
+/// One uploaded primitive: its mesh, the maps the file gave it, and what its
+/// material said. A built-in shape is a single part with no maps.
+pub struct PartGpu {
+    mesh: Mesh,
+    tex: Option<glow::Texture>,
+    nrm: Option<glow::Texture>,
+    mr: Option<glow::Texture>,
+    mat: Option<crate::glb::Material>,
+}
+
+/// What the app hands the renderer for one primitive of an imported file.
+pub struct PartInput {
+    pub verts: Vec<f32>,
+    pub idx: Vec<u16>,
+    pub base: Option<(u32, u32, Vec<u8>)>,
+    pub normal: Option<(u32, u32, Vec<u8>)>,
+    pub mr: Option<(u32, u32, Vec<u8>)>,
+    pub mat: Option<crate::glb::Material>,
+}
+
 pub struct Mesh {
     vao: glow::VertexArray,
     #[allow(dead_code)]
@@ -612,16 +632,9 @@ pub struct Renderer {
     /// Models read from files, by slot. A slot with no file behind it draws
     /// nothing, so a scene that lost its model shows an empty space rather
     /// than the wrong object.
-    imported: Vec<Option<Mesh>>,
-    /// The base-colour image behind each imported slot, when the file had one.
-    imported_tex: Vec<Option<glow::Texture>>,
-    /// What the imported file's material said about its surface. Absent for a
-    /// .obj, which keeps the preset material it always had.
-    imported_mat: Vec<Option<crate::glb::Material>>,
-    /// The normal map behind each imported slot, when the file had one.
-    imported_nrm: Vec<Option<glow::Texture>>,
-    /// The metallic-roughness map behind each imported slot.
-    imported_mr: Vec<Option<glow::Texture>>,
+    /// Every primitive of every imported file, by slot. A file can hold more
+    /// than one material, so a slot holds a list.
+    imported: Vec<Vec<PartGpu>>,
     ground: Mesh,
     empty_vao: glow::VertexArray,
     ui_vao: glow::VertexArray,
@@ -901,10 +914,6 @@ impl Renderer {
             meshes,
             library,
             imported: Vec::new(),
-            imported_tex: Vec::new(),
-            imported_mat: Vec::new(),
-            imported_nrm: Vec::new(),
-            imported_mr: Vec::new(),
             ground,
             empty_vao,
             ui_vao,
@@ -919,43 +928,55 @@ impl Renderer {
     /// Upload a model read from a file into a slot.
     pub fn set_imported(&mut self, slot: usize, verts: &[f32], idx: &[u16]) {
         let m = mesh(&self.gl, &shapes::widen(verts), idx);
-        while self.imported.len() <= slot {
-            self.imported.push(None);
-            self.imported_tex.push(None);
-            self.imported_mat.push(None);
-            self.imported_nrm.push(None);
-            self.imported_mr.push(None);
-        }
-        self.imported[slot] = Some(m);
-        self.imported_tex[slot] = None;
-        self.imported_mat[slot] = None;
-        self.imported_nrm[slot] = None;
-        self.imported_mr[slot] = None;
+        self.set_parts(
+            slot,
+            vec![PartInput {
+                verts: Vec::new(),
+                idx: Vec::new(),
+                base: None,
+                normal: None,
+                mr: None,
+                mat: None,
+            }],
+            Some(m),
+        );
     }
 
-    /// A model that arrived with its own image: eleven floats a vertex, the
-    /// coordinate last, and the pixels uploaded once for this slot.
-    pub fn set_imported_textured(
-        &mut self,
-        slot: usize,
-        verts: &[f32],
-        idx: &[u16],
-        tex: Option<(u32, u32, Vec<u8>)>,
-        mat: Option<crate::glb::Material>,
-        nrm: Option<(u32, u32, Vec<u8>)>,
-        mr: Option<(u32, u32, Vec<u8>)>,
-    ) {
-        let m = mesh_uv(&self.gl, verts, idx);
-        while self.imported.len() <= slot {
-            self.imported.push(None);
-            self.imported_tex.push(None);
-            self.imported_mat.push(None);
-            self.imported_nrm.push(None);
-            self.imported_mr.push(None);
+    /// Upload every primitive of an imported file into a slot, each with the
+    /// maps and the material it named.
+    pub fn set_imported_parts(&mut self, slot: usize, parts: Vec<PartInput>) {
+        self.set_parts(slot, parts, None);
+    }
+
+    fn set_parts(&mut self, slot: usize, parts: Vec<PartInput>, ready: Option<Mesh>) {
+        let mut list: Vec<PartGpu> = Vec::with_capacity(parts.len());
+        for (i, part) in parts.into_iter().enumerate() {
+            let mesh = match (&ready, i) {
+                (Some(m), 0) if part.verts.is_empty() => Mesh {
+                    vao: m.vao,
+                    vbo: m.vbo,
+                    ibo: m.ibo,
+                    count: m.count,
+                },
+                _ => mesh_uv(&self.gl, &part.verts, &part.idx),
+            };
+            list.push(PartGpu {
+                mesh,
+                tex: part.base.and_then(|t| self.upload_texture(t)),
+                nrm: part.normal.and_then(|t| self.upload_texture(t)),
+                mr: part.mr.and_then(|t| self.upload_texture(t)),
+                mat: part.mat,
+            });
         }
-        self.imported[slot] = Some(m);
-        self.imported_mat[slot] = mat;
-        self.imported_tex[slot] = tex.and_then(|(w, h, px)| unsafe {
+        while self.imported.len() <= slot {
+            self.imported.push(Vec::new());
+        }
+        self.imported[slot] = list;
+    }
+
+    /// One texture upload, used for every map a file can carry.
+    fn upload_texture(&self, (w, h, px): (u32, u32, Vec<u8>)) -> Option<glow::Texture> {
+        unsafe {
             let t = self.gl.create_texture().ok()?;
             self.gl.bind_texture(glow::TEXTURE_2D, Some(t));
             self.gl.tex_image_2d(
@@ -979,64 +1000,44 @@ impl Renderer {
                 .tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_WRAP_T, glow::REPEAT as i32);
             self.gl.bind_texture(glow::TEXTURE_2D, None);
             Some(t)
-        });
-        self.imported_mr[slot] = mr.and_then(|(w, h, px)| unsafe {
-            let t = self.gl.create_texture().ok()?;
-            self.gl.bind_texture(glow::TEXTURE_2D, Some(t));
-            self.gl.tex_image_2d(
-                glow::TEXTURE_2D,
-                0,
-                glow::RGBA as i32,
-                w as i32,
-                h as i32,
-                0,
-                glow::RGBA,
-                glow::UNSIGNED_BYTE,
-                glow::PixelUnpackData::Slice(Some(&px)),
-            );
-            self.gl
-                .tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_MIN_FILTER, glow::LINEAR as i32);
-            self.gl
-                .tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_MAG_FILTER, glow::LINEAR as i32);
-            self.gl
-                .tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_WRAP_S, glow::REPEAT as i32);
-            self.gl
-                .tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_WRAP_T, glow::REPEAT as i32);
-            self.gl.bind_texture(glow::TEXTURE_2D, None);
-            Some(t)
-        });
-        self.imported_nrm[slot] = nrm.and_then(|(w, h, px)| unsafe {
-            let t = self.gl.create_texture().ok()?;
-            self.gl.bind_texture(glow::TEXTURE_2D, Some(t));
-            self.gl.tex_image_2d(
-                glow::TEXTURE_2D,
-                0,
-                glow::RGBA as i32,
-                w as i32,
-                h as i32,
-                0,
-                glow::RGBA,
-                glow::UNSIGNED_BYTE,
-                glow::PixelUnpackData::Slice(Some(&px)),
-            );
-            self.gl
-                .tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_MIN_FILTER, glow::LINEAR as i32);
-            self.gl
-                .tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_MAG_FILTER, glow::LINEAR as i32);
-            self.gl
-                .tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_WRAP_S, glow::REPEAT as i32);
-            self.gl
-                .tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_WRAP_T, glow::REPEAT as i32);
-            self.gl.bind_texture(glow::TEXTURE_2D, None);
-            Some(t)
-        });
+        }
+    }
+
+    /// Every part a primitive draws: the list for an imported file, or the one
+    /// mesh of a built-in shape with no maps.
+    fn parts_for(
+        &self,
+        packed: u8,
+    ) -> Vec<(
+        &Mesh,
+        Option<glow::Texture>,
+        Option<glow::Texture>,
+        Option<glow::Texture>,
+        Option<crate::glb::Material>,
+    )> {
+        let shape = shapes::shape_of(packed);
+        if shape == shapes::SHAPE_IMPORTED {
+            self.imported
+                .get(shapes::slot_of(packed))
+                .map(|list| {
+                    list.iter()
+                        .map(|p| (&p.mesh, p.tex, p.nrm, p.mr, p.mat))
+                        .collect()
+                })
+                .unwrap_or_default()
+        } else {
+            match self.mesh_for(packed) {
+                Some(m) => vec![(m, None, None, None, None)],
+                None => Vec::new(),
+            }
+        }
     }
 
     /// The mesh a primitive draws: a built-in shape, or the model in its slot.
     fn mesh_for(&self, packed: u8) -> Option<&Mesh> {
         let shape = shapes::shape_of(packed);
         if shape == shapes::SHAPE_IMPORTED {
-            self.imported.get(shapes::slot_of(packed))?.as_ref()
+            None
         } else if shape == shapes::SHAPE_LIBRARY {
             self.library.get(shapes::slot_of(packed))
         } else {
@@ -1109,9 +1110,7 @@ impl Renderer {
                 );
                 gl.draw_elements(glow::TRIANGLES, self.ground.count, glow::UNSIGNED_SHORT, 0);
                 for (pos, _, packed, yaw, scale) in cubes {
-                    let Some(m) = self.mesh_for(*packed) else {
-                        continue;
-                    };
+                    for (m, _t, _n, _r, _mat) in self.parts_for(*packed) {
                     gl.bind_vertex_array(Some(m.vao));
                     let model = prim_model(*pos, *yaw, *scale);
                     gl.uniform_matrix_4_f32_slice(
@@ -1121,6 +1120,7 @@ impl Renderer {
                         &model.to_cols_array(),
                     );
                     gl.draw_elements(glow::TRIANGLES, m.count, glow::UNSIGNED_SHORT, 0);
+                    }
                 }
                 gl.bind_vertex_array(None);
                 gl.disable(glow::POLYGON_OFFSET_FILL);
@@ -1227,9 +1227,15 @@ impl Renderer {
                 0.0,
             );
             for (pos, color, packed, yaw, scale) in cubes {
-                let Some(m) = self.mesh_for(*packed) else {
-                    continue;
-                };
+                let mut parts = self.parts_for(*packed);
+                // Blended parts are drawn after the solid ones so a pane in
+                // front of an object is seen through, not painted over.
+                parts.sort_by(|a, b| {
+                    let ba = a.4.map(|m| m.alpha_mode == 2).unwrap_or(false);
+                    let bb = b.4.map(|m| m.alpha_mode == 2).unwrap_or(false);
+                    ba.cmp(&bb)
+                });
+                for (m, tex, nrm, mr_tex, mat) in parts {
                 // A little variation per object, from where it stands: two
                 // chairs of the same material never come out of the same
                 // factory, and an exactly repeated highlight is what makes a
@@ -1241,11 +1247,7 @@ impl Renderer {
                 let mut base_col = *color;
                 // A file that stated its own material is drawn from those
                 // numbers; every other object keeps the preset.
-                if let Some(mat) = self
-                    .imported_mat
-                    .get(shapes::slot_of(*packed))
-                    .and_then(|m| *m)
-                {
+                if let Some(mat) = mat {
                     rough = mat.roughness.clamp(0.03, 1.0);
                     metal = mat.metallic.clamp(0.0, 1.0);
                     base_col = Vec3::new(mat.base_color[0], mat.base_color[1], mat.base_color[2]);
@@ -1273,10 +1275,6 @@ impl Renderer {
                 );
                 // A model that brought an image draws it; every other object
                 // takes the vertex-colour branch, exactly as before.
-                let tex = self
-                    .imported_tex
-                    .get(shapes::slot_of(*packed))
-                    .and_then(|t| *t);
                 gl.uniform_1_f32(
                     gl.get_uniform_location(self.scene_prog, "u_has_tex").as_ref(),
                     if tex.is_some() { 1.0 } else { 0.0 },
@@ -1290,21 +1288,12 @@ impl Renderer {
                     gl.bind_texture(glow::TEXTURE_2D, Some(t));
                     gl.active_texture(glow::TEXTURE0);
                 }
-                let nrm = self
-                    .imported_nrm
-                    .get(shapes::slot_of(*packed))
-                    .and_then(|t| *t);
                 gl.uniform_1_f32(
                     gl.get_uniform_location(self.scene_prog, "u_has_normal").as_ref(),
                     if nrm.is_some() { 1.0 } else { 0.0 },
                 );
                 if let Some(t) = nrm {
-                    let scale = self
-                        .imported_mat
-                        .get(shapes::slot_of(*packed))
-                        .and_then(|m| *m)
-                        .map(|m| m.normal_scale)
-                        .unwrap_or(1.0);
+                    let scale = mat.map(|m| m.normal_scale).unwrap_or(1.0);
                     gl.uniform_1_i32(
                         gl.get_uniform_location(self.scene_prog, "u_normal").as_ref(),
                         4,
@@ -1317,10 +1306,6 @@ impl Renderer {
                     gl.bind_texture(glow::TEXTURE_2D, Some(t));
                     gl.active_texture(glow::TEXTURE0);
                 }
-                let mr_tex = self
-                    .imported_mr
-                    .get(shapes::slot_of(*packed))
-                    .and_then(|t| *t);
                 gl.uniform_1_f32(
                     gl.get_uniform_location(self.scene_prog, "u_has_mr").as_ref(),
                     if mr_tex.is_some() { 1.0 } else { 0.0 },
@@ -1334,12 +1319,15 @@ impl Renderer {
                     gl.bind_texture(glow::TEXTURE_2D, Some(t));
                     gl.active_texture(glow::TEXTURE0);
                 }
-                let (alpha_mode, alpha_cutoff) = self
-                    .imported_mat
-                    .get(shapes::slot_of(*packed))
-                    .and_then(|m| *m)
+                let (alpha_mode, alpha_cutoff) = mat
                     .map(|m| (m.alpha_mode as f32, m.alpha_cutoff))
                     .unwrap_or((0.0, 0.5));
+                let blended = alpha_mode > 1.5;
+                if blended {
+                    gl.enable(glow::BLEND);
+                    gl.blend_func(glow::SRC_ALPHA, glow::ONE_MINUS_SRC_ALPHA);
+                    gl.depth_mask(false);
+                }
                 gl.uniform_1_f32(
                     gl.get_uniform_location(self.scene_prog, "u_alpha_mode").as_ref(),
                     if tex.is_some() { alpha_mode } else { 0.0 },
@@ -1349,13 +1337,18 @@ impl Renderer {
                     alpha_cutoff,
                 );
                 gl.draw_elements(glow::TRIANGLES, m.count, glow::UNSIGNED_SHORT, 0);
+                if blended {
+                    gl.depth_mask(true);
+                    gl.disable(glow::BLEND);
+                }
+                }
             }
             // Selection: the same primitive again, larger and brighter, so the
             // chosen primitive reads as chosen with no new geometry.
             if let Some(i) = selected {
                 if let Some((pos, color, packed, yaw, scale)) = cubes.get(i) {
                     // A model whose file is gone has nothing to outline.
-                    if let Some(m) = self.mesh_for(*packed) {
+                    for (m, _t, _n, _r, _mat) in self.parts_for(*packed) {
                     gl.bind_vertex_array(Some(m.vao));
                     let model = prim_model(*pos, *yaw, *scale)
                         * Mat4::from_scale(Vec3::splat(1.34 / 1.2));
