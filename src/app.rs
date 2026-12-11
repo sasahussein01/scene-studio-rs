@@ -410,6 +410,8 @@ enum Action {
     Import,
     /// The scene that ships with the app.
     Demo,
+    /// The title: opens the phone's keyboard on a real text field.
+    Title,
     /// Opens and closes the control panel.
     Menu,
     /// Not a target: a bar or a divider behind the buttons.
@@ -1020,8 +1022,18 @@ fn build_buttons_landscape(width: f32, height: f32, open: bool, scene_scroll: f3
         (Action::Play, play_label),
         (Action::Aspect, "FRAME"),
         (Action::Length, "LENGTH"),
+        (Action::Title, "TITLE"),
     ];
     let file_rows = [(Action::Scenes, "SCENES"), (Action::Objects, "MODELS")];
+    // The scroll distance is computed from PANEL_ROWS, so a row that is not
+    // counted there can never be reached on screen. This is that count, taken
+    // from the lists themselves.
+    assert!(
+        scene_rows.len() + frame_rows.len() + file_rows.len() == PANEL_ROWS as usize,
+        "the sheet builds {} rows but the scroll is sized for {}",
+        scene_rows.len() + frame_rows.len() + file_rows.len(),
+        PANEL_ROWS as usize
+    );
 
     // The rows run at their own height and scroll inside the window. Only what
     // is wholly inside the window is built at all, so nothing outside it is
@@ -1399,8 +1411,15 @@ fn panel_view(w: f32, h: f32) -> (f32, f32) {
 }
 
 /// Everything the rows need: three headings, twelve rows, two hairlines.
+/// How many sections and rows the sheet builds. The builder checks its own
+/// lists against these, because the scroll distance is computed from them: when
+/// the row count was a stale 12, the rows added after it could not be scrolled
+/// to at all and simply never appeared.
+const PANEL_SECTIONS: f32 = 3.0;
+const PANEL_ROWS: f32 = 17.0;
+
 fn panel_content_h(w: f32, h: f32) -> f32 {
-    panel_sect_h(w, h) * 3.0 + (panel_row_h(w, h) + 3.0) * 12.0 + 6.0
+    panel_sect_h(w, h) * PANEL_SECTIONS + (panel_row_h(w, h) + 3.0) * PANEL_ROWS + 6.0
 }
 
 /// How far the rows can travel before the last one reaches the window's foot.
@@ -3814,6 +3833,21 @@ pub fn run(app: AndroidApp) {
                                                     scene.file.export_seconds
                                                 ));
                                             }
+                                            Action::Title => {
+                                                // The phone's own keyboard, on
+                                                // a real field: what he types
+                                                // lands in the scene as he
+                                                // types it, and DONE puts the
+                                                // keyboard away.
+                                                let current = scene
+                                                    .file
+                                                    .title
+                                                    .as_ref()
+                                                    .map(|t| t.text.clone())
+                                                    .unwrap_or_default();
+                                                crate::title_editor::open(&current);
+                                                trace::line("title field open");
+                                            }
                                             Action::Still => {
                                                 still_wanted = true;
                                                 trace::line("still requested");
@@ -4214,6 +4248,21 @@ pub fn run(app: AndroidApp) {
                                     .map(|p| p.pose_at(ease))
                                     .collect();
                                 play_cam = shot_camera(&scene.file.shots, t);
+                            }
+                        }
+                        // What he is typing, as he types it: the field is a
+                        // real EditText, so this is the phone's text, not a
+                        // copy kept in step by hand. None means the field is
+                        // shut and there is nothing to take.
+                        if let Some(typed) = crate::title_editor::read() {
+                            let place = scene.file.title.as_ref().map(|t| t.place).unwrap_or(0);
+                            if typed.trim().is_empty() {
+                                scene.file.title = None;
+                            } else {
+                                scene.file.title = Some(scene_format::Title {
+                                    text: typed,
+                                    place,
+                                });
                             }
                         }
                         r.set_markers(!playing_now);

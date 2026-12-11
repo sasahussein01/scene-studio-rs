@@ -36,7 +36,9 @@ fn main() {
     let h:f32 = args[2].parse().unwrap();
     let open = std::env::args().nth(6).map(|v| v == "1").unwrap_or(true);
     let _playing_env = std::env::var("PLAYING").is_ok();
-    let scene = Scene { file: SceneFile { sun_az:args[3].parse().unwrap(), sun_el:args[4].parse().unwrap(), sun_warm:args[5].parse().unwrap(), export_aspect:0, export_seconds:10, shots:Vec::new(), title:None, export_quality:0, backdrop:0, floor_grid:true }, menu_open:open, panel_scroll:0.0, playing:_playing_env };
+    // SCROLL moves the sheet, so a row below the fold can be looked at.
+    let scroll:f32 = std::env::var("SCROLL").ok().and_then(|v| v.parse().ok()).unwrap_or(0.0);
+    let scene = Scene { file: SceneFile { sun_az:args[3].parse().unwrap(), sun_el:args[4].parse().unwrap(), sun_warm:args[5].parse().unwrap(), export_aspect:0, export_seconds:10, shots:Vec::new(), title:None, export_quality:0, backdrop:0, floor_grid:true }, menu_open:open, panel_scroll:scroll, playing:_playing_env };
     let path_note = "GLES3";
     let export_state=ExportState::Idle;
     let note: Option<(Instant, String)> = None;
@@ -46,7 +48,7 @@ fn main() {
     // chrome at all, one stop key over the whole screen. The checks below
     // still run against the editing layout, which is what they are about.
     let playing = std::env::var("PLAYING").is_ok();
-    let buttons = if w > h * 1.15 { build_buttons_landscape(w,h,open,0.0,"MOVE","3 SHOTS","SMOOTH",if open {"STOP"} else {"PLAY"},playing) } else { build_buttons(w,h,open,0.0,"MOVE","3 SHOTS","SMOOTH",if open {"STOP"} else {"PLAY"},playing) };
+    let buttons = if w > h * 1.15 { build_buttons_landscape(w,h,open,scroll,"MOVE","3 SHOTS","SMOOTH",if open {"STOP"} else {"PLAY"},playing) } else { build_buttons(w,h,open,0.0,"MOVE","3 SHOTS","SMOOTH",if open {"STOP"} else {"PLAY"},playing) };
     let hit_buttons:Vec<_>=buttons.iter().filter(|b| b.action!=Action::None).collect();
     if w > h * 1.15 {
         // Shut: the bar, the three-dot key, the four rail keys, export. Every
