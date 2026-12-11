@@ -26,6 +26,14 @@ fn main() {
             }
             std::fs::write("/tmp/glb_verts.bin", bytemuck_ish(&widened)).unwrap();
             std::fs::write("/tmp/glb_idx.bin", bytemuck_ish_u16(&g.idx)).unwrap();
+            match &g.occlusion {
+                Some((bytes, mime)) => println!("occlusion {} {} bytes", mime, bytes.len()),
+                None => println!("occlusion none"),
+            }
+            match &g.emissive {
+                Some((bytes, mime)) => println!("emissive {} {} bytes", mime, bytes.len()),
+                None => println!("emissive none"),
+            }
             match &g.mr {
                 Some((bytes, mime)) => {
                     std::fs::write("/tmp/glb_mr.png", bytes).unwrap();
@@ -64,13 +72,17 @@ fn main() {
                 }
                 std::fs::write(format!("/tmp/glb_p{}_verts.bin", k), bytemuck_ish(&w)).unwrap();
                 std::fs::write(format!("/tmp/glb_p{}_idx.bin", k), bytemuck_ish_u16(&part.idx)).unwrap();
-                std::fs::write(format!("/tmp/glb_p{}_mat.txt", k), format!("{} {} {} {} {} {} {} {} {} {}",
+                std::fs::write(format!("/tmp/glb_p{}_mat.txt", k), format!("{} {} {} {} {} {} {} {} {} {} {} {} {}",
                     part.material.base_color[0], part.material.base_color[1],
                     part.material.base_color[2], part.material.base_color[3],
                     part.material.metallic, part.material.roughness, part.material.normal_scale,
                     part.material.alpha_mode, part.material.alpha_cutoff,
-                    if part.material.double_sided { 1 } else { 0 })).unwrap();
-                for (suffix, data) in [("image", &part.image), ("normal", &part.normal), ("mr", &part.mr)] {
+                    if part.material.double_sided { 1 } else { 0 },
+                    part.material.emissive[0], part.material.emissive[1],
+                    part.material.emissive[2])).unwrap();
+                for (suffix, data) in [("image", &part.image), ("normal", &part.normal),
+                                       ("mr", &part.mr), ("occl", &part.occlusion),
+                                       ("emis", &part.emissive)] {
                     let path = format!("/tmp/glb_p{}_{}.png", k, suffix);
                     match data {
                         Some((bytes, _mime)) => { std::fs::write(&path, bytes).unwrap(); }

@@ -1341,6 +1341,8 @@ type LoadedPart = (
     Option<crate::glb::Material>,
     Option<(u32, u32, Vec<u8>)>,
     Option<(u32, u32, Vec<u8>)>,
+    Option<(u32, u32, Vec<u8>)>,
+    Option<(u32, u32, Vec<u8>)>,
 );
 
 type LoadedModel = (String, Vec<LoadedPart>);
@@ -1475,7 +1477,24 @@ fn load_models(app: &AndroidApp) -> Vec<LoadedModel> {
                             .mr
                             .as_ref()
                             .and_then(|(b, _m)| crate::glb::decode_png(b, false));
-                        parts.push((verts, part.idx.clone(), tex, Some(part.material), nrm, mr));
+                        let occl = part
+                            .occlusion
+                            .as_ref()
+                            .and_then(|(b, _m)| crate::glb::decode_png(b, false));
+                        let emis = part
+                            .emissive
+                            .as_ref()
+                            .and_then(|(b, _m)| crate::glb::decode_png(b, true));
+                        parts.push((
+                            verts,
+                            part.idx.clone(),
+                            tex,
+                            Some(part.material),
+                            nrm,
+                            mr,
+                            occl,
+                            emis,
+                        ));
                     }
                     trace::line(&format!(
                         "model {}: {} parts, {} triangles, {} vertices",
@@ -1502,7 +1521,10 @@ fn load_models(app: &AndroidApp) -> Vec<LoadedModel> {
                     m.tris(),
                     m.verts.len() / 6
                 ));
-                out.push((name, vec![(m.verts, m.idx, None, None, None, None)]));
+                out.push((
+                    name,
+                    vec![(m.verts, m.idx, None, None, None, None, None, None)],
+                ));
             }
             Ok(Err(e)) => trace::line(&format!("model {}: {}", name, e)),
             Err(_) => trace::line(&format!("model {}: the reader panicked, skipped", name)),
@@ -3115,14 +3137,20 @@ pub fn run(app: AndroidApp) {
                             for (slot, (name, parts)) in models.iter().enumerate() {
                                 let inputs: Vec<crate::gfx::PartInput> = parts
                                     .iter()
-                                    .map(|(verts, idx, tex, mat, nrm, mr)| crate::gfx::PartInput {
-                                        verts: verts.clone(),
-                                        idx: idx.clone(),
-                                        base: tex.clone(),
-                                        normal: nrm.clone(),
-                                        mr: mr.clone(),
-                                        mat: *mat,
-                                    })
+                                    .map(
+                                        |(verts, idx, tex, mat, nrm, mr, occl, emis)| {
+                                            crate::gfx::PartInput {
+                                                verts: verts.clone(),
+                                                idx: idx.clone(),
+                                                base: tex.clone(),
+                                                normal: nrm.clone(),
+                                                mr: mr.clone(),
+                                                occlusion: occl.clone(),
+                                                emissive: emis.clone(),
+                                                mat: *mat,
+                                            }
+                                        },
+                                    )
                                     .collect();
                                 r.set_imported_parts(slot, inputs);
                                 trace::line(&format!(

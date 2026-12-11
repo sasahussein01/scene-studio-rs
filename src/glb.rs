@@ -22,6 +22,10 @@ pub struct Glb {
     pub normal: Option<(Vec<u8>, String)>,
     /// The metallic-roughness map: green is roughness, blue is metalness.
     pub mr: Option<(Vec<u8>, String)>,
+    /// Ambient occlusion, read from the red channel.
+    pub occlusion: Option<(Vec<u8>, String)>,
+    /// What the surface emits, when the material says it glows.
+    pub emissive: Option<(Vec<u8>, String)>,
     /// What the material says about how the surface behaves.
     pub material: Material,
     /// Every primitive of every mesh in the file, each with its own material.
@@ -36,6 +40,8 @@ pub struct Part {
     pub image: Option<(Vec<u8>, String)>,
     pub normal: Option<(Vec<u8>, String)>,
     pub mr: Option<(Vec<u8>, String)>,
+    pub occlusion: Option<(Vec<u8>, String)>,
+    pub emissive: Option<(Vec<u8>, String)>,
     pub material: Material,
 }
 
@@ -54,6 +60,8 @@ pub struct Material {
     pub alpha_mode: u8,
     pub alpha_cutoff: f32,
     pub double_sided: bool,
+    /// Emissive colour, multiplied by the emissive image when there is one.
+    pub emissive: [f32; 3],
 }
 
 impl Default for Material {
@@ -66,6 +74,7 @@ impl Default for Material {
             alpha_mode: 0,
             alpha_cutoff: 0.5,
             double_sided: false,
+            emissive: [0.0, 0.0, 0.0],
         }
     }
 }
@@ -438,6 +447,8 @@ pub fn parse(bytes: &[u8]) -> Result<Glb, String> {
         image: first.image,
         normal: first.normal,
         mr: first.mr,
+        occlusion: first.occlusion,
+        emissive: first.emissive,
         material: first.material,
         parts,
     })
@@ -575,6 +586,8 @@ fn read_prim(json: &Json, bin: &[u8], prim: &Json) -> Result<Part, String> {
     let mut image = None;
     let mut normal = None;
     let mut mr = None;
+    let mut occlusion = None;
+    let mut emissive = None;
     let mut material = Material::default();
     if let Some(mat) = prim
         .get("material")
@@ -606,6 +619,13 @@ fn read_prim(json: &Json, bin: &[u8], prim: &Json) -> Result<Part, String> {
             mat.get("pbrMetallicRoughness")
                 .and_then(|p| p.get("metallicRoughnessTexture")),
         )?;
+        occlusion = image_of(&json, bin, mat.get("occlusionTexture"))?;
+        emissive = image_of(&json, bin, mat.get("emissiveTexture"))?;
+        if let Some(e) = mat.get("emissiveFactor").and_then(|v| v.nums()) {
+            if e.len() == 3 {
+                material.emissive = [e[0] as f32, e[1] as f32, e[2] as f32];
+            }
+        }
         match mat.text_or("alphaMode").unwrap_or("OPAQUE") {
             "MASK" => material.alpha_mode = 1,
             "BLEND" => material.alpha_mode = 2,
@@ -638,6 +658,8 @@ fn read_prim(json: &Json, bin: &[u8], prim: &Json) -> Result<Part, String> {
         image,
         normal,
         mr,
+        occlusion,
+        emissive,
         material,
     })
 }

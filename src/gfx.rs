@@ -68,6 +68,12 @@ uniform float u_has_mr;
 // 0 opaque, 1 mask. A masked texel below the cutoff is thrown away.
 uniform float u_alpha_mode;
 uniform float u_alpha_cutoff;
+// Ambient occlusion in the red channel, and what the surface emits.
+uniform sampler2D u_occl;
+uniform float u_has_occl;
+uniform sampler2D u_emis;
+uniform float u_has_emis;
+uniform vec3 u_emissive;
 uniform vec3 u_cam;
 uniform vec3 u_base;
 uniform float u_rough;
@@ -145,6 +151,10 @@ void main() {
     if (u_alpha_mode > 0.5 && tex_a < u_alpha_cutoff) {
         discard;
     }
+    float ao = 1.0;
+    if (u_has_occl > 0.5) {
+        ao = texture(u_occl, v_uv).r;
+    }
     vec3 base = u_base * tex_rgb;
     float rough = u_rough;
     float metal = u_metal;
@@ -204,7 +214,7 @@ void main() {
     vec3 col = albedo * (key_col * ndl * vis + fill_col * ndf) * pool;
     // Just enough sky to keep the shadow side readable, not enough to flatten it.
     float up = n.y * 0.5 + 0.5;
-    col += albedo * mix(vec3(0.005, 0.007, 0.010), vec3(0.032, 0.042, 0.064), up) * pool;
+    col += albedo * mix(vec3(0.005, 0.007, 0.010), vec3(0.032, 0.042, 0.064), up) * pool * ao;
     vec3 f0 = mix(vec3(0.05), base, metal);
     // GGX instead of a Blinn-Phong power: one number, roughness, then controls
     // how wide a highlight is and how it falls off at the edge. The power term
@@ -265,7 +275,7 @@ void main() {
     // and turns pink. That is what made the room look like plastic.
     float refl_edge = mix(1.0, 0.12, smoothstep(0.15, 0.85, rough));
     float f_refl = mix(0.05 + 0.95 * fres * refl_edge, 0.52 + 0.48 * fres, metal);
-    col += env * mix(vec3(1.0), base * 1.85, metal) * f_refl * mix(1.0, 0.34, rough);
+    col += env * mix(vec3(1.0), base * 1.85, metal) * f_refl * mix(1.0, 0.34, rough) * ao;
     // Brushed metal: a vertical band of light across the surface. There is no
     // probe to reflect, so without this a metal preset is a silhouette.
     // A tall strip light, reflected: bright where the surface faces it and
@@ -289,6 +299,12 @@ void main() {
     // Far ground fades out rather than to a fog colour: the post pass draws
     // the backdrop through it, so the plane meets the sky with no seam and
     // no second colour to keep in sync.
+    // A surface that glows adds its own light, unlit and unoccluded.
+    if (u_has_emis > 0.5) {
+        col += u_emissive * texture(u_emis, v_uv).rgb;
+    } else {
+        col += u_emissive;
+    }
     frag = vec4(col, 1.0 - ground_fog);
 }
 "#;
@@ -545,6 +561,8 @@ pub struct PartGpu {
     tex: Option<glow::Texture>,
     nrm: Option<glow::Texture>,
     mr: Option<glow::Texture>,
+    occl: Option<glow::Texture>,
+    emis: Option<glow::Texture>,
     mat: Option<crate::glb::Material>,
 }
 
@@ -555,6 +573,8 @@ pub struct PartInput {
     pub base: Option<(u32, u32, Vec<u8>)>,
     pub normal: Option<(u32, u32, Vec<u8>)>,
     pub mr: Option<(u32, u32, Vec<u8>)>,
+    pub occlusion: Option<(u32, u32, Vec<u8>)>,
+    pub emissive: Option<(u32, u32, Vec<u8>)>,
     pub mat: Option<crate::glb::Material>,
 }
 
@@ -936,6 +956,8 @@ impl Renderer {
                 base: None,
                 normal: None,
                 mr: None,
+                occlusion: None,
+                emissive: None,
                 mat: None,
             }],
             Some(m),
@@ -965,6 +987,8 @@ impl Renderer {
                 tex: part.base.and_then(|t| self.upload_texture(t)),
                 nrm: part.normal.and_then(|t| self.upload_texture(t)),
                 mr: part.mr.and_then(|t| self.upload_texture(t)),
+                occl: part.occlusion.and_then(|t| self.upload_texture(t)),
+                emis: part.emissive.and_then(|t| self.upload_texture(t)),
                 mat: part.mat,
             });
         }
@@ -1013,6 +1037,8 @@ impl Renderer {
         Option<glow::Texture>,
         Option<glow::Texture>,
         Option<glow::Texture>,
+        Option<glow::Texture>,
+        Option<glow::Texture>,
         Option<crate::glb::Material>,
     )> {
         let shape = shapes::shape_of(packed);
@@ -1021,13 +1047,13 @@ impl Renderer {
                 .get(shapes::slot_of(packed))
                 .map(|list| {
                     list.iter()
-                        .map(|p| (&p.mesh, p.tex, p.nrm, p.mr, p.mat))
+                        .map(|p| (&p.mesh, p.tex, p.nrm, p.mr, p.occl, p.emis, p.mat))
                         .collect()
                 })
                 .unwrap_or_default()
         } else {
             match self.mesh_for(packed) {
-                Some(m) => vec![(m, None, None, None, None)],
+                Some(m) => vec![(m, None, None, None, None, None, None)],
                 None => Vec::new(),
             }
         }
@@ -1110,7 +1136,7 @@ impl Renderer {
                 );
                 gl.draw_elements(glow::TRIANGLES, self.ground.count, glow::UNSIGNED_SHORT, 0);
                 for (pos, _, packed, yaw, scale) in cubes {
-                    for (m, _t, _n, _r, _mat) in self.parts_for(*packed) {
+                    for (m, _t, _n, _r, _o, _e, _mat) in self.parts_for(*packed) {
                     gl.bind_vertex_array(Some(m.vao));
                     let model = prim_model(*pos, *yaw, *scale);
                     gl.uniform_matrix_4_f32_slice(
@@ -1231,11 +1257,11 @@ impl Renderer {
                 // Blended parts are drawn after the solid ones so a pane in
                 // front of an object is seen through, not painted over.
                 parts.sort_by(|a, b| {
-                    let ba = a.4.map(|m| m.alpha_mode == 2).unwrap_or(false);
-                    let bb = b.4.map(|m| m.alpha_mode == 2).unwrap_or(false);
+                    let ba = a.6.map(|m| m.alpha_mode == 2).unwrap_or(false);
+                    let bb = b.6.map(|m| m.alpha_mode == 2).unwrap_or(false);
                     ba.cmp(&bb)
                 });
-                for (m, tex, nrm, mr_tex, mat) in parts {
+                for (m, tex, nrm, mr_tex, occl, emis, mat) in parts {
                 // A little variation per object, from where it stands: two
                 // chairs of the same material never come out of the same
                 // factory, and an exactly repeated highlight is what makes a
@@ -1319,6 +1345,39 @@ impl Renderer {
                     gl.bind_texture(glow::TEXTURE_2D, Some(t));
                     gl.active_texture(glow::TEXTURE0);
                 }
+                gl.uniform_1_f32(
+                    gl.get_uniform_location(self.scene_prog, "u_has_occl").as_ref(),
+                    if occl.is_some() { 1.0 } else { 0.0 },
+                );
+                if let Some(t) = occl {
+                    gl.uniform_1_i32(
+                        gl.get_uniform_location(self.scene_prog, "u_occl").as_ref(),
+                        6,
+                    );
+                    gl.active_texture(glow::TEXTURE6);
+                    gl.bind_texture(glow::TEXTURE_2D, Some(t));
+                    gl.active_texture(glow::TEXTURE0);
+                }
+                let e_col = mat.map(|m| m.emissive).unwrap_or([0.0, 0.0, 0.0]);
+                gl.uniform_1_f32(
+                    gl.get_uniform_location(self.scene_prog, "u_has_emis").as_ref(),
+                    if emis.is_some() { 1.0 } else { 0.0 },
+                );
+                gl.uniform_3_f32(
+                    gl.get_uniform_location(self.scene_prog, "u_emissive").as_ref(),
+                    e_col[0],
+                    e_col[1],
+                    e_col[2],
+                );
+                if let Some(t) = emis {
+                    gl.uniform_1_i32(
+                        gl.get_uniform_location(self.scene_prog, "u_emis").as_ref(),
+                        7,
+                    );
+                    gl.active_texture(glow::TEXTURE7);
+                    gl.bind_texture(glow::TEXTURE_2D, Some(t));
+                    gl.active_texture(glow::TEXTURE0);
+                }
                 let (alpha_mode, alpha_cutoff) = mat
                     .map(|m| (m.alpha_mode as f32, m.alpha_cutoff))
                     .unwrap_or((0.0, 0.5));
@@ -1348,7 +1407,7 @@ impl Renderer {
             if let Some(i) = selected {
                 if let Some((pos, color, packed, yaw, scale)) = cubes.get(i) {
                     // A model whose file is gone has nothing to outline.
-                    for (m, _t, _n, _r, _mat) in self.parts_for(*packed) {
+                    for (m, _t, _n, _r, _o, _e, _mat) in self.parts_for(*packed) {
                     gl.bind_vertex_array(Some(m.vao));
                     let model = prim_model(*pos, *yaw, *scale)
                         * Mat4::from_scale(Vec3::splat(1.34 / 1.2));

@@ -98,6 +98,7 @@ U_METAL = _mat[4]                 # metallicFactor
 U_NORMAL_SCALE = _mat[6] if len(_mat) > 6 else 1.0   # normalTexture.scale
 U_ALPHA_MODE = int(_mat[7]) if len(_mat) > 7 else 0   # 0 opaque, 1 mask, 2 blend
 U_ALPHA_CUTOFF = _mat[8] if len(_mat) > 8 else 0.5
+U_EMISSIVE = np.array([_mat[10], _mat[11], _mat[12]]) if len(_mat) > 12 else np.zeros(3)
 U_KIND = 0.0
 U_WARM = 0.5
 U_SHADOW_ON = 0.0   # one object, nothing to cast onto it; the ground is not drawn
@@ -136,6 +137,19 @@ if PART is not None:
         MRH, MRW = mrmap.shape[:2]
     else:
         mrmap, MRH, MRW = None, 1, 1
+    _op = Path('/tmp/glb_p%s_occl.png' % PART)
+    _ep = Path('/tmp/glb_p%s_emis.png' % PART)
+    if _op.exists():
+        aomap = np.asarray(Image.open(_op).convert('RGB'), dtype=np.float64)[..., 0] / 255.0
+        AOH, AOW = aomap.shape
+    else:
+        aomap, AOH, AOW = None, 1, 1
+    if _ep.exists():
+        emmap = np.asarray(Image.open(_ep).convert('RGB'), dtype=np.float64) / 255.0
+        emmap = np.where(emmap <= 0.04045, emmap / 12.92, ((emmap + 0.055) / 1.055) ** 2.4)
+        EMH, EMW = emmap.shape[:2]
+    else:
+        emmap, EMH, EMW = None, 1, 1
     TH, TW = tex.shape[:2]
     ROW = False
 
@@ -365,7 +379,16 @@ albedo = base * (1.0 - metal)[:, None]
 c = albedo * (key_col * ndl[:, None] * vis + fill_col * ndf[:, None])
 # Diffuse irradiance comes from the same environment, not from a flat fill:
 # a white surface facing the sky picks up more than one facing the floor.
-c = c + albedo * env_at(n) * 0.42
+ao = np.ones(len(n))
+if aomap is not None:
+    au = tuv[covered][:, 0] % 1.0
+    av = tuv[covered][:, 1] % 1.0
+    ai2 = np.clip((au * AOW).astype(int), 0, AOW - 1)
+    aj2 = np.clip(((1.0 - av) * AOH).astype(int), 0, AOH - 1)
+    ao = aomap[aj2, ai2]
+# Occlusion darkens only the indirect light: the sky it sees and the sky it
+# reflects, never the key light that is already shadow-mapped.
+c = c + albedo * env_at(n) * 0.42 * ao[:, None]
 f0 = mix(np.full(3, 0.05), base, metal[:, None])
 h = norm(l + v)
 ndh = np.maximum((n * h).sum(1), 0.0)
@@ -401,10 +424,19 @@ f_refl = mix(0.05 + 0.95 * fres * refl_edge, 0.52 + 0.48 * fres, metal)
 # The reflection is the environment along the reflection vector, pulled
 # toward the normal as the surface gets rougher, which is what makes a rough
 # metal read as brushed and a smooth one as a mirror.
-c = c + env_at(Rr) * mix(np.ones(3), base * 1.85, metal[:, None]) * f_refl[:, None] * mix(1.0, 0.34, rough)[:, None]
+c = c + env_at(Rr) * mix(np.ones(3), base * 1.85, metal[:, None]) * f_refl[:, None] * mix(1.0, 0.34, rough)[:, None] * ao[:, None]
 rim = (1.0 - np.maximum((n * v).sum(1), 0.0)) ** 4
 rim_tint = np.clip(base @ np.array([0.2126, 0.7152, 0.0722]), 0, 1)
 c = c + RIM_COL * (rim * RIM_SCALE * (0.18 + 0.82 * rim_tint))[:, None]
+
+if emmap is not None:
+    eu = tuv[covered][:, 0] % 1.0
+    ev = tuv[covered][:, 1] % 1.0
+    ei = np.clip((eu * EMW).astype(int), 0, EMW - 1)
+    ej = np.clip(((1.0 - ev) * EMH).astype(int), 0, EMH - 1)
+    c = c + U_EMISSIVE * emmap[ej, ei]
+else:
+    c = c + U_EMISSIVE
 
 # ---- to display: linear to sRGB, the same curve the post pass ends with ---
 def srgb(x):

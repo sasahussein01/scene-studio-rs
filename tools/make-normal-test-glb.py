@@ -55,6 +55,23 @@ mr[_stud] = (0, 30, 255)
 mr[::64, :] = (0, 200, 0)
 mr[:, ::64] = (0, 200, 0)
 
+# Ambient occlusion: open stone reads white, the crevice around each stud is
+# dark. Only the red channel is read.
+ao = np.full((W, W, 3), 255, np.uint8)
+_edge = np.clip((np.sqrt(r2) - 0.72) / 0.28, 0.0, 1.0)
+_v = (255 * (0.25 + 0.75 * _edge)).astype(np.uint8)
+ao[..., 0] = _v
+ao[..., 1] = _v
+ao[..., 2] = _v
+_grid = ((xx % 64) < 4) | ((yy % 64) < 4)
+ao[_grid] = (60, 60, 60)
+
+# Emissive: a thin ring around every stud, so a glowing detail has to be added
+# on top of the lighting rather than lit by it.
+emis = np.zeros((W, W, 3), np.uint8)
+_ring = (np.abs(np.sqrt(r2) - 1.0) < 0.06)
+emis[_ring] = (255, 140, 40)
+
 def png_bytes(arr):
     b = io.BytesIO()
     Image.fromarray(arr).save(b, format='PNG')
@@ -62,6 +79,8 @@ def png_bytes(arr):
 
 base_png, norm_png = png_bytes(base), png_bytes(normal)
 mr_png = png_bytes(mr)
+ao_png = png_bytes(ao)
+emis_png = png_bytes(emis)
 
 bin_parts, views, accessors = [], [], []
 def add_view(data, target=None):
@@ -92,6 +111,8 @@ a_idx = add_accessor(np.array(idx, np.uint16), 5123, 'SCALAR')
 i_base = add_view(base_png)
 i_norm = add_view(norm_png)
 i_mr = add_view(mr_png)
+i_ao = add_view(ao_png)
+i_emis = add_view(emis_png)
 
 gltf = {
     'asset': {'version': '2.0', 'generator': 'scene-studio normal-map test'},
@@ -110,13 +131,19 @@ gltf = {
             'metallicRoughnessTexture': {'index': 2},
         },
         'normalTexture': {'index': 1, 'scale': 1.0},
+        'occlusionTexture': {'index': 3},
+        'emissiveTexture': {'index': 4},
+        'emissiveFactor': [1.0, 0.55, 0.16],
     }],
     'textures': [{'source': 0, 'sampler': 0}, {'source': 1, 'sampler': 0},
-                 {'source': 2, 'sampler': 0}],
+                 {'source': 2, 'sampler': 0}, {'source': 3, 'sampler': 0},
+                 {'source': 4, 'sampler': 0}],
     'samplers': [{'magFilter': 9729, 'minFilter': 9987, 'wrapS': 10497, 'wrapT': 10497}],
     'images': [{'bufferView': i_base, 'mimeType': 'image/png'},
                {'bufferView': i_norm, 'mimeType': 'image/png'},
-               {'bufferView': i_mr, 'mimeType': 'image/png'}],
+               {'bufferView': i_mr, 'mimeType': 'image/png'},
+               {'bufferView': i_ao, 'mimeType': 'image/png'},
+               {'bufferView': i_emis, 'mimeType': 'image/png'}],
     'buffers': [{'byteLength': 0}],
     'accessors': accessors,
     'bufferViews': views,
