@@ -4759,8 +4759,19 @@ pub fn run(app: AndroidApp) {
                         }
 
                         for b in &buttons {
+                            // With no track there is nothing for VOLUME or
+                            // SOUND to do, so the whole row goes grey rather
+                            // than sitting there looking live. Its value
+                            // column says NO TRACK as well.
+                            let dead = scene.file.music.is_none()
+                                && (b.action == Action::Volume || b.action == Action::Mute);
+                            let tint = if dead {
+                                [b.tint[0] * 0.55, b.tint[1] * 0.55, b.tint[2] * 0.60, b.tint[3] * 0.45]
+                            } else {
+                                b.tint
+                            };
                             if b.bg >= 0.0 {
-                                push_quad(&mut verts, b, b.bg, b.tint, 0.0);
+                                push_quad(&mut verts, b, b.bg, tint, 0.0);
                             }
                             if b.icon[3] <= 0.0 && b.label.is_empty() {
                                 continue;
@@ -4788,6 +4799,11 @@ pub fn run(app: AndroidApp) {
                                 // the right, both inside the row's padding.
                                 let pad = (b.w * 0.045).clamp(8.0, 22.0);
                                 let ly = b.y + (b.h - cap) * 0.5 - cap * 0.14;
+                                let row_ink = if dead {
+                                    [0.58, 0.60, 0.65, 0.55]
+                                } else {
+                                    [0.94, 0.95, 0.98, 0.97]
+                                };
                                 if b.mid {
                                     let lw = crate::font::width(b.label, lpx);
                                     push_text(
@@ -4796,7 +4812,7 @@ pub fn run(app: AndroidApp) {
                                         b.x + (b.w - lw) * 0.5,
                                         ly,
                                         lpx,
-                                        [0.97, 0.98, 1.0, 0.99],
+                                        if dead { row_ink } else { [0.97, 0.98, 1.0, 0.99] },
                                     );
                                 } else {
                                     push_text(
@@ -4805,7 +4821,7 @@ pub fn run(app: AndroidApp) {
                                         b.x + pad,
                                         ly,
                                         lpx,
-                                        [0.94, 0.95, 0.98, 0.97],
+                                        row_ink,
                                     );
                                 }
                                 if b.action == Action::Aspect
@@ -4878,7 +4894,11 @@ pub fn run(app: AndroidApp) {
                                         b.x + b.w - pad - vw,
                                         ly,
                                         lpx,
-                                        [1.0, 0.86, 0.55, 0.98],
+                                        if dead {
+                                            [0.62, 0.60, 0.52, 0.55]
+                                        } else {
+                                            [1.0, 0.86, 0.55, 0.98]
+                                        },
                                     );
                                 }
                                 continue;
