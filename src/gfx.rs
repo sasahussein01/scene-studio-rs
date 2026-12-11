@@ -684,6 +684,9 @@ pub struct Renderer {
     /// its grid or is a clean shadow catcher.
     look_backdrop: u8,
     look_floor: bool,
+    /// Draw the end-pose markers. On for the editor, off for the export: they
+    /// are an aid to placing a move, not part of the film.
+    markers: bool,
     /// Set when a frame has panicked and the scene is being retried with the
     /// parts a mobile driver is most likely to trip over switched off.
     safe: bool,
@@ -991,6 +994,7 @@ impl Renderer {
             safe: false,
             look_backdrop: 0,
             look_floor: true,
+            markers: true,
             width,
             height,
         })
@@ -1149,6 +1153,11 @@ impl Renderer {
     /// shadow map, and an empty contact-shadow table. Used when a frame has
     /// panicked and the frame is being retried rather than given up on.
     /// Which set this is: backdrop tone and floor style.
+    /// The end-pose markers on or off. The export draws with them off.
+    pub fn set_markers(&mut self, on: bool) {
+        self.markers = on;
+    }
+
     pub fn set_look(&mut self, backdrop: u8, floor: bool) {
         self.look_backdrop = backdrop;
         self.look_floor = floor;
@@ -1527,6 +1536,65 @@ impl Renderer {
                         0.5,
                     );
                     gl.draw_elements(glow::TRIANGLES, m.count, glow::UNSIGNED_SHORT, 0);
+                    }
+                }
+            }
+            // An object that moves says so without being selected: a flat
+            // bright tile on the floor where it ends up. A tile rather than a
+            // ghost of the object, so it cannot be mistaken for a second real
+            // one, it casts no shadow, and it never reaches the export because
+            // the export draws with markers off.
+            if self.markers {
+                for _prim in cubes {
+                    if let Some(a) = _prim.anim {
+                        for (m, _t, _n, _r, _o, _e, _mat) in self.parts_for(crate::shapes::pack(
+                            crate::shapes::SHAPE_CUBE,
+                            0,
+                        )) {
+                            gl.bind_vertex_array(Some(m.vao));
+                            let model = Mat4::from_translation(Vec3::new(a.to.x, 0.03, a.to.z))
+                                * Mat4::from_scale(Vec3::new(
+                                    0.62 * _prim.scale,
+                                    0.02,
+                                    0.62 * _prim.scale,
+                                ));
+                            gl.uniform_matrix_4_f32_slice(
+                                gl.get_uniform_location(self.scene_prog, "u_model").as_ref(),
+                                false,
+                                &model.to_cols_array(),
+                            );
+                            gl.uniform_3_f32(
+                                gl.get_uniform_location(self.scene_prog, "u_base").as_ref(),
+                                0.20,
+                                0.62,
+                                0.86,
+                            );
+                            gl.uniform_1_f32(
+                                gl.get_uniform_location(self.scene_prog, "u_rough").as_ref(),
+                                0.55,
+                            );
+                            gl.uniform_1_f32(
+                                gl.get_uniform_location(self.scene_prog, "u_metal").as_ref(),
+                                0.0,
+                            );
+                            gl.uniform_1_f32(
+                                gl.get_uniform_location(self.scene_prog, "u_kind").as_ref(),
+                                0.0,
+                            );
+                            for u in ["u_has_tex", "u_has_normal", "u_has_occl", "u_has_emis"] {
+                                gl.uniform_1_f32(
+                                    gl.get_uniform_location(self.scene_prog, u).as_ref(),
+                                    0.0,
+                                );
+                            }
+                            gl.uniform_3_f32(
+                                gl.get_uniform_location(self.scene_prog, "u_emissive").as_ref(),
+                                0.30,
+                                0.95,
+                                1.20,
+                            );
+                            gl.draw_elements(glow::TRIANGLES, m.count, glow::UNSIGNED_SHORT, 0);
+                        }
                     }
                 }
             }

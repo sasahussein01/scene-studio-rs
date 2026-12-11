@@ -2082,6 +2082,15 @@ impl Backend {
         }
     }
 
+    fn set_markers(&mut self, on: bool) {
+        match self {
+            Backend::Full(r) => r.set_markers(on),
+            // The plain-GLES2 path draws no markers, which is correct for the
+            // export and harmless for the editor.
+            Backend::Simple(_) => {}
+        }
+    }
+
     fn set_look(&mut self, backdrop: u8, floor: bool) {
         match self {
             Backend::Full(r) => r.set_look(backdrop, floor),
@@ -3579,6 +3588,7 @@ pub fn run(app: AndroidApp) {
                         // a move and a shot never disagree about time.
                         let posed: Vec<crate::gfx::Prim> =
                             scene.cubes.iter().map(|p| p.pose_at(ease)).collect();
+                        r.set_markers(false);
                         r.set_look(scene.file.backdrop, scene.file.floor_grid);
                         r.draw(
                             &cam,
@@ -3859,6 +3869,7 @@ pub fn run(app: AndroidApp) {
                         let (dw, dh) = r.dims();
                         r.set_look(scene.file.backdrop, scene.file.floor_grid);
                         if !DIAGNOSTIC {
+                        r.set_markers(true);
                         r.draw(
                             &camera,
                             &scene.cubes,

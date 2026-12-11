@@ -570,7 +570,7 @@ vp = proj @ view
 # A knob set under the wrong name silently renders the same picture, which has
 # already cost two round trips. Any environment variable that matches a knob
 # case-insensitively but not exactly is a typo, and it is loud from here.
-_KNOBS = ["OUT", "HINT", "SCENES", "PICKER", "LAND", "NOTE", "OBJ", "PRIM0", "SHAPES", "MOVE",
+_KNOBS = ["OUT", "HINT", "SCENES", "PICKER", "LAND", "NOTE", "OBJ", "PRIM0", "SHAPES", "MOVE", "ANIM",
           "SUN_AZ", "SUN_EL", "SUN_WARM", "SEL", "KEY", "POSTSAT", "AO", "MAT", "YAW",
           "PITCH", "DIST", "W", "H"]
 _upper = {k.upper(): k for k in _KNOBS}
@@ -670,6 +670,28 @@ for pos, colour, shape, (rough, metal), _yaw, _sc in prims:
     uniform1f(scene_prog, "u_rough", rough)
     uniform1f(scene_prog, "u_metal", metal)
     gl.glDrawElements(GL_TRIANGLES, meshes[shape][2], GL_UNSIGNED_SHORT, None)
+
+# The end-pose marker the app draws for an object that moves: a flat bright
+# tile on the floor where it ends up, no shadow, never in the export.
+# ANIM="<index>:<dx>:<dz>" marks that object; unset draws none.
+_anim = os.environ.get("ANIM", "")
+if _anim:
+    _i, _dx, _dz = _anim.split(":")
+    _i = int(_i)
+    if 0 <= _i < len(prims):
+        _pos, _col, _sh, _mat, _yaw, _sc = prims[_i]
+        _to = (_pos[0] + float(_dx), _pos[1], _pos[2] + float(_dz))
+        gl.glBindVertexArray(meshes[0][0])
+        _ms = np.diag([0.62 * _sc, 0.02, 0.62 * _sc, 1.0])
+        uniform_matrix(scene_prog, "u_model",
+                       mat_translate(_to[0], 0.03, _to[2]) @ _ms)
+        uniform3f(scene_prog, "u_base", 0.20, 0.62, 0.86)
+        uniform1f(scene_prog, "u_rough", 0.55)
+        uniform1f(scene_prog, "u_metal", 0.0)
+        for _u in ("u_has_tex", "u_has_normal", "u_has_occl", "u_has_emis"):
+            uniform1f(scene_prog, _u, 0.0)
+        uniform3f(scene_prog, "u_emissive", 0.30, 0.95, 1.20)
+        gl.glDrawElements(GL_TRIANGLES, meshes[0][2], GL_UNSIGNED_SHORT, None)
 gl.glBindVertexArray(0)
 
 # ---- post pass to the surface
