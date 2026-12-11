@@ -828,7 +828,7 @@ fn push_row(out: &mut Vec<Button>, x: f32, y: f32, w: f32, h: f32, action: Actio
     });
 }
 
-fn build_buttons_landscape(width: f32, height: f32, open: bool, scene_scroll: f32, move_label: &'static str, shot_label: &'static str, ease_label: &'static str, play_label: &'static str) -> Vec<Button> {
+fn build_buttons_landscape(width: f32, height: f32, open: bool, scene_scroll: f32, move_label: &'static str, _shot_label: &'static str, ease_label: &'static str, play_label: &'static str) -> Vec<Button> {
     let pad = (width * 0.014).clamp(16.0, 34.0);
     let rail = rail_width(width);
     let gap = 10.0;
@@ -962,8 +962,11 @@ fn build_buttons_landscape(width: f32, height: f32, open: bool, scene_scroll: f3
     ];
     let frame_rows = [
         (Action::KeyA, "CAMERA A"),
-        (Action::KeyB, "CAMERA B"),
+        (Action::KeyB, "ADD SHOT"),
         (Action::Move, move_label),
+        (Action::ShotDel, "DEL SHOT"),
+        (Action::EaseNext, ease_label),
+        (Action::Play, play_label),
         (Action::Aspect, "FRAME"),
         (Action::Length, "LENGTH"),
     ];
@@ -1129,6 +1132,46 @@ fn push_text(verts: &mut Vec<f32>, text: &str, x: f32, y: f32, px: f32, color: [
 /// The credit card for the bundled models: two small lines in the bottom-left
 /// corner over a scrim sized to the text. Drawn on the screen and into an
 /// exported frame, so a video carries the attribution the licence asks for.
+/// The title, burned into the frame: big enough to read at a glance on a
+/// phone, centred, and never off the edge. A place is one of three, not a free
+/// drag, so it cannot end up half out of frame. 0 bottom, 1 middle, 2 top.
+fn title_card(w: f32, h: f32, text: &str, place: u8, bottom: f32) -> Vec<f32> {
+    let mut out = Vec::new();
+    let text = text.trim();
+    if text.is_empty() {
+        return out;
+    }
+    // Sized from the frame height, so the same scene reads the same in every
+    // export shape, then shrunk until it fits with a margin.
+    let mut px = (h / 26.0).clamp(8.0, 64.0);
+    let max_w = w * 0.86;
+    let mut widest = crate::font::width(text, px);
+    if widest > max_w {
+        px = (px * max_w / widest).max(4.0);
+        widest = crate::font::width(text, px);
+    }
+    let line_h = 7.4 * px;
+    let pad = px * 0.8;
+    let x0 = (w - widest) * 0.5;
+    let y0 = match place {
+        1 => (h - line_h) * 0.5,
+        2 => (h * 0.10).max(pad),
+        _ => h * bottom - line_h,
+    };
+    // A soft plate behind the words, so a light wall does not swallow them.
+    push_rect(
+        &mut out,
+        x0 - pad,
+        y0 - pad * 0.45,
+        widest + pad * 2.0,
+        line_h + pad * 0.9,
+        pad * 0.5,
+        [0.02, 0.03, 0.05, 0.42],
+    );
+    push_text(&mut out, text, x0, y0, px, [0.99, 0.99, 1.0, 0.98]);
+    out
+}
+
 fn credits_card(_w: f32, h: f32) -> Vec<f32> {
     let mut out = Vec::new();
     let px = (h / 200.0).clamp(1.9, 3.4);
@@ -3772,6 +3815,18 @@ pub fn run(app: AndroidApp) {
                                 0.0,
                             );
                         }
+                        // The title is part of the film, so it is burned into
+                        // every exported frame, not drawn over the editor.
+                        if let Some(t) = &scene.file.title {
+                            let card = title_card(
+                                job.width as f32,
+                                job.height as f32,
+                                &t.text,
+                                t.place,
+                                0.87,
+                            );
+                            r.draw_ui(&card, 0.0);
+                        }
                         e.presentation_time(job.surface, job.presentation_time_ns());
                         if let Err(code) = e.swap(job.surface) {
                             egl_swap_error = code;
@@ -4958,6 +5013,17 @@ pub fn run(app: AndroidApp) {
                                     [0.88, 0.92, 1.0, 0.94],
                                 );
                                 y += px * 9.0;
+                            }
+                        }
+                        // The title is burned in, so he sees it here too, but
+                        // not over a running preview: that frame is the film.
+                        if !scene.playing {
+                            if let Some(t) = &scene.file.title {
+                                // The editor's bottom is above the keys: the
+                                // film has no keys, but this frame does.
+                                let card =
+                                    title_card(dw as f32, dh as f32, &t.text, t.place, 0.60);
+                                r.draw_ui(&card, 0.0);
                             }
                         }
                         r.draw_ui(&verts, progress);

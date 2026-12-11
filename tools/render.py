@@ -570,7 +570,7 @@ vp = proj @ view
 # A knob set under the wrong name silently renders the same picture, which has
 # already cost two round trips. Any environment variable that matches a knob
 # case-insensitively but not exactly is a typo, and it is loud from here.
-_KNOBS = ["OUT", "HINT", "SCENES", "PICKER", "LAND", "NOTE", "OBJ", "PRIM0", "SHAPES", "MOVE", "ANIM", "SHOT", "EASE", "SHOTS", "PLAY",
+_KNOBS = ["OUT", "HINT", "SCENES", "PICKER", "LAND", "NOTE", "OBJ", "PRIM0", "SHAPES", "MOVE", "ANIM", "SHOT", "EASE", "SHOTS", "PLAY", "TITLE", "TITLE_PLACE", "TITLE_BOTTOM",
           "SUN_AZ", "SUN_EL", "SUN_WARM", "SEL", "KEY", "POSTSAT", "AO", "MAT", "YAW",
           "PITCH", "DIST", "W", "H"]
 _upper = {k.upper(): k for k in _KNOBS}
@@ -944,6 +944,26 @@ gl.glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE)
 
 verts = []
 Wf, Hf = float(W), float(H)
+
+# The title, burned in as the app does it: big, centred, on a soft plate, at
+# one of three places. TITLE="text" and TITLE_PLACE=0|1|2 drive it.
+_title_text = os.environ.get("TITLE", "")
+if _title_text:
+    _tplace = int(os.environ.get("TITLE_PLACE", "0"))
+    _tpx = min(max(Hf / 26.0, 8.0), 64.0)
+    _tw = text_width(_title_text, _tpx)
+    if _tw > Wf * 0.86:
+        _tpx = max(_tpx * Wf * 0.86 / _tw, 4.0)
+        _tw = text_width(_title_text, _tpx)
+    _lh = 7.4 * _tpx
+    _pad = _tpx * 0.8
+    _tx = (Wf - _tw) * 0.5
+    _bottom = float(os.environ.get("TITLE_BOTTOM", "0.60"))
+    _ty = (Hf - _lh) * 0.5 if _tplace == 1 else (
+        max(Hf * 0.10, _pad) if _tplace == 2 else Hf * _bottom - _lh)
+    push_rect(verts, _tx - _pad, _ty - _pad * 0.45, _tw + _pad * 2.0,
+              _lh + _pad * 0.9, _pad * 0.5, [0.02, 0.03, 0.05, 0.42])
+    push_text(verts, _title_text, _tx, _ty, _tpx, [0.99, 0.99, 1.0, 0.98])
 
 if os.environ.get("LAND", "0") != "1":
     bar_h = max(Hf * 0.075, 72.0)

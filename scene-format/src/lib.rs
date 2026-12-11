@@ -80,6 +80,15 @@ impl Shot {
     }
 }
 
+/// Text burned into the film: what it says and where it sits. A small set of
+/// places rather than free dragging, so it cannot end up half off the frame.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Title {
+    pub text: String,
+    /// 0 bottom, 1 middle, 2 top. Always centred across the frame.
+    pub place: u8,
+}
+
 /// The whole saved scene.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SceneFile {
@@ -95,6 +104,8 @@ pub struct SceneFile {
     /// The shots the clip flies through, in order. Two or more make a move;
     /// one or none leaves the camera doing its slow turn.
     pub shots: Vec<Shot>,
+    /// The title, when the clip has one.
+    pub title: Option<Title>,
     /// True when the file says `scenestudio 1`, whose shape byte was packed
     /// differently. The caller converts; this module only reports it.
     pub old_packing: bool,
@@ -116,6 +127,7 @@ impl Default for SceneFile {
             sun_el: 0.67,
             sun_warm: 0.35,
             shots: Vec::new(),
+            title: None,
             old_packing: false,
         }
     }
@@ -161,6 +173,11 @@ pub fn write(s: &SceneFile) -> String {
         "sun {:.4} {:.4} {:.4}\n",
         s.sun_az, s.sun_el, s.sun_warm
     ));
+    if let Some(t) = &s.title {
+        // The text is the rest of the line, spaces and all.
+        let clean: String = t.text.chars().filter(|c| *c != '\n' && *c != '\r').collect();
+        text.push_str(&format!("title {} {}\n", t.place, clean));
+    }
     for (i, k) in s.shots.iter().enumerate() {
         text.push_str(&format!(
             "shot {} {:.4} {:.4} {:.4} {:.4} {:.4} {:.4} {}\n",
@@ -295,6 +312,20 @@ pub fn parse(text: &str) -> Option<SceneFile> {
                 }
                 continue;
             }
+            "title" => {
+                if words.len() >= 2 {
+                    if let Ok(place) = words[1].parse::<u8>() {
+                        let text = words[2..].join(" ");
+                        if !text.trim().is_empty() {
+                            scene.title = Some(Title {
+                                text: text.trim().to_string(),
+                                place: place.min(2),
+                            });
+                        }
+                    }
+                }
+                continue;
+            }
             "shot" => {
                 if words.len() >= 2 {
                     if let Ok(i) = words[1].parse::<usize>() {
@@ -401,6 +432,7 @@ mod tests {
             sun_az: -0.4,
             sun_el: 0.9,
             sun_warm: 0.6,
+            title: Some(Title { text: "THE ONLY WAY OUT IS THROUGH".to_string(), place: 0 }),
             shots: vec![
                 Shot { yaw: 0.1, pitch: 0.2, distance: 6.5, target: [0.0, 0.5, 0.0], ease: 0 },
                 Shot { yaw: 0.9, pitch: 0.3, distance: 7.5, target: [1.0, 0.5, -1.0], ease: 2 },
@@ -512,6 +544,21 @@ mod tests {
         assert!(text.contains("key a "));
         let back = parse(&text).expect("re-read");
         assert_eq!(back.shots, s.shots);
+    }
+
+    // A title keeps its words, its spaces and its place.
+    #[test]
+    fn a_title_round_trips_with_its_words() {
+        let s = full();
+        let back = parse(&write(&s)).expect("parse");
+        assert_eq!(back.title, s.title);
+        assert_eq!(back.title.as_ref().unwrap().text, "THE ONLY WAY OUT IS THROUGH");
+        // A title with no words is not a title.
+        let none = parse("scenestudio 2\n0.0 0.5 0.0 1.0 0.0 0.0 7 0.0 1.0\ntitle 1 \n").expect("parse");
+        assert_eq!(none.title, None);
+        // A place out of range is clamped rather than dropped.
+        let far = parse("scenestudio 2\n0.0 0.5 0.0 1.0 0.0 0.0 7 0.0 1.0\ntitle 9 HELLO\n").expect("parse");
+        assert_eq!(far.title.unwrap().place, 2);
     }
 
     // 3. one corrupted or truncated line costs that line and nothing else.
