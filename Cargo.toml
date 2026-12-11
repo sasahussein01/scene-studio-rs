@@ -18,14 +18,12 @@ bytemuck = { version = "1", features = ["derive"] }
 libc = "0.2"
 jni = "0.21"
 ndk-context = "0.1"
+# The app has its own `png` module (the still-image encoder), so the crate
+# comes in under another name.
+png_crate = { package = "png", version = "0.17" }
 
 [profile.release]
 opt-level = 3
 lto = "off"
 codegen-units = 16
 strip = true
-
-[target.aarch64-linux-android.dependencies]
-# The app has its own `png` module (the still-image encoder), so the crate
-# comes in under another name.
-png_crate = { package = "png", version = "0.17" }
