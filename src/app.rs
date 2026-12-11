@@ -231,6 +231,42 @@ const PALETTE: [[f32; 3]; 7] = [
 
 /// The opening composition: slot, x, z, turn, size, palette index. Kept as
 /// data so the harness renders the same room the app opens with.
+/// The shipped room as primitives, built from ROOM so a fresh scene and the
+/// DEMO key produce the same arrangement.
+fn room_prims() -> Vec<crate::gfx::Prim> {
+    let mut out = Vec::new();
+    for (slot, x, z, yaw, scale, colour) in ROOM {
+        let (half, _) = crate::shapes::library_metrics(slot);
+        let c = PALETTE[colour % PALETTE.len()];
+        // Plant uses the renderer's 1.2 model factor to meet y=0 exactly.
+        let floor_y = if slot == 7 { half * 1.2 * scale } else { half * scale };
+        let shape = crate::shapes::pack_slot(
+            crate::shapes::SHAPE_LIBRARY,
+            crate::shapes::library_material(slot),
+            slot as u8,
+        );
+        out.push(crate::gfx::Prim::new(
+            Vec3::new(x, floor_y, z),
+            Vec3::new(c[0], c[1], c[2]),
+            shape,
+            yaw,
+            scale,
+        ));
+    }
+    out
+}
+
+/// True when the scene still holds exactly the shipped room, untouched. Used
+/// so the DEMO key can bring an older project up to the current arrangement
+/// without touching a scene he has added to or changed.
+fn is_shipped_room(cubes: &[crate::gfx::Prim]) -> bool {
+    cubes.len() == ROOM.len()
+        && cubes.iter().zip(ROOM.iter()).all(|(p, row)| {
+            crate::shapes::shape_of(p.packed) == crate::shapes::SHAPE_LIBRARY
+                && crate::shapes::slot_of(p.packed) == row.0
+        })
+}
+
 const ROOM: [(usize, f32, f32, f32, f32, usize); 5] = [
     (0, 0.25, 0.15, 0.00, 1.00, 1),   // table, walnut, nearest the camera
     (1, 0.00, -0.85, 1.25, 0.95, 0),  // chair, plaster-painted, right behind the table
@@ -280,33 +316,12 @@ impl Scene {
     }
 
     fn new() -> Scene {
-        // Something worth looking at on a fresh launch: a loose arc of
-        // primitives at different heights, so the default frame has depth
-        // instead of two cubes on an empty grid.
-        let mut scene = Scene::empty();
-        // Tighter than a wide arc: a 9:16 phone frame is narrow, so a
         // A corner of a room rather than a parade of primitives: the first
         // thing he sees should look like a place, because that is what he
         // judges before he touches anything.
-        for (slot, x, z, yaw, scale, colour) in ROOM {
-            let (half, _) = crate::shapes::library_metrics(slot);
-            let c = PALETTE[colour % PALETTE.len()];
-            // Plant uses the renderer's 1.2 model factor to meet y=0 exactly.
-            let floor_y = if slot == 7 { half * 1.2 * scale } else { half * scale };
-            scene.next_color = colour + 1;
-            let shape = crate::shapes::pack_slot(
-                crate::shapes::SHAPE_LIBRARY,
-                crate::shapes::library_material(slot),
-                slot as u8,
-            );
-            scene.cubes.push(crate::gfx::Prim::new(
-                Vec3::new(x, floor_y, z),
-                Vec3::new(c[0], c[1], c[2]),
-                shape,
-                yaw,
-                scale,
-            ));
-        }
+        let mut scene = Scene::empty();
+        scene.cubes = room_prims();
+        scene.next_color = ROOM[ROOM.len() - 1].5 + 1;
         scene
     }
 
@@ -3644,6 +3659,18 @@ pub fn run(app: AndroidApp) {
                                                 trace::line("object picker opened");
                                             }
                                             Action::Demo => {
+                                                // An older project still holds
+                                                // the room it shipped with. If he
+                                                // has not touched it, bring it up
+                                                // to the current arrangement, so
+                                                // the DEMO key shows him what a
+                                                // new scene opens on. A scene he
+                                                // has added to or changed is left
+                                                // exactly as it is.
+                                                if is_shipped_room(&scene.cubes) {
+                                                    scene.cubes = room_prims();
+                                                    trace::line("demo room refreshed");
+                                                }
                                                 // The shipped models sit at the
                                                 // end of the model list, so
                                                 // their slots are the last few.
