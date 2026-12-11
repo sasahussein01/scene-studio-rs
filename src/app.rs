@@ -583,11 +583,15 @@ fn push_row(out: &mut Vec<Button>, x: f32, y: f32, w: f32, h: f32, action: Actio
         h,
         action,
         label,
-        shape: 6.0,
+        shape: 7.0,
         tint: [0.115, 0.121, 0.140, 0.99],
         icon: [0.0; 4],
         bg: 6.0,
-        lpx: (h * 0.30).clamp(1.5, 4.2),
+        // Sized to the word it carries as well as to the row, so a narrow
+        // column in the compact sheet cannot push a label past its edge.
+        lpx: ((w * 0.92) / crate::font::width(label, 1.0).max(1.0))
+            .min(h * 0.30)
+            .clamp(1.4, 4.2),
         mid: false,
     });
 }
@@ -703,7 +707,7 @@ fn build_buttons_landscape(width: f32, height: f32, open: bool) -> Vec<Button> {
         h: head,
         action: Action::Menu,
         label: "X",
-        shape: 6.0,
+        shape: 7.0,
         tint: [0.135, 0.142, 0.163, 0.98],
         icon: [0.0; 4],
         bg: 6.0,
@@ -714,16 +718,54 @@ fn build_buttons_landscape(width: f32, height: f32, open: bool) -> Vec<Button> {
 
     push_section(&mut out, px + inner, y, full, sect, "LIGHT");
     y += sect + panel_light_h(width, height);
-    push_section(&mut out, px + inner, y, full, sect, "SCENE");
-    y += sect;
-    for (action, label) in [
+
+    let scene_rows = [
         (Action::Shape, "SHAPE"),
         (Action::Material, "MATERIAL"),
         (Action::Dup, "DUPLICATE"),
         (Action::Undo, "UNDO"),
         (Action::Redo, "REDO"),
         (Action::Still, "STILL"),
-    ] {
+    ];
+    let frame_rows = [
+        (Action::KeyA, "CAMERA A"),
+        (Action::KeyB, "CAMERA B"),
+        (Action::Aspect, "FRAME"),
+        (Action::Length, "LENGTH"),
+    ];
+    let file_rows = [(Action::Scenes, "SCENES"), (Action::Objects, "MODELS")];
+
+    if panel_compact(width, height) {
+        // Two columns: the scene on the left, the frame and the files on the
+        // right. Same rows, same height, half the run of them.
+        let gap = inner * 0.8;
+        let col = (full - gap) * 0.5;
+        let mut ly = y;
+        push_section(&mut out, px + inner, ly, col, sect, "SCENE");
+        let mut ry = y;
+        push_section(&mut out, px + inner + col + gap, ry, col, sect, "FRAME");
+        ly += sect;
+        ry += sect;
+        for (action, label) in scene_rows {
+            push_row(&mut out, px + inner, ly, col, row_h, action, label);
+            ly += row_h + row_gap;
+        }
+        for (action, label) in frame_rows {
+            push_row(&mut out, px + inner + col + gap, ry, col, row_h, action, label);
+            ry += row_h + row_gap;
+        }
+        push_section(&mut out, px + inner + col + gap, ry, col, sect, "FILES");
+        ry += sect;
+        for (action, label) in file_rows {
+            push_row(&mut out, px + inner + col + gap, ry, col, row_h, action, label);
+            ry += row_h + row_gap;
+        }
+        return out;
+    }
+
+    push_section(&mut out, px + inner, y, full, sect, "SCENE");
+    y += sect;
+    for (action, label) in scene_rows {
         push_row(&mut out, px + inner, y, full, row_h, action, label);
         y += row_h + row_gap;
     }
@@ -734,7 +776,7 @@ fn build_buttons_landscape(width: f32, height: f32, open: bool) -> Vec<Button> {
         h: 1.0,
         action: Action::None,
         label: "",
-        shape: 6.0,
+        shape: 7.0,
         tint: [0.20, 0.21, 0.24, 0.85],
         icon: [0.0; 4],
         bg: 6.0,
@@ -743,12 +785,7 @@ fn build_buttons_landscape(width: f32, height: f32, open: bool) -> Vec<Button> {
     });
     push_section(&mut out, px + inner, y, full, sect, "FRAME");
     y += sect;
-    for (action, label) in [
-        (Action::KeyA, "CAMERA A"),
-        (Action::KeyB, "CAMERA B"),
-        (Action::Aspect, "FRAME"),
-        (Action::Length, "LENGTH"),
-    ] {
+    for (action, label) in frame_rows {
         push_row(&mut out, px + inner, y, full, row_h, action, label);
         y += row_h + row_gap;
     }
@@ -759,7 +796,7 @@ fn build_buttons_landscape(width: f32, height: f32, open: bool) -> Vec<Button> {
         h: 1.0,
         action: Action::None,
         label: "",
-        shape: 6.0,
+        shape: 7.0,
         tint: [0.20, 0.21, 0.24, 0.85],
         icon: [0.0; 4],
         bg: 6.0,
@@ -768,7 +805,7 @@ fn build_buttons_landscape(width: f32, height: f32, open: bool) -> Vec<Button> {
     });
     push_section(&mut out, px + inner, y, full, sect, "FILES");
     y += sect;
-    for (action, label) in [(Action::Scenes, "SCENES"), (Action::Objects, "MODELS")] {
+    for (action, label) in file_rows {
         push_row(&mut out, px + inner, y, full, row_h, action, label);
         y += row_h + row_gap;
     }
@@ -1015,18 +1052,26 @@ fn panel_light_top(w: f32, h: f32) -> f32 {
         + panel_sect_h(w, h)
 }
 
-/// One row height, worked out from what is left after the header, the four
+/// A short screen gets two columns: twelve rows in one column stop being
+/// tappable, and shrinking the type to make them fit is not an answer.
+fn panel_compact(w: f32, h: f32) -> bool {
+    panel_rect(w, h).3 < 520.0
+}
+
+/// One row height, worked out from what is left after the header, the
 /// headings, the light block and the hairlines, so the rows always end inside
 /// the sheet.
 fn panel_row_h(w: f32, h: f32) -> f32 {
     let (_, _, _, ph) = panel_rect(w, h);
+    let compact = panel_compact(w, h);
+    let (sections, rows) = if compact { (3.0, 6.0) } else { (4.0, 12.0) };
     let used = panel_inner(w, h) * 3.0
         + panel_head_h(w, h)
         + panel_inner(w, h) * 0.5
-        + panel_sect_h(w, h) * 4.0
+        + panel_sect_h(w, h) * sections
         + panel_light_h(w, h)
         + 6.0;
-    ((ph - used).max(12.0) - 12.0 * 3.0) / 12.0
+    ((ph - used).max(12.0) - rows * 3.0) / rows
 }
 
 /// The three-dot key in the title bar's right end: a real target, not a dot.
@@ -3070,7 +3115,7 @@ pub fn run(app: AndroidApp) {
                                 py,
                                 pw,
                                 ph,
-                                6.0,
+                                7.0,
                                 [0.055, 0.060, 0.072, 0.985],
                             );
                             // The sun dial, in the panel.
@@ -3327,6 +3372,51 @@ pub fn run(app: AndroidApp) {
                                 ly,
                                 lpx,
                                 [0.97, 0.98, 1.0, 0.99],
+                            );
+                        }
+                        if !scene.menu_open {
+                            // The resting state carries one thin line: what
+                            // the app is doing, and the frame it will write.
+                            let rail = rail_width(w);
+                            let pad = (w * 0.014).clamp(16.0, 34.0);
+                            let bh = (h * 0.048).clamp(26.0, 42.0);
+                            let bx = rail + pad * 0.4;
+                            let bw = (w - bx - pad).max(60.0);
+                            let by = h - bh - pad * 0.5;
+                            push_rect(
+                                &mut verts,
+                                bx,
+                                by,
+                                bw,
+                                bh,
+                                7.0,
+                                [0.045, 0.049, 0.058, 0.55],
+                            );
+                            let tpx = (bh * 0.28).clamp(1.6, 3.0);
+                            let ty = by + (bh - tpx * 5.5) * 0.5;
+                            let state = match &note {
+                                Some((at, text)) if at.elapsed() < Duration::from_secs(9) => {
+                                    text.as_str()
+                                }
+                                _ => "READY",
+                            };
+                            push_text(
+                                &mut verts,
+                                state,
+                                bx + bh * 0.6,
+                                ty,
+                                tpx,
+                                [0.80, 0.84, 0.92, 0.92],
+                            );
+                            let frame = format!("{} x {}", dw, dh);
+                            let fw = crate::font::width(&frame, tpx);
+                            push_text(
+                                &mut verts,
+                                &frame,
+                                bx + bw - bh * 0.6 - fw,
+                                ty,
+                                tpx,
+                                [0.62, 0.68, 0.80, 0.85],
                             );
                         }
                         {

@@ -471,6 +471,10 @@ void main() {
         float ring = abs(length(p) - 0.74) - 0.11;
         float on = a < u_progress * 6.2831853 ? 1.0 : 0.0;
         d = mix(1.0, ring, on);
+    } else if (shape == 7) {
+        // Full bleed with a small radius: a sheet or a row that fills the
+        // rect it was given, so the geometry and the pixels agree.
+        d = sd_box(p, vec2(1.0), 0.10);
     } else if (shape == 6) {
         d = sd_box(p, vec2(0.88), 0.06);
     } else if (shape == 5) {

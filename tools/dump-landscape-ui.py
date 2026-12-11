@@ -18,6 +18,7 @@ def cut(a,b,start=0):
 
 stub='''
 #![allow(dead_code)]
+use std::time::{Duration, Instant};
 struct Job;
 impl Job { fn progress(&self) -> f32 { 0.0 } }
 enum ExportState { Idle, Running(Job), Finished(()) }
@@ -31,6 +32,9 @@ fn main() {
     let open = std::env::args().nth(6).map(|v| v == "1").unwrap_or(true);
     let scene = Scene { sun_az:args[3].parse().unwrap(), sun_el:args[4].parse().unwrap(), sun_warm:args[5].parse().unwrap(), export_aspect:0, export_seconds:10, menu_open:open };
     let export_state=ExportState::Idle;
+    let note: Option<(Instant, String)> = None;
+    let dw = w as i32;
+    let dh = h as i32;
     let buttons = if w > h * 1.15 { build_buttons_landscape(w,h,open) } else { build_buttons(w,h,open) };
     let hit_buttons:Vec<_>=buttons.iter().filter(|b| b.action!=Action::None).collect();
     if w > h * 1.15 {
