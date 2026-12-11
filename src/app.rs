@@ -36,10 +36,21 @@ const FAIL_PANIC: [f32; 4] = [1.0, 0.10, 0.85, 1.0]; // magenta: panic caught
 /// never to the screen: a panic can carry anything - a file name, a path, the
 /// text of whatever the failing code was given - and this screen is read by
 /// whoever is holding the phone.
-fn panic_note(_payload: &(dyn std::any::Any + Send)) -> String {
+/// What a caught panic said, and where it happened.
+///
+/// The message is the part that names the bug - "index out of bounds" reads
+/// differently from "called `Option::unwrap()` on a `None`" - so it goes on the
+/// screen before the place, and the place goes on the screen too, because the
+/// message alone does not say which line raised it.
+fn panic_note(payload: &(dyn std::any::Any + Send)) -> String {
+    let said = payload
+        .downcast_ref::<&str>()
+        .map(|s| s.to_string())
+        .or_else(|| payload.downcast_ref::<String>().cloned())
+        .unwrap_or_else(|| "NO MESSAGE".to_string());
     match crate::stage::last_panic() {
-        Some(place) => format!("AT {}", place),
-        None => "NO PLACE RECORDED".to_string(),
+        Some(place) => format!("{} AT {}", said, place),
+        None => said,
     }
 }
 /// How long a screen painted straight into the window keeps EGL from trying
