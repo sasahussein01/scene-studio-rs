@@ -2226,6 +2226,25 @@ fn place_name(place: u8) -> &'static str {
     }
 }
 
+/// What the first seconds of a launch say, in the order they are drawn.
+///
+/// Kept as a plain function so the words can be measured without a phone: the
+/// line has to fit the narrowest screen the app runs on, and a line that runs
+/// off the edge is the same as no line at all.
+fn startup_lines(
+    version: &str,
+    path: &str,
+    scene_name: &str,
+    objects: usize,
+    failure: &str,
+) -> Vec<String> {
+    vec![
+        format!("SCENE STUDIO {}  PATH {}", version, path),
+        format!("SCENE {}  {} OBJECTS", scene_name, objects),
+        format!("FIRST FAILURE {}", failure),
+    ]
+}
+
 fn aspect_name(aspect: u8) -> &'static str {
     match aspect {
         1 => "9:16",
@@ -2747,6 +2766,12 @@ pub fn run(app: AndroidApp) {
     // Counts every frame and remembers the last GL error, so a flicker shows
     // as a jump in the number rather than a guess.
     let mut frame_no: u64 = 0;
+    // The launch line is drawn for the first seconds: version, renderer path,
+    // whether the scene opened, and the first thing that failed. A screenshot
+    // of it answers the questions that otherwise take a day of guessing, and
+    // five seconds of it on a good launch is worth that.
+    let started_at = Instant::now();
+    let startup_for = Duration::from_secs(8);
     let mut last_gl_error: u32 = 0;
     // The EGL error from the last failed swap, if there was one.
     let mut egl_swap_error: i32 = 0;
@@ -5145,6 +5170,43 @@ pub fn run(app: AndroidApp) {
                                 px,
                                 [0.95, 0.82, 0.46, 0.88],
                             );
+                        }
+                        // The launch line, over everything, for the first
+                        // seconds of the run.
+                        if Instant::now().duration_since(started_at) < startup_for
+                            && fail.is_none()
+                        {
+                            let px = (h / 175.0).clamp(2.0, 3.4);
+                            let step = px * 8.6;
+                            let mut y = px * 3.2;
+                            if backend_note.is_some() {
+                                y += step;
+                            }
+                            let failure = if let Some(f) = &fail {
+                                format!("{} {}", f.code, f.note)
+                            } else if panic_count > 0 {
+                                format!("{} PANIC(S) CONTAINED", panic_count)
+                            } else {
+                                "NONE".to_string()
+                            };
+                            let name = current.clone().unwrap_or_else(|| "NEW".to_string());
+                            for text in startup_lines(
+                                VERSION_TEXT,
+                                path_note,
+                                &name,
+                                scene.file.prims.len(),
+                                &failure,
+                            ) {
+                                push_text(
+                                    &mut verts,
+                                    &text,
+                                    px * 3.2,
+                                    y,
+                                    px,
+                                    [0.88, 0.93, 1.0, 0.96],
+                                );
+                                y += step;
+                            }
                         }
                         if demo_card {
                             // The credits for the models that ship in the app.

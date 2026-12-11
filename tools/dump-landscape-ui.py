@@ -182,6 +182,22 @@ fn main() {
         assert!(ui.from_file[1] + ui.from_file[3] <= py0 + ph0 + 0.01,
                 "the FROM FILE row leaves the panel @ {}x{}", w, h);
     }
+    // The launch line has to fit the narrowest screen the app runs on, with
+    // the longest failure note it is likely to carry.
+    {
+        let px = ((h as f32) / 175.0).clamp(2.0, 3.4);
+        let room = (w as f32) - px * 6.4;
+        for l in startup_lines(
+            "0.999.9",
+            "GLES3",
+            "SCENE-12",
+            99,
+            "PANIC EGL THE WINDOW NEVER CAME UP",
+        ) {
+            assert!(crate::font::width(&l, px) <= room,
+                    "the launch line runs off the screen @ {}x{}: {}", w, h, l);
+        }
+    }
     let (wx,_,ww,_)=warm_rect(w,h);
     let first_chip=match hit_buttons.iter().find(|b| b.action==Action::Aspect) {
         Some(b) => b,
