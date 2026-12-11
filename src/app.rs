@@ -50,11 +50,12 @@ const PAINT_HOLD: Duration = Duration::from_millis(700);
 /// The probe colour: shown for a moment after the context is up, before any
 /// shader is compiled, so a screenshot taken straight after opening says
 /// whether GL works even if the next step kills the app.
-const PROBE_COLOR: [f32; 4] = [0.05, 0.80, 0.30, 1.0];
-const PROBE_MILLIS: u64 = 900;
 
 /// Drawn in the top bar, so a screenshot names the build.
-const VERSION_TEXT: &str = "0.47.3";
+/// The one background the app clears to, on every frame, on every buffer.
+const APP_BG: [f32; 4] = [0.055, 0.065, 0.085, 1.0];
+/// Read from Cargo.toml, so the screen and the build cannot disagree.
+const VERSION_TEXT: &str = env!("CARGO_PKG_VERSION");
 
 const EXPORT_W: i32 = 1920;
 const EXPORT_H: i32 = 1080;
@@ -626,7 +627,7 @@ fn build_buttons_landscape(width: f32, height: f32, open: bool, scene_scroll: f3
         (Action::SetColor, "COLOR", 2.0, [0.105, 0.111, 0.128, 0.98], [0.88, 0.72, 0.42, 1.0]),
         (Action::Delete, "DEL", 5.0, [0.105, 0.111, 0.128, 0.98], [0.85, 0.52, 0.48, 1.0]),
         (Action::ResetCamera, "RESET", 5.0, [0.105, 0.111, 0.128, 0.98], [0.86, 0.89, 0.94, 1.0]),
-        (Action::Demo, "DEMO", 0.0, [0.105, 0.111, 0.128, 0.98], [0.62, 0.84, 0.72, 1.0]),
+        (Action::Demo, "DEMO", 0.0, [0.105, 0.111, 0.128, 0.98], [0.88, 0.91, 0.99, 1.0]),
     ];
     let mut y = top;
     for (action, label, shape, tint, icon) in squares {
@@ -2246,7 +2247,6 @@ pub fn run(app: AndroidApp) {
     let mut buttons: Vec<Button> = Vec::new();
     let mut quit = false;
     let mut renderer_pending = false;
-    let mut probed = false;
     let mut panic_count = 0u32;
     // A frame panicked once and is being retried with the fragile parts off.
     let mut safe_retried = false;
@@ -2255,6 +2255,9 @@ pub fn run(app: AndroidApp) {
     let mut panic_lines: Vec<String> = Vec::new();
     // One renderer build per surface, so a failing build cannot loop.
     let mut built_surface = false;
+    // Which renderer is drawing, kept as a string so the screen can say it
+    // without borrowing the renderer.
+    let mut path_note: &'static str = "NONE";
     let mut selected: Option<usize> = None;
     let mut tap_start: Option<(f32, f32)> = None;
     let mut tap_moved = 0.0f32;
@@ -2299,7 +2302,6 @@ pub fn run(app: AndroidApp) {
     // The scene list and the object picker: whether they are up.
     let mut scenes_open = false;
     let mut objects_open = false;
-    let mut probe_deadline: Option<Instant> = None;
     // When to try the window surface again, and when to repaint a failure
     // colour with no GL. Both are rate limits, not deadlines.
     let mut next_surface_try = Instant::now();
@@ -2464,8 +2466,6 @@ pub fn run(app: AndroidApp) {
                                     // good even if the next step kills it.
                                     renderer_pending = true;
                                     built_surface = false;
-                                    probe_deadline =
-                                        Some(Instant::now() + Duration::from_millis(PROBE_MILLIS));
                                 }
                             }
                             buttons = build_buttons(
@@ -3300,11 +3300,6 @@ pub fn run(app: AndroidApp) {
                 // Set when the last failure frame is deliberately left on
                 // screen instead of being redrawn and swapped again.
                 let mut held_frame = false;
-                // The probe colour goes up once, on the first frame of a new
-                // surface, and never again: a repeating probe is a flicker
-                // that tells nobody anything.
-                let probing = !probed
-                    && probe_deadline.map(|d| Instant::now() < d).unwrap_or(false);
                 if stopped {
                     if let Some(r) = renderer.as_mut() {
                         if Instant::now() >= next_failure_paint {
@@ -3323,6 +3318,15 @@ pub fn run(app: AndroidApp) {
                             );
                             let px = (dw as f32 / 60.0).clamp(3.0, 9.0);
                             let mut ty = px * 6.0;
+                            push_text(
+                                &mut tv,
+                                &format!("SCENE STUDIO {}", VERSION_TEXT),
+                                px * 4.0,
+                                ty,
+                                px,
+                                [0.80, 0.85, 0.95, 0.85],
+                            );
+                            ty += px * 9.0;
                             for line in panic_lines.iter().take(3) {
                                 push_text(&mut tv, line, px * 4.0, ty, px, [0.97, 0.87, 0.87, 1.0]);
                                 ty += px * 9.0;
@@ -3349,16 +3353,13 @@ pub fn run(app: AndroidApp) {
                     // the message stays on the screen.
                     return;
                 }
-                if probing {
-                    if let Some(gl) = &gl {
-                        gfx::clear(gl, PROBE_COLOR);
-                    }
-                    if !probed {
-                        probed = true;
-                        trace::line("probe: solid colour on screen, context is good");
-                    }
-                    e.swap(window_surface);
-                } else {
+                // Every frame starts from one fixed dark colour on the buffer
+                // that is about to be drawn and swapped, so two buffers can
+                // never show two different backgrounds.
+                if let Some(gl) = &gl {
+                    gfx::clear(gl, APP_BG);
+                }
+                {
                     if renderer_pending && renderer.is_none() && !built_surface {
                         built_surface = true;
                         renderer_pending = false;
@@ -3373,6 +3374,10 @@ pub fn run(app: AndroidApp) {
                             );
                             match built {
                                 Ok((Some(r), why)) => {
+                                    path_note = match &r {
+                                        Backend::Full(_) => "GLES3",
+                                        Backend::Simple(_) => "SIMPLE",
+                                    };
                                     renderer = Some(r);
                                     backend_note = why;
                                     models_uploaded = false;
@@ -4049,6 +4054,29 @@ pub fn run(app: AndroidApp) {
                                 y,
                                 foot_px,
                                 [0.95, 0.72, 0.32, 0.95],
+                            );
+                        }
+                        {
+                            // Two lines that say which build this is and which
+                            // renderer is drawing, so a screenshot answers both
+                            // questions without anyone having to ask.
+                            let px = (h / 210.0).clamp(1.7, 3.0);
+
+                            push_text(
+                                &mut verts,
+                                &format!("SCENE STUDIO {}", VERSION_TEXT),
+                                px * 3.2,
+                                px * 3.0,
+                                px,
+                                [0.80, 0.85, 0.95, 0.72],
+                            );
+                            push_text(
+                                &mut verts,
+                                path_note,
+                                px * 3.2,
+                                px * 12.0,
+                                px,
+                                [0.80, 0.85, 0.95, 0.72],
                             );
                         }
                         if let Some(note) = backend_note {

@@ -38,7 +38,9 @@ def shader(name):
     return m.group(1)
 
 SCENE_VS = shader("SCENE_VS")
-VERSION_TEXT = re.search(r'const VERSION_TEXT: &str = "(.*?)";', source("app.rs")).group(1)
+# app.rs reads the version from Cargo.toml now, so read the same place.
+VERSION_TEXT = re.search(r'^version = "(.*?)"',
+                         (ROOT / "Cargo.toml").read_text(), re.M).group(1)
 
 SCENE_FS = shader("SCENE_FS").replace("* 1.95;", "* %s;" % os.environ.get("KEY", "1.95"), 1).replace(
     "precision highp float;", "precision highp float;\nprecision lowp sampler2DShadow;", 1)
@@ -852,6 +854,12 @@ if os.environ.get("LAND", "0") != "1":
     px = min(max(bar_h * 0.055, 3.0), 7.0)
     text_y = (bar_h - 7.0 * px) * 0.5
     _edge = Wf * 0.06 + bar_h * 0.10
+    # The two diagnostic lines app.rs draws at the very top left: the build and
+    # the renderer path, so a screenshot answers both questions.
+    _dpx = min(max(Hf / 210.0, 1.7), 3.0)
+    push_text(verts, "SCENE STUDIO " + VERSION_TEXT, _dpx * 3.2, _dpx * 3.0, _dpx,
+              [0.80, 0.85, 0.95, 0.72])
+    push_text(verts, "GLES3", _dpx * 3.2, _dpx * 12.0, _dpx, [0.80, 0.85, 0.95, 0.72])
     push_text(verts, "SCENE STUDIO", _edge, text_y, px, [0.95, 0.96, 1.0, 0.96])
     vw = text_width(VERSION_TEXT, px)
     push_text(verts, VERSION_TEXT, Wf - vw - _edge, text_y, px, [0.72, 0.80, 0.98, 0.96])

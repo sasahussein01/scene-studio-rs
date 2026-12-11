@@ -1,12 +1,11 @@
-A frame that panics no longer loops. It is retried once with the shadow pass,
-the shadow map and the contact-shadow table switched off; if that draws, the
-app keeps drawing that way and says so in one line. A second panic stops the
-scene and puts the panic's own first lines on the screen with a line asking for
-a screenshot.
+The startup probe colour is gone: there is no green anywhere in the app's own
+drawing at any time. Every frame clears the buffer it is about to draw and swap
+to one fixed dark colour before anything else, so two buffers cannot show two
+different backgrounds.
 
-The startup probe colour is painted once per launch and never again, and the
-renderer is built at most once per surface.
+Two small lines sit at the top left of every screen: the build number, read from
+the package version, and the renderer path in use, GLES3 or SIMPLE. A screenshot
+answers both questions. The panic screen carries the same build line first.
 
-Every map unit now has a complete 1x1 texture bound and every sampler is
-assigned its unit before anything is drawn, so a shape with no maps cannot
-sample whatever was left on unit 0.
+The version shown in the header is now the real package version instead of a
+hardcoded string that had drifted to 0.47.3.
