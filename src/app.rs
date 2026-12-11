@@ -264,7 +264,12 @@ struct Scene {
 impl Scene {
     fn empty() -> Scene {
         Scene {
-            file: scene_format::SceneFile::default(),
+            file: scene_format::SceneFile {
+                // Vertical first: that is the shape his videos are. A scene
+                // loaded from a file overwrites this with whatever it saved.
+                export_aspect: 1,
+                ..scene_format::SceneFile::default()
+            },
             cubes: Vec::new(),
             next_color: 0,
             menu_open: false,
