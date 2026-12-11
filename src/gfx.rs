@@ -46,6 +46,11 @@ precision lowp sampler2DShadow;
 in vec3 v_world;
 in vec3 v_nrm;
 in vec3 v_col;
+in vec2 v_uv;
+// A slot either carries a base-colour image or it does not; the flag keeps
+// one shader for both, so an untextured object renders exactly as before.
+uniform sampler2D u_albedo;
+uniform float u_has_tex;
 uniform vec3 u_cam;
 uniform vec3 u_base;
 uniform float u_rough;
@@ -675,24 +680,23 @@ pub fn failure(gl: &glow::Context, w: i32, h: i32, stage: i32, total: i32, f: &c
     }
 }
 
+/// Nine floats a vertex: position, normal, colour. Every mesh that existed
+/// before textures goes through here and gets a zero coordinate, so the one
+/// layout and the one shader serve both kinds and an untextured object is
+/// drawn from the same numbers as before.
 fn mesh(gl: &glow::Context, verts: &[f32], indices: &[u16]) -> Mesh {
-    // Callers that predate textures pass nine floats a vertex: position,
-    // normal, colour. Widen them with a zero coordinate so the one layout and
-    // the one shader serve both, and an untextured object looks untouched.
-    let widened: Vec<f32>;
-    let verts: &[f32] = if verts.len() % 11 == 0 && verts.len() % 9 != 0 {
-        verts
-    } else {
-        let n = verts.len() / 9;
-        let mut w = Vec::with_capacity(n * 11);
-        for i in 0..n {
-            w.extend_from_slice(&verts[i * 9..i * 9 + 9]);
-            w.push(0.0);
-            w.push(0.0);
-        }
-        widened = w;
-        &widened
-    };
+    let mut widened = Vec::with_capacity(verts.len() / 9 * 11);
+    for v in verts.chunks(9) {
+        widened.extend_from_slice(v);
+        widened.push(0.0);
+        widened.push(0.0);
+    }
+    mesh_uv(gl, &widened, indices)
+}
+
+/// Eleven floats a vertex: position, normal, colour, coordinate. The
+/// coordinate is what a base-colour image is sampled with.
+fn mesh_uv(gl: &glow::Context, verts: &[f32], indices: &[u16]) -> Mesh {
     unsafe {
         let vao = gl.create_vertex_array().expect("vao");
         gl.bind_vertex_array(Some(vao));
