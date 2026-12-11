@@ -9,6 +9,7 @@
 //! material. Everything else in the file is skipped, not rejected.
 
 use crate::obj::{MAX_POSITIONS, MAX_TRIS};
+use glam::{Mat4, Quat, Vec3};
 
 /// A model read from a .glb, ready for the renderer: eight floats a vertex
 /// (position, normal, texture coordinate) and 16-bit indices.
@@ -377,23 +378,55 @@ pub fn parse(bytes: &[u8]) -> Result<Glb, String> {
 
     let mut parts: Vec<Part> = Vec::new();
     let mut total_tris = 0usize;
-    if let Some(meshes) = json.get("meshes") {
-        let mut mi = 0;
-        while let Some(mesh) = meshes.at(mi) {
-            if let Some(prims) = mesh.get("primitives") {
-                let mut pi = 0;
-                while let Some(prim) = prims.at(pi) {
-                    let part = read_prim(&json, bin, prim)?;
-                    total_tris += part.idx.len() / 3;
-                    if total_tris > MAX_TRIS {
-                        return Err(format!("{} triangles is over the limit", total_tris));
+    // A file places its meshes on nodes, and the node tree carries the
+    // translation, rotation and scale. Read the tree and walk it, so a model
+    // comes in where the file put it instead of piled at the origin.
+    let nodes = json.get("nodes");
+    let mut roots: Vec<usize> = Vec::new();
+    if let Some(scene) = json
+        .get("scene")
+        .and_then(|s| s.int())
+        .and_then(|i| json.get("scenes").and_then(|s| s.at(i)))
+    {
+        if let Some(list) = scene.get("nodes") {
+            let mut i = 0;
+            while let Some(n) = list.at(i) {
+                if let Some(n) = n.int() {
+                    roots.push(n);
+                }
+                i += 1;
+            }
+        }
+    }
+    if roots.is_empty() {
+        let mut is_child: Vec<usize> = Vec::new();
+        if let Some(list) = nodes {
+            let mut i = 0;
+            while let Some(n) = list.at(i) {
+                if let Some(kids) = n.get("children") {
+                    let mut k = 0;
+                    while let Some(c) = kids.at(k) {
+                        if let Some(c) = c.int() {
+                            is_child.push(c);
+                        }
+                        k += 1;
                     }
-                    parts.push(part);
-                    pi += 1;
+                }
+                i += 1;
+            }
+            let mut count = 0;
+            while list.at(count).is_some() {
+                count += 1;
+            }
+            for i in 0..count {
+                if !is_child.contains(&i) {
+                    roots.push(i);
                 }
             }
-            mi += 1;
         }
+    }
+    for root in roots {
+        walk_node(&json, bin, root, Mat4::IDENTITY, 0, &mut parts, &mut total_tris)?;
     }
     if parts.is_empty() {
         return Err("no mesh".into());
@@ -408,6 +441,104 @@ pub fn parse(bytes: &[u8]) -> Result<Glb, String> {
         material: first.material,
         parts,
     })
+}
+
+/// One node of the tree, its children, and the meshes hanging off it, with the
+/// parent's transform carried down.
+fn walk_node(
+    json: &Json,
+    bin: &[u8],
+    index: usize,
+    parent: Mat4,
+    depth: usize,
+    parts: &mut Vec<Part>,
+    total_tris: &mut usize,
+) -> Result<(), String> {
+    if depth > 32 {
+        return Err("node tree is deeper than 32".into());
+    }
+    let Some(node) = json.get("nodes").and_then(|n| n.at(index)) else {
+        return Ok(());
+    };
+    let world = parent * node_matrix(node);
+    if let Some(mesh_i) = node.get("mesh").and_then(|m| m.int()) {
+        if let Some(prims) = json
+            .get("meshes")
+            .and_then(|m| m.at(mesh_i))
+            .and_then(|m| m.get("primitives"))
+        {
+            let mut pi = 0;
+            while let Some(prim) = prims.at(pi) {
+                let mut part = read_prim(json, bin, prim)?;
+                place(&mut part, world);
+                *total_tris += part.idx.len() / 3;
+                if *total_tris > MAX_TRIS {
+                    return Err(format!("{} triangles is over the limit", total_tris));
+                }
+                parts.push(part);
+                pi += 1;
+            }
+        }
+    }
+    if let Some(kids) = node.get("children") {
+        let mut k = 0;
+        while let Some(child) = kids.at(k) {
+            if let Some(child) = child.int() {
+                walk_node(json, bin, child, world, depth + 1, parts, total_tris)?;
+            }
+            k += 1;
+        }
+    }
+    Ok(())
+}
+
+/// A node's own transform: either a matrix, or translation, rotation and scale.
+fn node_matrix(node: &Json) -> Mat4 {
+    if let Some(m) = node.get("matrix").and_then(|v| v.nums()) {
+        if m.len() == 16 {
+            let mut a = [0.0f32; 16];
+            for (i, v) in m.iter().enumerate() {
+                a[i] = *v as f32;
+            }
+            return Mat4::from_cols_array(&a);
+        }
+    }
+    let t = node
+        .get("translation")
+        .and_then(|v| v.nums())
+        .filter(|v| v.len() == 3)
+        .map(|v| Vec3::new(v[0] as f32, v[1] as f32, v[2] as f32))
+        .unwrap_or(Vec3::ZERO);
+    let r = node
+        .get("rotation")
+        .and_then(|v| v.nums())
+        .filter(|v| v.len() == 4)
+        .map(|v| Quat::from_xyzw(v[0] as f32, v[1] as f32, v[2] as f32, v[3] as f32).normalize())
+        .unwrap_or(Quat::IDENTITY);
+    let s = node
+        .get("scale")
+        .and_then(|v| v.nums())
+        .filter(|v| v.len() == 3)
+        .map(|v| Vec3::new(v[0] as f32, v[1] as f32, v[2] as f32))
+        .unwrap_or(Vec3::ONE);
+    Mat4::from_scale_rotation_translation(s, r, t)
+}
+
+/// Put a part's vertices where the node tree says they go. Normals take the
+/// inverse transpose, which keeps them square to the surface when the scale is
+/// not the same on every axis.
+fn place(part: &mut Part, world: Mat4) {
+    let normal_m = Mat4::from_mat3(glam::Mat3::from_mat4(world).inverse().transpose());
+    for v in part.verts.chunks_mut(8) {
+        let p = world.transform_point3(Vec3::new(v[0], v[1], v[2]));
+        v[0] = p.x;
+        v[1] = p.y;
+        v[2] = p.z;
+        let n = normal_m.transform_vector3(Vec3::new(v[3], v[4], v[5])).normalize_or_zero();
+        v[3] = n.x;
+        v[4] = n.y;
+        v[5] = n.z;
+    }
 }
 
 /// One drawable piece of a file: a primitive with its own material and maps.

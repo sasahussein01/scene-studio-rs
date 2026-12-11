@@ -41,12 +41,10 @@ def quad():
     return ([-0.6, -0.6, 0, 0.6, -0.6, 0, 0.6, 0.6, 0, -0.6, 0.6, 0],
             [0, 0, 1] * 4, [0, 0, 1, 0, 1, 1, 0, 1], [0, 1, 2, 0, 2, 3])
 
+# Every mesh is authored at the origin; the placement lives in the node tree,
+# the way a real file does it. The fourth node is a child of the third, so it
+# inherits that node's transform as well as its own.
 parts = [box(), sphere(), quad()]
-offsets = [(-1.1, 0.0, 0.0), (0.0, 0.0, 0.0), (1.2, 0.0, 0.3)]
-for k, (p, n, u, i) in enumerate(parts):
-    dx, dy, dz = offsets[k]
-    for v in range(0, len(p), 3):
-        p[v] += dx; p[v + 1] += dy; p[v + 2] += dz
 
 blob_parts, views, accessors = [], [], []
 def add_view(data, target=None):
@@ -75,7 +73,17 @@ for k, (p, n, u, i) in enumerate(parts):
     meshes.append({'primitives': [{'attributes': {'POSITION': a[0], 'NORMAL': a[1],
                                                   'TEXCOORD_0': a[2]},
                                    'indices': a[3], 'material': k}]})
-    nodes.append({'mesh': k})
+
+def quat_y(deg):
+    a = math.radians(deg) / 2
+    return [0.0, math.sin(a), 0.0, math.cos(a)]
+
+nodes = [
+    {'mesh': 0, 'translation': [-1.15, 0.0, 0.0], 'rotation': quat_y(22), 'scale': [0.9, 0.9, 0.9]},
+    {'mesh': 1, 'translation': [0.0, 0.0, 0.0]},
+    {'mesh': 2, 'translation': [1.25, 0.0, 0.35], 'rotation': quat_y(-28), 'children': [3]},
+    {'mesh': 0, 'translation': [0.0, 1.25, 0.0], 'scale': [0.4, 0.4, 0.4]},
+]
 
 gltf = {
     'asset': {'version': '2.0', 'generator': 'scene-studio multi-material test'},
