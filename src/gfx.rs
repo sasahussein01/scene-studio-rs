@@ -661,6 +661,12 @@ pub struct Renderer {
     ui_vbo: glow::Buffer,
     ui_atlas: glow::Texture,
     targets: Vec<Target>,
+    /// A 1x1 white texture, bound on every map unit before a draw so no
+    /// sampler is ever left pointing at whatever happened to be on unit 0.
+    white: glow::Texture,
+    /// Set when a frame has panicked and the scene is being retried with the
+    /// parts a mobile driver is most likely to trip over switched off.
+    safe: bool,
     pub width: i32,
     pub height: i32,
 }
@@ -917,6 +923,27 @@ impl Renderer {
             t
         };
         let targets = vec![create_target(&gl, width.max(1), height.max(1))];
+        let white = unsafe {
+            let t = gl.create_texture().expect("white tex");
+            gl.bind_texture(glow::TEXTURE_2D, Some(t));
+            gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_MIN_FILTER, glow::NEAREST as i32);
+            gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_MAG_FILTER, glow::NEAREST as i32);
+            gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_WRAP_S, glow::CLAMP_TO_EDGE as i32);
+            gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_WRAP_T, glow::CLAMP_TO_EDGE as i32);
+            gl.tex_image_2d(
+                glow::TEXTURE_2D,
+                0,
+                glow::RGBA8 as i32,
+                1,
+                1,
+                0,
+                glow::RGBA,
+                glow::UNSIGNED_BYTE,
+                glow::PixelUnpackData::Slice(Some(&[255, 255, 255, 255])),
+            );
+            gl.bind_texture(glow::TEXTURE_2D, None);
+            t
+        };
         unsafe {
             gl.enable(glow::DEPTH_TEST);
             gl.depth_func(glow::LESS);
@@ -940,6 +967,8 @@ impl Renderer {
             ui_vbo,
             ui_atlas,
             targets,
+            white,
+            safe: false,
             width,
             height,
         })
@@ -1094,6 +1123,13 @@ impl Renderer {
 
     /// Draws the scene into a linear HDR target, then grades it into the bound
     /// framebuffer at `dst_w` x `dst_h`.
+    /// Turn the fragile parts of the scene pass off: no shadow pass, no
+    /// shadow map, and an empty contact-shadow table. Used when a frame has
+    /// panicked and the frame is being retried rather than given up on.
+    pub fn set_safe(&mut self, on: bool) {
+        self.safe = on;
+    }
+
     pub fn draw(
         &mut self,
         camera: &Camera,
@@ -1115,6 +1151,7 @@ impl Renderer {
             let light_vp = light_view_proj(cubes, sun_dir);
             let mut shadow_on = 0.0f32;
             if let Some(sh) = &self.shadow {
+                if !self.safe {
                 gl.bind_framebuffer(glow::FRAMEBUFFER, Some(sh.fbo));
                 gl.viewport(0, 0, sh.size, sh.size);
                 gl.clear(glow::DEPTH_BUFFER_BIT);
@@ -1151,6 +1188,7 @@ impl Renderer {
                 gl.bind_vertex_array(None);
                 gl.disable(glow::POLYGON_OFFSET_FILL);
                 shadow_on = 1.0;
+                }
             }
             gl.bind_framebuffer(glow::FRAMEBUFFER, Some(fbo));
             gl.viewport(0, 0, dst_w, dst_h);
@@ -1194,6 +1232,24 @@ impl Renderer {
                 eye.z,
             );
 
+            // Every map unit gets a complete 1x1 texture and every sampler is
+            // told its unit before anything is drawn, so a shape with no maps
+            // can never sample whatever was left bound on unit 0.
+            for (unit, name) in [
+                (3u32, "u_albedo"),
+                (4, "u_normal"),
+                (5, "u_mr"),
+                (6, "u_occl"),
+                (7, "u_emis"),
+            ] {
+                gl.active_texture(glow::TEXTURE0 + unit);
+                gl.bind_texture(glow::TEXTURE_2D, Some(self.white));
+                gl.uniform_1_i32(
+                    gl.get_uniform_location(self.scene_prog, name).as_ref(),
+                    unit as i32,
+                );
+            }
+            gl.active_texture(glow::TEXTURE0);
             let mut prim_table = [0.0f32; 96];
             let mut prim_count = 0i32;
             for (pos, _, _, _, scale) in cubes.iter().take(24) {
@@ -1203,6 +1259,9 @@ impl Renderer {
                 prim_table[i + 2] = pos.z;
                 prim_table[i + 3] = shapes::HALF * 1.2 * scale;
                 prim_count += 1;
+            }
+            if self.safe {
+                prim_count = 0;
             }
             gl.uniform_1_i32(
                 gl.get_uniform_location(self.scene_prog, "u_prim_count").as_ref(),

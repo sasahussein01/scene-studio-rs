@@ -331,6 +331,10 @@ impl SimpleRenderer {
         }
     }
 
+    /// The simple path has nothing fragile to switch off, so this is a no-op
+    /// kept so both renderers answer the same call.
+    pub fn set_safe(&mut self, _on: bool) {}
+
     pub fn draw(
         &mut self,
         camera: &Camera,

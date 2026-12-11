@@ -1897,6 +1897,13 @@ impl Backend {
 
     /// Hand a model read from a file to whichever renderer is running, so an
     /// imported object draws on the GLES2 path too.
+    fn set_safe(&mut self, on: bool) {
+        match self {
+            Backend::Full(r) => r.set_safe(on),
+            Backend::Simple(r) => r.set_safe(on),
+        }
+    }
+
     fn set_imported(&mut self, slot: usize, verts: &[f32], idx: &[u16]) {
         match self {
             Backend::Full(r) => r.set_imported(slot, verts, idx),
@@ -2241,6 +2248,13 @@ pub fn run(app: AndroidApp) {
     let mut renderer_pending = false;
     let mut probed = false;
     let mut panic_count = 0u32;
+    // A frame panicked once and is being retried with the fragile parts off.
+    let mut safe_retried = false;
+    // Two panics: stop drawing the scene and put the message on the screen.
+    let mut stopped = false;
+    let mut panic_lines: Vec<String> = Vec::new();
+    // One renderer build per surface, so a failing build cannot loop.
+    let mut built_surface = false;
     let mut selected: Option<usize> = None;
     let mut tap_start: Option<(f32, f32)> = None;
     let mut tap_moved = 0.0f32;
@@ -2449,6 +2463,7 @@ pub fn run(app: AndroidApp) {
                                     // opening tells us whether the context is
                                     // good even if the next step kills it.
                                     renderer_pending = true;
+                                    built_surface = false;
                                     probe_deadline =
                                         Some(Instant::now() + Duration::from_millis(PROBE_MILLIS));
                                 }
@@ -3285,7 +3300,55 @@ pub fn run(app: AndroidApp) {
                 // Set when the last failure frame is deliberately left on
                 // screen instead of being redrawn and swapped again.
                 let mut held_frame = false;
-                let probing = probe_deadline.map(|d| Instant::now() < d).unwrap_or(false);
+                // The probe colour goes up once, on the first frame of a new
+                // surface, and never again: a repeating probe is a flicker
+                // that tells nobody anything.
+                let probing = !probed
+                    && probe_deadline.map(|d| Instant::now() < d).unwrap_or(false);
+                if stopped {
+                    if let Some(r) = renderer.as_mut() {
+                        if Instant::now() >= next_failure_paint {
+                            next_failure_paint =
+                                Instant::now() + Duration::from_millis(250);
+                            let (dw, dh) = r.dims();
+                            let mut tv: Vec<f32> = Vec::new();
+                            push_rect(
+                                &mut tv,
+                                0.0,
+                                0.0,
+                                dw as f32,
+                                dh as f32,
+                                0.0,
+                                [0.06, 0.06, 0.08, 1.0],
+                            );
+                            let px = (dw as f32 / 60.0).clamp(3.0, 9.0);
+                            let mut ty = px * 6.0;
+                            for line in panic_lines.iter().take(3) {
+                                push_text(&mut tv, line, px * 4.0, ty, px, [0.97, 0.87, 0.87, 1.0]);
+                                ty += px * 9.0;
+                            }
+                            push_text(
+                                &mut tv,
+                                "SEND A SCREENSHOT",
+                                px * 4.0,
+                                ty + px * 4.0,
+                                px,
+                                [0.95, 0.82, 0.46, 1.0],
+                            );
+                            r.draw_ui(&tv, 0.0);
+                        } else {
+                            held_frame = true;
+                            // Nothing to do until the next paint; do not spin.
+                            std::thread::sleep(Duration::from_millis(30));
+                        }
+                    }
+                    if !held_frame {
+                        e.swap(window_surface);
+                    }
+                    // Out of this frame's closure: the scene stays stopped and
+                    // the message stays on the screen.
+                    return;
+                }
                 if probing {
                     if let Some(gl) = &gl {
                         gfx::clear(gl, PROBE_COLOR);
@@ -3296,7 +3359,8 @@ pub fn run(app: AndroidApp) {
                     }
                     e.swap(window_surface);
                 } else {
-                    if renderer_pending && renderer.is_none() {
+                    if renderer_pending && renderer.is_none() && !built_surface {
+                        built_surface = true;
                         renderer_pending = false;
                         let (w, h) = e.surface_size(window_surface);
                         if let Some(gl) = &gl {
@@ -4236,14 +4300,25 @@ pub fn run(app: AndroidApp) {
         if let Err(p) = frame {
             let note = panic_note(&p);
             panic_count += 1;
-            // The words are kept, not just the colour: the next screenshot
-            // has to say which panic this was without a logcat.
-            fail = Some(Failure::new(FAIL_PANIC, "PANIC FRAME", &note));
-            renderer = None;
             trace::line(&format!("a frame panicked and was contained: {}", note));
-            if panic_count < 3 {
-                renderer_pending = true;
-                probe_deadline = Some(Instant::now() + Duration::from_millis(400));
+            if !safe_retried {
+                // Retry once without the parts a mobile driver is most likely
+                // to trip over: no shadow pass, no shadow map, and an empty
+                // contact-shadow table. If that draws, we keep drawing it and
+                // the screen says so.
+                safe_retried = true;
+                if let Some(r) = renderer.as_mut() {
+                    r.set_safe(true);
+                }
+                backend_note = Some("SAFE MODE - SHADOWS OFF");
+                trace::line("retrying with shadows off and the primitive table empty");
+            } else {
+                // Twice is a real fault. Stop drawing the scene and put the
+                // panic's own first lines on the screen; a colour nobody can
+                // name is not a diagnosis.
+                stopped = true;
+                panic_lines = note.lines().take(3).map(|l| l.to_string()).collect();
+                trace::line("second panic: stopping the scene and showing the message");
             }
         }
     }
