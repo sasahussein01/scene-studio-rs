@@ -2271,7 +2271,7 @@ extern "C" {
 /// A name he can read in the gallery, rather than a number that means nothing
 /// to him: the file is the thing he looks for afterwards, and the moment he
 /// cannot find it is the moment he decides the app is no good.
-fn export_name() -> String {
+fn export_name(ext: &str) -> String {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
@@ -2280,15 +2280,16 @@ fn export_name() -> String {
     let ok = unsafe { !localtime_r(&now, &mut tm).is_null() };
     if !ok {
         // No clock, no date: the seconds still keep two exports apart.
-        return format!("Scene Studio {}.mp4", now);
+        return format!("Scene Studio {}.{}", now, ext);
     }
     format!(
-        "Scene Studio {:04}-{:02}-{:02} {:02}-{:02}.mp4",
+        "Scene Studio {:04}-{:02}-{:02} {:02}-{:02}.{}",
         tm.tm_year + 1900,
         tm.tm_mon + 1,
         tm.tm_mday,
         tm.tm_hour,
-        tm.tm_min
+        tm.tm_min,
+        ext
     )
 }
 
@@ -2379,7 +2380,7 @@ fn start_export(
     bitrate: i32,
     track: Option<(String, f32)>,
 ) -> Option<ExportJob> {
-    let name = export_name();
+    let name = export_name("mp4");
     let frames = (seconds.max(1)) * fps.max(1);
 
     // The gallery first: a video he cannot find is worse than no video. If
@@ -4632,11 +4633,7 @@ pub fn run(app: AndroidApp) {
                                     );
                                 }
                                 crate::png::flip_rows(dw as usize, dh as usize, &mut px);
-                                let stamp = std::time::SystemTime::now()
-                                    .duration_since(std::time::UNIX_EPOCH)
-                                    .map(|d| d.as_secs())
-                                    .unwrap_or(0);
-                                let name = format!("scene-{}.png", stamp);
+                                let name = export_name("png");
                                 let png = crate::png::encode(dw as usize, dh as usize, &px);
                                 if png.is_empty() {
                                     trace::line("still: encoding failed");
@@ -4707,6 +4704,26 @@ pub fn run(app: AndroidApp) {
                             px,
                             [0.95, 0.96, 1.0, 0.96],
                         );
+                        if scene.playing {
+                            // A preview has one control and it is the whole
+                            // screen. Say so in words: a mode with nothing
+                            // visible to press is a mode people force-close
+                            // the app to escape.
+                            let text = "TAP ANYWHERE TO STOP";
+                            let px = (h / 200.0).clamp(2.0, 3.2);
+                            let tw = crate::font::width(text, px);
+                            // In the bar, not over the film: a preview is the
+                            // picture he is judging, and words on top of it are
+                            // the last thing it needs.
+                            push_text(
+                                &mut verts,
+                                text,
+                                ((w - tw) * 0.5).max(px * 3.0),
+                                (h * 0.033).max(px * 2.4),
+                                px,
+                                [0.86, 0.89, 0.96, 0.86],
+                            );
+                        }
                         if scene.menu_open {
                             // The sheet first, so the light controls sit on
                             // it instead of under it.
