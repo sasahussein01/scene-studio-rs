@@ -44,7 +44,7 @@ jobs:
       # is the only part of this app that can be tested without a phone. A
       # format bug that ships is his work gone, so the test gates the build.
       - name: Scene format tests
-        run: cargo test --manifest-path scene-format/Cargo.toml --offline
+        run: cargo test --manifest-path scene-format/Cargo.toml
 
       # The rules about what happens to a scene when a save goes wrong, run
       # against the same src/scenes.rs the app compiles.
