@@ -165,9 +165,14 @@ t = tuv[covered][:, 1] % 1.0
 px = np.clip((u * TW).astype(int), 0, TW - 1)
 py = np.clip(((1.0 - t) * TH).astype(int), 0, TH - 1)
 albedo_tex = tex[py, px]
-# u_has_tex is 1 for this model, so the sampled image is the colour,
-# exactly as the shader's branch does. Vertex colour is not mixed in.
-tex_rgb = albedo_tex
+# u_has_tex is 1 for a textured slot, so the sampled image is the colour,
+# exactly as the shader's branch does. HAS_TEX=0 renders the other branch,
+# the one every mesh that predates textures takes.
+import os as _os
+if _os.environ.get('HAS_TEX', '1') == '0':
+    tex_rgb = tcol[covered]
+else:
+    tex_rgb = albedo_tex
 base = U_BASE * tex_rgb
 rough, metal = U_ROUGH, U_METAL
 

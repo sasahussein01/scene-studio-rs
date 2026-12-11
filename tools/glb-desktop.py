@@ -56,7 +56,7 @@ def build(directory):
     (d / 'src').mkdir(parents=True, exist_ok=True)
     (d / 'Cargo.toml').write_text(
         '[package]\nname = "glbdesk"\nversion = "0.0.0"\nedition = "2021"\n\n'
-        '[dependencies]\npng = "0.17"\n')
+        '[dependencies]\npng_crate = { package = "png", version = "0.17" }\n')
     (d / 'src/main.rs').write_text(MAIN)
     subprocess.run([os.environ.get('CARGO', os.path.expanduser('~/.cargo/bin/cargo')), 'build', '--release', '--quiet', '--manifest-path', str(d / 'Cargo.toml')],
                    check=True, env={**os.environ, 'CARGO_TARGET_DIR': str(d / 'target')})

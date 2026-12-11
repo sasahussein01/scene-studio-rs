@@ -412,8 +412,8 @@ impl Json {
 /// Decode the base-colour image to tightly packed RGBA8.
 /// Returns (width, height, pixels) or None if the image is not a PNG we can read.
 pub fn decode_png(bytes: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
-    let mut decoder = png::Decoder::new(bytes);
-    decoder.set_transformations(png::Transformations::EXPAND);
+    let mut decoder = png_crate::Decoder::new(bytes);
+    decoder.set_transformations(png_crate::Transformations::EXPAND);
     let mut reader = decoder.read_info().ok()?;
     let mut buf = vec![0u8; reader.output_buffer_size()];
     let info = reader.next_frame(&mut buf).ok()?;
@@ -423,17 +423,17 @@ pub fn decode_png(bytes: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
         return None;
     }
     let rgba = match info.color_type {
-        png::ColorType::Rgba => buf,
-        png::ColorType::Rgb => buf
+        png_crate::ColorType::Rgba => buf,
+        png_crate::ColorType::Rgb => buf
             .chunks(3)
             .flat_map(|p| [p[0], p[1], p[2], 255])
             .collect(),
-        png::ColorType::Grayscale => buf.iter().flat_map(|g| [*g, *g, *g, 255]).collect(),
-        png::ColorType::GrayscaleAlpha => buf
+        png_crate::ColorType::Grayscale => buf.iter().flat_map(|g| [*g, *g, *g, 255]).collect(),
+        png_crate::ColorType::GrayscaleAlpha => buf
             .chunks(2)
             .flat_map(|p| [p[0], p[0], p[0], p[1]])
             .collect(),
-        png::ColorType::Indexed => return None,
+        png_crate::ColorType::Indexed => return None,
     };
     if rgba.len() != (w as usize) * (h as usize) * 4 {
         return None;

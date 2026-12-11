@@ -26,4 +26,6 @@ codegen-units = 16
 strip = true
 
 [target.aarch64-linux-android.dependencies]
-png = "0.17"
+# The app has its own `png` module (the still-image encoder), so the crate
+# comes in under another name.
+png_crate = { package = "png", version = "0.17" }
