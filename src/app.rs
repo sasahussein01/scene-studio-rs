@@ -1403,6 +1403,16 @@ fn scene_text(scene: &Scene) -> String {
             pos.x, pos.y, pos.z, color.x, color.y, color.z, shape, yaw, scale
         ));
     }
+    // One line per moving object, after the objects, so a reader that does
+    // not know the key can skip it and a scene without one opens unmoved.
+    for (i, p) in scene.cubes.iter().enumerate() {
+        if let Some(an) = p.anim {
+            text.push_str(&format!(
+                "anim {} {:.4} {:.4} {:.4} {:.4}\n",
+                i, an.to.x, an.to.y, an.to.z, an.yaw
+            ));
+        }
+    }
     text.push_str(&format!(
         "export {} {} {}\n",
         scene.export_aspect, scene.export_seconds, scene.export_quality
@@ -1934,6 +1944,18 @@ fn scene_from_text(text: &str) -> Option<Scene> {
                 scene.sun_az = nums[0];
                 scene.sun_el = nums[1].clamp(0.08, 1.45);
                 scene.sun_warm = nums[2].clamp(0.0, 1.0);
+            }
+            continue;
+        }
+        if let (Some("anim"), Some(idx)) = (words.next(), words.next()) {
+            let nums: Vec<f32> = words.filter_map(|t| t.parse().ok()).collect();
+            if let (Ok(i), 4) = (idx.parse::<usize>(), nums.len()) {
+                if let Some(p) = scene.cubes.get_mut(i) {
+                    p.anim = Some(crate::gfx::Anim {
+                        to: Vec3::new(nums[0], nums[1], nums[2]),
+                        yaw: nums[3],
+                    });
+                }
             }
             continue;
         }
@@ -3603,10 +3625,14 @@ pub fn run(app: AndroidApp) {
                                 target: camera.target,
                             },
                         };
+                        // The objects move on the same curve as the camera, so
+                        // a move and a shot never disagree about time.
+                        let posed: Vec<crate::gfx::Prim> =
+                            scene.cubes.iter().map(|p| p.pose_at(ease)).collect();
                         r.set_look(scene.backdrop, scene.floor_grid);
                         r.draw(
                             &cam,
-                            &scene.cubes,
+                            &posed,
                             selected,
                             0.18,
                             job.width,

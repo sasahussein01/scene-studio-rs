@@ -18,11 +18,38 @@ pub struct Prim {
     pub packed: u8,
     pub yaw: f32,
     pub scale: f32,
+    /// Where the object ends up by the last frame. None means it stays put,
+    /// which is every object in every scene saved before this field existed.
+    pub anim: Option<Anim>,
+}
+
+/// The pose an object moves to: where it ends and how far round it has turned.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Anim {
+    pub to: Vec3,
+    pub yaw: f32,
 }
 
 impl Prim {
     pub fn new(pos: Vec3, color: Vec3, packed: u8, yaw: f32, scale: f32) -> Prim {
-        Prim { pos, color, packed, yaw, scale }
+        Prim { pos, color, packed, yaw, scale, anim: None }
+    }
+
+    /// The primitive as it stands `t` of the way through the clip, t in 0..=1.
+    /// t of 0 is the pose it was placed at, so a still frame is unchanged by
+    /// this existing.
+    pub fn pose_at(&self, t: f32) -> Prim {
+        match self.anim {
+            None => *self,
+            Some(a) => {
+                let t = t.clamp(0.0, 1.0);
+                Prim {
+                    pos: self.pos.lerp(a.to, t),
+                    yaw: self.yaw + (a.yaw - self.yaw) * t,
+                    ..*self
+                }
+            }
+        }
     }
 }
 
