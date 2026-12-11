@@ -6,6 +6,8 @@ ROOT = Path(__file__).resolve().parent.parent
 MAIN = '''
 #[path = "ROOT/src/obj.rs"] mod obj;
 #[path = "ROOT/src/glb.rs"] mod glb;
+fn bytemuck_ish(v: &[f32]) -> Vec<u8> { v.iter().flat_map(|f| f.to_le_bytes()).collect() }
+fn bytemuck_ish_u16(v: &[u16]) -> Vec<u8> { v.iter().flat_map(|f| f.to_le_bytes()).collect() }
 fn main() {
     let path = std::env::args().nth(1).unwrap();
     let bytes = std::fs::read(&path).unwrap();
@@ -16,6 +18,8 @@ fn main() {
                 uv.0 = uv.0.min(v[6]); uv.1 = uv.1.max(v[6]);
                 uv.2 = uv.2.min(v[7]); uv.3 = uv.3.max(v[7]);
             }
+            std::fs::write("/tmp/glb_verts.bin", bytemuck_ish(&g.verts)).unwrap();
+            std::fs::write("/tmp/glb_idx.bin", bytemuck_ish_u16(&g.idx)).unwrap();
             println!("verts {} tris {} uv u[{:.3},{:.3}] v[{:.3},{:.3}]",
                 g.verts_count(), g.tris(), uv.0, uv.1, uv.2, uv.3);
             match &g.image {
@@ -28,6 +32,7 @@ fn main() {
                             break;
                         }
                     }
+                    std::fs::write("/tmp/glb_image.bin", bytes).unwrap();
                     println!("image {} {}x{} {} bytes", mime, wh.0, wh.1, bytes.len());
                 }
                 None => println!("image none"),
