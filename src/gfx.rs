@@ -450,10 +450,13 @@ float sd_box(vec2 p, vec2 b, float r) {
 void main() {
     vec2 p = v_local;
     float d;
+    // Tested before the rounding: int() truncates towards zero, so a -1.0
+    // shape would round up to 0 and read as a box.
     int shape = int(v_shape + 0.5);
-    if (shape < 0) {
-        // A glyph: the page holds coverage, and the colour comes from the quad.
-        frag = vec4(v_color.rgb, v_color.a * texture(u_atlas, v_uv).a);
+    if (v_shape < 0.0) {
+        // A glyph: the page holds coverage in its one channel, and the colour
+        // comes from the quad.
+        frag = vec4(v_color.rgb, v_color.a * texture(u_atlas, v_uv).r);
         return;
     }
     if (shape == 1) {

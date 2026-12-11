@@ -143,6 +143,7 @@ GL_TEXTURE_MIN_FILTER, GL_TEXTURE_MAG_FILTER = 0x2801, 0x2800
 GL_TEXTURE_WRAP_S, GL_TEXTURE_WRAP_T = 0x2802, 0x2803
 GL_LINEAR, GL_NEAREST, GL_CLAMP_TO_EDGE = 0x2601, 0x2600, 0x812F
 GL_TEXTURE0, GL_TEXTURE1, GL_TEXTURE2 = 0x84C0, 0x84C1, 0x84C2
+GL_R8, GL_RED, GL_UNPACK_ALIGNMENT = 0x8229, 0x1903, 0x0CF5
 GL_DEPTH_TEST, GL_CULL_FACE, GL_BLEND = 0x0B71, 0x0B44, 0x0BE2
 GL_LESS, GL_LEQUAL = 0x0201, 0x0203
 GL_POLYGON_OFFSET_FILL = 0x8037
@@ -723,7 +724,8 @@ def push_rect(verts, x, y, w, h, shape, colour):
                (cx + hw, cy + hh, 1.0, 1.0), (cx - hw, cy - hh, -1.0, -1.0),
                (cx + hw, cy + hh, 1.0, 1.0), (cx - hw, cy + hh, -1.0, 1.0)]
     for vx, vy, lx, ly in corners:
-        verts.extend([vx, vy, colour[0], colour[1], colour[2], colour[3], lx, ly, shape])
+        # The last two are the atlas coordinate; a shape never reads them.
+        verts.extend([vx, vy, colour[0], colour[1], colour[2], colour[3], lx, ly, shape, 0.0, 0.0])
 
 def push_text(verts, text, x, y, px, colour):
     cx = x
@@ -821,12 +823,26 @@ gl.glBindVertexArray(ui_vao)
 ui_vbo = C.c_uint()
 gl.glGenBuffers(1, C.byref(ui_vbo))
 gl.glBindBuffer(GL_ARRAY_BUFFER, ui_vbo)
-_ui_stride = 9 * 4
-for _loc, _off in ((0, 0), (1, 2 * 4), (2, 6 * 4), (3, 8 * 4)):
+_ui_stride = 11 * 4
+for _loc, _off in ((0, 0), (1, 2 * 4), (2, 6 * 4), (3, 8 * 4), (4, 9 * 4)):
     gl.glEnableVertexAttribArray(_loc)
-    gl.glVertexAttribPointer(_loc, 2 if _loc in (0, 2) else (4 if _loc == 1 else 1),
+    gl.glVertexAttribPointer(_loc, 2 if _loc in (0, 2, 4) else (4 if _loc == 1 else 1),
                              GL_FLOAT, GL_FALSE, _ui_stride, C.c_void_p(_off))
 gl.glBindVertexArray(0)
+
+# The chrome's typeface page, straight out of the app's own atlas.
+_atlas = (ROOT/'src/ui_atlas.bin').read_bytes()
+_ui_atlas = C.c_uint()
+gl.glGenTextures(1, C.byref(_ui_atlas))
+gl.glActiveTexture(GL_TEXTURE0)
+gl.glBindTexture(GL_TEXTURE_2D, _ui_atlas)
+gl.glPixelStorei(GL_UNPACK_ALIGNMENT, 1)
+gl.glTexImage2D(GL_TEXTURE_2D, 0, GL_R8, 256, 512, 0, GL_RED, GL_UNSIGNED_BYTE,
+                (C.c_ubyte * len(_atlas)).from_buffer_copy(_atlas))
+gl.glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR)
+gl.glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR)
+gl.glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE)
+gl.glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE)
 
 verts = []
 Wf, Hf = float(W), float(H)
@@ -1079,14 +1095,17 @@ gl.glBlendFunc(0x0302, 0x0303)  # SRC_ALPHA, ONE_MINUS_SRC_ALPHA
 gl.glUseProgram(ui_prog)
 uniform2f(ui_prog, "u_res", Wf, Hf)
 uniform1f(ui_prog, "u_progress", 0.0)
+gl.glActiveTexture(GL_TEXTURE0)
+gl.glBindTexture(GL_TEXTURE_2D, _ui_atlas)
+gl.glUniform1i(gl.glGetUniformLocation(ui_prog, b"u_atlas"), 0)
 gl.glBindVertexArray(ui_vao)
 gl.glBindBuffer(GL_ARRAY_BUFFER, ui_vbo)
 varr = (C.c_float * len(verts))(*verts)
 gl.glBufferData(GL_ARRAY_BUFFER, C.sizeof(varr), varr, GL_DYNAMIC_DRAW)
-gl.glDrawArrays(GL_TRIANGLES, 0, len(verts) // 9)
+gl.glDrawArrays(GL_TRIANGLES, 0, len(verts) // 11)
 gl.glBindVertexArray(0)
 gl.glDisable(GL_BLEND)
-print("ui triangles:", len(verts) // 9)
+print("ui triangles:", len(verts) // 11)
 
 buf = (C.c_ubyte * (W * H * 4))()
 gl.glReadPixels(0, 0, W, H, GL_RGBA, GL_UNSIGNED_BYTE, buf)

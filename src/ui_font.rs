@@ -7,6 +7,20 @@
 /// The em size the page was rendered at. Every size in the app is this
 /// multiplied by a scale.
 pub const EM: f32 = 40.0;
+/// How tall a capital letter is, as a fraction of the em. The chrome writes
+/// its sizes as cap heights, the way the old grid did, so every measurement
+/// and every quad goes through `scale` and they cannot drift apart.
+pub const CAP: f32 = 0.714;
+
+/// Page pixels to screen pixels at a cap height of `px`.
+pub fn scale(px: f32) -> f32 {
+    // The chrome's `px` was the old grid's unit, where a glyph stood seven of
+    // them tall. Keeping that reading means every size in the layout still
+    // means the size it meant before, and only the drawing changed.
+    let cap = px * 7.0;
+    cap / (CAP * EM)
+}
+
 /// Page width in pixels.
 pub const WIDTH: u16 = 256;
 /// Page height in pixels.
@@ -139,7 +153,7 @@ pub fn glyph(c: char) -> &'static Glyph {
 /// How wide a run of text is at a given pixel size, so a label can be
 /// sized to the space it has before it is drawn.
 pub fn width(text: &str, px: f32) -> f32 {
-    let k = px / EM;
+    let k = scale(px);
     let mut w = 0.0;
     for c in text.chars() {
         w += glyph(c).advance * k;

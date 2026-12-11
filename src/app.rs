@@ -777,7 +777,7 @@ fn screen_ray(camera: &Camera, x: f32, y: f32, w: f32, h: f32) -> (Vec3, Vec3) {
 /// from the coverage there, so text is smooth at any size instead of snapping
 /// to a pixel grid.
 fn push_text(verts: &mut Vec<f32>, text: &str, x: f32, y: f32, px: f32, color: [f32; 4]) {
-    let k = px / crate::ui_font::EM;
+    let k = crate::ui_font::scale(px);
     let mut pen = x;
     for ch in text.chars() {
         let g = crate::ui_font::glyph(ch);
