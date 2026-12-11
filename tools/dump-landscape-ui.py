@@ -6,6 +6,7 @@ using the real hit test, and the glyph and control rectangles are measured.
 """
 import os
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 
@@ -218,10 +219,14 @@ startup_call = """
     if std::env::var_os("STARTUP").is_some() {
         let _px = ((h as f32) / 175.0).clamp(2.0, 3.4);
         push_startup(&mut verts, w as f32, h as f32, _px, _px * 8.6,
-                     "0.104.0", "GLES3", "SCENE-12", 7, "NONE");
+                     VERSION_TEXT, "GLES3", "SCENE-12", 7, "NONE");
     }
 """
-version='const VERSION_TEXT: &str = "harness";'
+# The version the app prints comes from Cargo.toml at build time. The harness
+# reads the same file, so a frame can never carry a number the app would not:
+# a stale version string on a diagnostic line is worse than no line at all.
+_app_version = re.search(r'^version = "(.*?)"', (Path(root) / 'Cargo.toml').read_text(), re.M).group(1)
+version='const VERSION_TEXT: &str = "%s";' % _app_version
 source= (stub+f'#[path="{root}/src/font.rs"] mod font;\n#[path="{root}/src/ui_font.rs"] mod ui_font;\n#[path="{root}/src/shapes.rs"] mod shapes;\n'+version+'\n'
         +cut('#[derive(Clone, Copy, PartialEq)]','/// A camera pose')
         +cut('struct Button {','enum ExportState {')
