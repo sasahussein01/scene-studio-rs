@@ -118,6 +118,16 @@ impl<'a> Adts<'a> {
 /// encoder, so the level is baked into the track rather than played back at
 /// some other volume by whatever app opens it. Clamped, because a level of one
 /// on a loud track would otherwise wrap a sample round and crackle.
+/// How many whole frames of `frame` samples a stream of `samples` per channel
+/// needs, rounding up: a short last frame is padded with silence rather than
+/// dropped, so the track keeps its length.
+pub fn frames_for_samples(samples: usize, frame: usize) -> usize {
+    if frame == 0 {
+        return 0;
+    }
+    (samples + frame - 1) / frame
+}
+
 pub fn apply_volume(pcm: &mut [i16], level: f32) {
     let level = level.clamp(0.0, 1.0);
     if level >= 1.0 {
@@ -298,5 +308,14 @@ mod tests {
         // 0x12; one channel puts 1 in the top of the low nibble.
         assert_eq!(cfg[0], 0x12);
         assert_eq!(cfg[1] & 0x78, 0x08);
+    }
+
+    #[test]
+    fn whole_frames_round_up() {
+        assert_eq!(frames_for_samples(0, 1024), 0);
+        assert_eq!(frames_for_samples(1, 1024), 1);
+        assert_eq!(frames_for_samples(1024, 1024), 1);
+        assert_eq!(frames_for_samples(1025, 1024), 2);
+        assert_eq!(frames_for_samples(44_100, 1024), 44);
     }
 }
