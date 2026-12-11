@@ -116,6 +116,64 @@ extern "C" {
     );
 }
 
+/// Where the export's audio comes from.
+enum Audio {
+    /// The test tone that ships in the build, used while the own-track switch
+    /// is off.
+    Tone(audio_format::Adts<'static>),
+    /// The file he picked, decoded to PCM and encoded to AAC during the export.
+    Own(crate::track_decode::Encoded),
+}
+
+impl Audio {
+    fn sample_rate(&self) -> u32 {
+        match self {
+            Audio::Tone(a) => a.sample_rate,
+            Audio::Own(e) => e.sample_rate,
+        }
+    }
+
+    fn channels(&self) -> u8 {
+        match self {
+            Audio::Tone(a) => a.channels,
+            Audio::Own(e) => e.channels,
+        }
+    }
+
+    /// One frame of AAC is 1024 samples whatever the rate, so the step comes
+    /// from the rate rather than from the file.
+    fn frame_us(&self) -> i64 {
+        match self {
+            Audio::Tone(a) => a.frame_us(),
+            Audio::Own(e) => (1024 * 1_000_000) / e.sample_rate.max(1) as i64,
+        }
+    }
+
+    /// How many frames the clip needs. Both sides round up and wrap, so a track
+    /// shorter than the clip fills it instead of ending early.
+    fn frames_for(&self, clip_us: i64) -> usize {
+        let step = self.frame_us().max(1);
+        match self {
+            Audio::Tone(a) => a.frames_for(clip_us),
+            Audio::Own(_) => (((clip_us + step - 1) / step).max(1)) as usize,
+        }
+    }
+
+    fn frame(&self, index: usize) -> &[u8] {
+        match self {
+            Audio::Tone(a) => a.frame(index),
+            Audio::Own(e) => &e.frames[index % e.frames.len()],
+        }
+    }
+
+    fn config(&self) -> Vec<u8> {
+        match self {
+            Audio::Tone(a) => a.config(),
+            Audio::Own(e) => e.config.clone(),
+        }
+    }
+}
+
 pub struct ExportJob {
     codec: *mut c_void,
     format: *mut c_void,
@@ -136,7 +194,7 @@ pub struct ExportJob {
     audio_next: usize,
     audio_total: usize,
     /// The parsed track, when this build carries audio.
-    audio: Option<audio_format::Adts<'static>>,
+    audio: Option<Audio>,
     muxer_started: bool,
     file: Option<File>,
     pub path: String,
@@ -152,7 +210,7 @@ impl ExportJob {
         path: String,
         file: Option<File>,
         fd: i32,
-        track: Option<String>,
+        track: Option<(String, f32)>,
     ) -> Option<ExportJob> {
         unsafe {
             let format = AMediaFormat_new();
@@ -244,36 +302,36 @@ impl ExportJob {
                 audio_next: 0,
                 audio_total: 0,
                 audio: if EXPORT_AUDIO {
-                    audio_format::Adts::parse(AUDIO_TRACK)
-                } else {
-                    // Nothing to hear, but the decode-and-encode path is called
-                    // here on purpose: while the switch is off this costs
-                    // nothing, and it keeps the module in the binary, so a
-                    // missing symbol or a wrong extern fails the build in CI
-                    // instead of failing on a phone.
-                    if own_track_wanted() {
-                        // The descriptor comes from the file he picked, opened
-                        // read only through the resolver that gave the picker
-                        // its uri. Decoding and encoding happen here; the
-                        // result is not muxed yet, so the export still carries
-                        // no audio while the switch is off.
-                        let opened = track.as_deref().and_then(|uri| {
-                            crate::mediastore::open_track(uri)
-                        });
-                        match opened {
-                            Some((tfd, off, len)) => {
-                                match crate::track_decode::audio_from_track(tfd, off, len, 1.0) {
-                                    Some(enc) => log::info!(
-                                        "own track: {} frames at {} Hz",
-                                        enc.frames.len(),
-                                        enc.sample_rate
-                                    ),
-                                    None => log::info!("own track: nothing decodable"),
+                    // His own file when the switch says so and one is chosen;
+                    // the shipped tone otherwise. The own path is called here
+                    // whatever the switch says, so the module stays in the
+                    // binary and a bad extern fails the build in CI.
+                    let own = if own_track_wanted() {
+                        track.as_ref().and_then(|(uri, level)| {
+                            let (tfd, off, len) = match crate::mediastore::open_track(uri) {
+                                Some(o) => o,
+                                None => {
+                                    log::info!("own track: no descriptor");
+                                    return None;
                                 }
-                            }
-                            None => log::info!("own track: no descriptor"),
+                            };
+                            crate::track_decode::audio_from_track(tfd, off, len, *level)
+                        })
+                    } else {
+                        None
+                    };
+                    match own {
+                        Some(enc) => {
+                            log::info!(
+                                "own track: {} frames at {} Hz",
+                                enc.frames.len(),
+                                enc.sample_rate
+                            );
+                            Some(Audio::Own(enc))
                         }
+                        None => audio_format::Adts::parse(AUDIO_TRACK).map(Audio::Tone),
                     }
+                } else {
                     None
                 },
                 muxer_started: false,
@@ -326,12 +384,12 @@ impl ExportJob {
                     AMediaFormat_setInt32(
                         fmt,
                         b"sample-rate\0".as_ptr() as *const c_char,
-                        a.sample_rate as i32,
+                        a.sample_rate() as i32,
                     );
                     AMediaFormat_setInt32(
                         fmt,
                         b"channel-count\0".as_ptr() as *const c_char,
-                        a.channels as i32,
+                        a.channels() as i32,
                     );
                     AMediaFormat_setBuffer(
                         fmt,

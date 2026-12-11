@@ -318,4 +318,23 @@ mod tests {
         assert_eq!(frames_for_samples(1025, 1024), 2);
         assert_eq!(frames_for_samples(44_100, 1024), 44);
     }
+
+    #[test]
+    fn a_shorter_clip_gets_fewer_frames_and_still_reaches_the_end() {
+        // The same track, exported at three lengths: the count follows the
+        // clip, and the last frame starts before the picture ends, so the
+        // sound covers the clip instead of stopping short of it.
+        let a = Adts::parse(TONE).expect("parses");
+        let step = a.frame_us();
+        let mut last = 0usize;
+        for clip_s in [1i64, 3, 10] {
+            let clip_us = clip_s * 1_000_000;
+            let n = a.frames_for(clip_us);
+            assert!(n >= 1, "no frames for {}s", clip_s);
+            assert!(((n as i64) - 1) * step < clip_us, "the track ends early at {}s", clip_s);
+            assert!((n as i64) * step >= clip_us, "the track stops short at {}s", clip_s);
+            assert!(n > last, "a longer clip needs more frames at {}s", clip_s);
+            last = n;
+        }
+    }
 }
