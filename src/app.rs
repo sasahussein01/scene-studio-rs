@@ -1468,23 +1468,23 @@ fn load_models(app: &AndroidApp) -> Vec<LoadedModel> {
                         let tex = part
                             .image
                             .as_ref()
-                            .and_then(|(b, _m)| crate::glb::decode_png(b, true));
+                            .and_then(|(b, _m)| crate::glb::decode_image(b, true));
                         let nrm = part
                             .normal
                             .as_ref()
-                            .and_then(|(b, _m)| crate::glb::decode_png(b, false));
+                            .and_then(|(b, _m)| crate::glb::decode_image(b, false));
                         let mr = part
                             .mr
                             .as_ref()
-                            .and_then(|(b, _m)| crate::glb::decode_png(b, false));
+                            .and_then(|(b, _m)| crate::glb::decode_image(b, false));
                         let occl = part
                             .occlusion
                             .as_ref()
-                            .and_then(|(b, _m)| crate::glb::decode_png(b, false));
+                            .and_then(|(b, _m)| crate::glb::decode_image(b, false));
                         let emis = part
                             .emissive
                             .as_ref()
-                            .and_then(|(b, _m)| crate::glb::decode_png(b, true));
+                            .and_then(|(b, _m)| crate::glb::decode_image(b, true));
                         parts.push((
                             verts,
                             part.idx.clone(),

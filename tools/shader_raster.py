@@ -254,7 +254,16 @@ f = 1.0 / math.tan(FOV / 2)
 proj = np.array([[f / (W / H), 0, 0, 0], [0, f, 0, 0],
                  [0, 0, (60.0 + 0.1) / (0.1 - 60.0), (2 * 60.0 * 0.1) / (0.1 - 60.0)],
                  [0, 0, -1, 0]])
-MVP = proj @ look(U_CAM, (0, 0, 0))
+# Frame the model: a duck is a hundred units across and a test sphere is one,
+# so the camera is placed from the model's own bounds rather than a constant.
+_lo = pos.min(0)
+_hi = pos.max(0)
+CENTRE = (_lo + _hi) * 0.5
+_RAD = float(np.linalg.norm(_hi - _lo) * 0.5)
+_dir = np.array([0.55, 0.42, 0.72])
+_dir = _dir / np.linalg.norm(_dir)
+U_CAM = CENTRE + _dir * (_RAD * 3.1)
+MVP = proj @ look(U_CAM, CENTRE)
 clip = (MVP @ np.hstack([pos, np.ones((len(pos), 1))]).T).T
 ndc = clip[:, :3] / clip[:, 3:4]
 sx = (ndc[:, 0] * 0.5 + 0.5) * W

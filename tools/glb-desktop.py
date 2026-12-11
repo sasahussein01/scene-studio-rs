@@ -64,6 +64,10 @@ fn main() {
                 if g.material.double_sided { 1 } else { 0 })).unwrap();
             println!("parts {}", g.parts.len());
             for (k, part) in g.parts.iter().enumerate() {
+                match part.image.as_ref().and_then(|(b, _m)| glb::decode_image(b, true)) {
+                    Some((w0, h0, px)) => println!("  part {} base {}x{} {} bytes decoded", k, w0, h0, px.len()),
+                    None => println!("  part {} base not decodable", k),
+                }
                 let mut w: Vec<f32> = Vec::new();
                 for v in part.verts.chunks(8) {
                     w.extend_from_slice(&v[0..6]);
@@ -126,7 +130,7 @@ def build(directory):
     (d / 'src').mkdir(parents=True, exist_ok=True)
     (d / 'Cargo.toml').write_text(
         '[package]\nname = "glbdesk"\nversion = "0.0.0"\nedition = "2021"\n\n'
-        '[dependencies]\npng_crate = { package = "png", version = "0.17" }\nglam = "0.30"\n')
+        '[dependencies]\npng_crate = { package = "png", version = "0.17" }\nglam = "0.30"\njpeg-decoder = "0.3"\n')
     (d / 'src/main.rs').write_text(MAIN)
     subprocess.run([os.environ.get('CARGO', os.path.expanduser('~/.cargo/bin/cargo')), 'build', '--release', '--quiet', '--manifest-path', str(d / 'Cargo.toml')],
                    check=True, env={**os.environ, 'CARGO_TARGET_DIR': str(d / 'target')})

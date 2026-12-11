@@ -710,8 +710,58 @@ fn image_of(
     Ok(bin.get(off..off + len).map(|s| (s.to_vec(), mime)))
 }
 
-/// Decode the base-colour image to tightly packed RGBA8.
-/// Returns (width, height, pixels) or None if the image is not a PNG we can read.
+/// Decode an image to tightly packed RGBA8, PNG or JPEG, which are the two
+/// formats glTF allows. `srgb` is true for a colour image and false for data
+/// such as a normal map, which must be left exactly as the file wrote it.
+pub fn decode_image(bytes: &[u8], srgb: bool) -> Option<(u32, u32, Vec<u8>)> {
+    if bytes.len() > 3 && bytes[0] == 0xFF && bytes[1] == 0xD8 {
+        return decode_jpeg(bytes, srgb);
+    }
+    decode_png(bytes, srgb)
+}
+
+/// A JPEG, widened to RGBA. The decoder gives RGB, grey or CMYK; anything we
+/// cannot widen is refused rather than guessed at.
+fn decode_jpeg(bytes: &[u8], srgb: bool) -> Option<(u32, u32, Vec<u8>)> {
+    let mut dec = jpeg_decoder::Decoder::new(bytes);
+    let px = dec.decode().ok()?;
+    let info = dec.info()?;
+    let (w, h) = (info.width as u32, info.height as u32);
+    if w == 0 || h == 0 || w > 4096 || h > 4096 {
+        return None;
+    }
+    let mut rgba = match info.pixel_format {
+        jpeg_decoder::PixelFormat::RGB24 => px
+            .chunks(3)
+            .flat_map(|p| [p[0], p[1], p[2], 255])
+            .collect::<Vec<u8>>(),
+        jpeg_decoder::PixelFormat::L8 => px.iter().flat_map(|g| [*g, *g, *g, 255]).collect(),
+        jpeg_decoder::PixelFormat::L16 => px
+            .chunks(2)
+            .flat_map(|p| [p[0], p[0], p[0], 255])
+            .collect(),
+        _ => return None,
+    };
+    if rgba.len() != (w as usize) * (h as usize) * 4 {
+        return None;
+    }
+    if srgb {
+        for p in rgba.chunks_mut(4) {
+            for c in 0..3 {
+                let v = p[c] as f32 / 255.0;
+                let lin = if v <= 0.04045 {
+                    v / 12.92
+                } else {
+                    ((v + 0.055) / 1.055).powf(2.4)
+                };
+                p[c] = (lin * 255.0 + 0.5).clamp(0.0, 255.0) as u8;
+            }
+        }
+    }
+    Some((w, h, rgba))
+}
+
+/// Decode a PNG to tightly packed RGBA8.
 pub fn decode_png(bytes: &[u8], srgb: bool) -> Option<(u32, u32, Vec<u8>)> {
     let mut decoder = png_crate::Decoder::new(bytes);
     decoder.set_transformations(png_crate::Transformations::EXPAND);
