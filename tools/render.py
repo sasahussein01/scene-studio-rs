@@ -692,6 +692,26 @@ if _anim:
             uniform1f(scene_prog, _u, 0.0)
         uniform3f(scene_prog, "u_emissive", 0.30, 0.95, 1.20)
         gl.glDrawElements(GL_TRIANGLES, meshes[0][2], GL_UNSIGNED_SHORT, None)
+        # The line from where it stands to where it ends up, so the marker
+        # still reads when the tile is hidden behind the object.
+        _from = (_pos[0], 0.03, _pos[2])
+        _d = (_to[0] - _from[0], 0.0, _to[2] - _from[2])
+        _len = float(np.hypot(_d[0], _d[2]))
+        if _len > 0.05:
+            gl.glBindVertexArray(meshes[0][0])
+            _angle = np.arctan2(_d[0], _d[2])
+            _ms = np.diag([0.05, 0.012, _len, 1.0])
+            uniform_matrix(scene_prog, "u_model",
+                           mat_translate(_from[0] + _d[0] * 0.5, 0.03,
+                                         _from[2] + _d[2] * 0.5)
+                           @ mat_rotate_y(_angle) @ _ms)
+            uniform3f(scene_prog, "u_base", 0.18, 0.55, 0.78)
+            uniform1f(scene_prog, "u_rough", 0.55)
+            uniform1f(scene_prog, "u_metal", 0.0)
+            for _u in ("u_has_tex", "u_has_normal", "u_has_occl", "u_has_emis"):
+                uniform1f(scene_prog, _u, 0.0)
+            uniform3f(scene_prog, "u_emissive", 0.22, 0.80, 1.05)
+            gl.glDrawElements(GL_TRIANGLES, meshes[0][2], GL_UNSIGNED_SHORT, None)
 gl.glBindVertexArray(0)
 
 # ---- post pass to the surface

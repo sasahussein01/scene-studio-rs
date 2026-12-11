@@ -1595,6 +1595,68 @@ impl Renderer {
                             );
                             gl.draw_elements(glow::TRIANGLES, m.count, glow::UNSIGNED_SHORT, 0);
                         }
+                        // A thin line from where it stands to where it ends
+                        // up. The tile alone is hidden the moment the end
+                        // position sits behind the object or under the table;
+                        // the line still says "this one moves, that way".
+                        let from = Vec3::new(_prim.pos.x, 0.03, _prim.pos.z);
+                        let to = Vec3::new(a.to.x, 0.03, a.to.z);
+                        let d = to - from;
+                        let len = d.length();
+                        if len > 0.05 {
+                            for (m, _t, _n, _r, _o, _e, _mat) in self.parts_for(
+                                crate::shapes::pack(crate::shapes::SHAPE_CUBE, 0),
+                            ) {
+                                gl.bind_vertex_array(Some(m.vao));
+                                let model = Mat4::from_translation(from + d * 0.5)
+                                    * Mat4::from_rotation_y(d.x.atan2(d.z))
+                                    * Mat4::from_scale(Vec3::new(0.05, 0.012, len));
+                                gl.uniform_matrix_4_f32_slice(
+                                    gl.get_uniform_location(self.scene_prog, "u_model").as_ref(),
+                                    false,
+                                    &model.to_cols_array(),
+                                );
+                                gl.uniform_3_f32(
+                                    gl.get_uniform_location(self.scene_prog, "u_base").as_ref(),
+                                    0.18,
+                                    0.55,
+                                    0.78,
+                                );
+                                gl.uniform_1_f32(
+                                    gl.get_uniform_location(self.scene_prog, "u_rough").as_ref(),
+                                    0.55,
+                                );
+                                gl.uniform_1_f32(
+                                    gl.get_uniform_location(self.scene_prog, "u_metal").as_ref(),
+                                    0.0,
+                                );
+                                gl.uniform_1_f32(
+                                    gl.get_uniform_location(self.scene_prog, "u_kind").as_ref(),
+                                    0.0,
+                                );
+                                for u in
+                                    ["u_has_tex", "u_has_normal", "u_has_occl", "u_has_emis"]
+                                {
+                                    gl.uniform_1_f32(
+                                        gl.get_uniform_location(self.scene_prog, u).as_ref(),
+                                        0.0,
+                                    );
+                                }
+                                gl.uniform_3_f32(
+                                    gl.get_uniform_location(self.scene_prog, "u_emissive")
+                                        .as_ref(),
+                                    0.22,
+                                    0.80,
+                                    1.05,
+                                );
+                                gl.draw_elements(
+                                    glow::TRIANGLES,
+                                    m.count,
+                                    glow::UNSIGNED_SHORT,
+                                    0,
+                                );
+                            }
+                        }
                     }
                 }
             }
