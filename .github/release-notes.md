@@ -1,6 +1,8 @@
-An exported video now carries the credit line for the bundled CC-BY models, in
-the same corner and the same words as the screen, drawn into the encoded frame
-rather than only the interface. Scenes made of your own models get no line.
+If the full scene shader will not compile or link on the device, or the GLES3
+renderer crashes while building, the app now falls back to the simple renderer
+and says so in one short line at the top of the screen instead of showing a
+black view. The line names the path that is running and why.
 
-The GLES2 fallback's floor grid fades with distance like the main renderer's,
-so the far floor no longer reads as noise on a driver without GLES3.
+The GLES3 scene shader was measured against the limits every GLES3 driver must
+guarantee: 6 of 16 texture units, 46 of 224 fragment uniform vectors, 8 of 256
+vertex uniform vectors, 5 of 16 vertex attributes, 5 of 15 varyings.

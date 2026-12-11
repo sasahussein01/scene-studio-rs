@@ -1919,22 +1919,35 @@ impl Backend {
     }
 }
 
-fn build_backend(gl: std::rc::Rc<glow::Context>, w: i32, h: i32, es3: bool) -> Option<Backend> {
+/// Builds a renderer, and says which path it ended up on when that is not the
+/// full one. A scene shader that will not compile or link on this driver must
+/// never leave a black screen: the simple renderer does not use the new
+/// samplers, so it still draws, and the reason comes back to be shown.
+fn build_backend(
+    gl: std::rc::Rc<glow::Context>,
+    w: i32,
+    h: i32,
+    es3: bool,
+) -> (Option<Backend>, Option<&'static str>) {
+    let mut why = None;
     if es3 {
         if let Some(r) = Renderer::new(std::rc::Rc::clone(&gl), w, h) {
             trace::line("full GLES3 renderer built");
-            return Some(Backend::Full(r));
+            return (Some(Backend::Full(r)), None);
         }
         trace::line("GLES3 renderer unavailable, trying the GLES2 one");
+        why = Some("GLES3 SHADER DID NOT BUILD - SIMPLE PATH");
+    } else {
+        why = Some("NO GLES3 ON THIS DRIVER - SIMPLE PATH");
     }
     match crate::es2::SimpleRenderer::new(gl, w, h) {
         Some(r) => {
             trace::line("GLES2 renderer built");
-            Some(Backend::Simple(r))
+            (Some(Backend::Simple(r)), why)
         }
         None => {
             trace::line("no renderer could be built, staying on a colour");
-            None
+            (None, Some("NO RENDERER COULD BE BUILT"))
         }
     }
 }
@@ -2179,6 +2192,9 @@ pub fn run(app: AndroidApp) {
     };
 
     let mut renderer: Option<Backend> = None;
+    // Which drawing path is running, when it is not the full one, so the screen
+    // can say so instead of leaving a black view with no explanation.
+    let mut backend_note: Option<&'static str> = None;
     let mut window_surface: EGLSurface = std::ptr::null_mut();
     // Whether the one fallback to the other bit depth has been used, so the
     // two attempts cannot turn into a loop.
@@ -3292,14 +3308,19 @@ pub fn run(app: AndroidApp) {
                                 }),
                             );
                             match built {
-                                Ok(Some(r)) => {
+                                Ok((Some(r), why)) => {
                                     renderer = Some(r);
+                                    backend_note = why;
                                     models_uploaded = false;
                                     fail = None;
                                     trace::line("renderer ready, scene up");
+                                    if let Some(n) = why {
+                                        trace::line(n);
+                                    }
                                     crate::stage::set(crate::stage::RENDERER);
                                 }
-                                Ok(None) => {
+                                Ok((None, why)) => {
+                                    backend_note = why;
                                     fail = Some(Failure::new(
                                         FAIL_SHADER,
                                         "SHADER",
@@ -3310,7 +3331,31 @@ pub fn run(app: AndroidApp) {
                                 Err(p) => {
                                     let note = panic_note(&p);
                                     trace::line(&format!("renderer setup panicked: {}", note));
-                                    fail = Some(Failure::new(FAIL_PANIC, "PANIC RENDERER", &note));
+                                    // A panic while building the full renderer
+                                    // is not the end: the simple one may still
+                                    // build, and a picture beats a black screen.
+                                    let retry = std::panic::catch_unwind(
+                                        std::panic::AssertUnwindSafe(|| {
+                                            build_backend(std::rc::Rc::clone(gl), w, h, false)
+                                        }),
+                                    );
+                                    match retry {
+                                        Ok((Some(r), why)) => {
+                                            renderer = Some(r);
+                                            backend_note = Some(
+                                                "GLES3 RENDERER CRASHED - SIMPLE PATH",
+                                            );
+                                            let _ = why;
+                                            models_uploaded = false;
+                                            fail = None;
+                                            trace::line("fell back to the simple renderer");
+                                            crate::stage::set(crate::stage::RENDERER);
+                                        }
+                                        _ => {
+                                            fail =
+                                                Some(Failure::new(FAIL_PANIC, "PANIC RENDERER", &note));
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -3940,6 +3985,21 @@ pub fn run(app: AndroidApp) {
                                 y,
                                 foot_px,
                                 [0.95, 0.72, 0.32, 0.95],
+                            );
+                        }
+                        if let Some(note) = backend_note {
+                            // One short line, top left, whenever the full
+                            // renderer is not the one drawing. A person who
+                            // sees a simpler picture than expected should be
+                            // able to read why.
+                            let px = (h / 190.0).clamp(1.9, 3.2);
+                            push_text(
+                                &mut verts,
+                                note,
+                                px * 3.2,
+                                px * 3.2,
+                                px,
+                                [0.95, 0.82, 0.46, 0.88],
                             );
                         }
                         if demo_card {
