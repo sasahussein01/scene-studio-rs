@@ -471,7 +471,7 @@ pub fn decode_png(bytes: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
     if w == 0 || h == 0 || w > 4096 || h > 4096 {
         return None;
     }
-    let rgba = match info.color_type {
+    let mut rgba = match info.color_type {
         png_crate::ColorType::Rgba => buf,
         png_crate::ColorType::Rgb => buf
             .chunks(3)
@@ -486,6 +486,19 @@ pub fn decode_png(bytes: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
     };
     if rgba.len() != (w as usize) * (h as usize) * 4 {
         return None;
+    }
+    // The image is stored in sRGB; the shader works in linear light, so the
+    // colour channels are decoded here, once, instead of at every sample.
+    for px in rgba.chunks_mut(4) {
+        for c in 0..3 {
+            let v = px[c] as f32 / 255.0;
+            let lin = if v <= 0.04045 {
+                v / 12.92
+            } else {
+                ((v + 0.055) / 1.055).powf(2.4)
+            };
+            px[c] = (lin * 255.0 + 0.5).clamp(0.0, 255.0) as u8;
+        }
     }
     Some((w, h, rgba))
 }

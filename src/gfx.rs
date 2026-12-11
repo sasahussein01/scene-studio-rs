@@ -577,6 +577,9 @@ pub struct Renderer {
     imported: Vec<Option<Mesh>>,
     /// The base-colour image behind each imported slot, when the file had one.
     imported_tex: Vec<Option<glow::Texture>>,
+    /// What the imported file's material said about its surface. Absent for a
+    /// .obj, which keeps the preset material it always had.
+    imported_mat: Vec<Option<crate::glb::Material>>,
     ground: Mesh,
     empty_vao: glow::VertexArray,
     ui_vao: glow::VertexArray,
@@ -854,6 +857,7 @@ impl Renderer {
             library,
             imported: Vec::new(),
             imported_tex: Vec::new(),
+            imported_mat: Vec::new(),
             ground,
             empty_vao,
             ui_vao,
@@ -871,9 +875,11 @@ impl Renderer {
         while self.imported.len() <= slot {
             self.imported.push(None);
             self.imported_tex.push(None);
+            self.imported_mat.push(None);
         }
         self.imported[slot] = Some(m);
         self.imported_tex[slot] = None;
+        self.imported_mat[slot] = None;
     }
 
     /// A model that arrived with its own image: eleven floats a vertex, the
@@ -884,13 +890,16 @@ impl Renderer {
         verts: &[f32],
         idx: &[u16],
         tex: Option<(u32, u32, Vec<u8>)>,
+        mat: Option<crate::glb::Material>,
     ) {
         let m = mesh_uv(&self.gl, verts, idx);
         while self.imported.len() <= slot {
             self.imported.push(None);
             self.imported_tex.push(None);
+            self.imported_mat.push(None);
         }
         self.imported[slot] = Some(m);
+        self.imported_mat[slot] = mat;
         self.imported_tex[slot] = tex.and_then(|(w, h, px)| unsafe {
             let t = self.gl.create_texture().ok()?;
             self.gl.bind_texture(glow::TEXTURE_2D, Some(t));
@@ -1122,7 +1131,20 @@ impl Renderer {
                 // scene read as a render rather than a room.
                 let (rough0, metal) = shapes::material(shapes::material_of(*packed));
                 let j = ((pos[0] * 12.9898 + pos[2] * 78.233).sin() * 43758.5453).fract();
-                let rough = (rough0 * (0.92 + j.abs() * 0.16)).clamp(0.03, 1.0);
+                let mut rough = (rough0 * (0.92 + j.abs() * 0.16)).clamp(0.03, 1.0);
+                let mut metal = metal;
+                let mut base_col = *color;
+                // A file that stated its own material is drawn from those
+                // numbers; every other object keeps the preset.
+                if let Some(mat) = self
+                    .imported_mat
+                    .get(shapes::slot_of(*packed))
+                    .and_then(|m| *m)
+                {
+                    rough = mat.roughness.clamp(0.03, 1.0);
+                    metal = mat.metallic.clamp(0.0, 1.0);
+                    base_col = Vec3::new(mat.base_color[0], mat.base_color[1], mat.base_color[2]);
+                }
                 gl.bind_vertex_array(Some(m.vao));
                 let model = prim_model(*pos, *yaw, *scale);
                 gl.uniform_matrix_4_f32_slice(
@@ -1132,9 +1154,9 @@ impl Renderer {
                 );
                 gl.uniform_3_f32(
                     gl.get_uniform_location(self.scene_prog, "u_base").as_ref(),
-                    color.x,
-                    color.y,
-                    color.z,
+                    base_col.x,
+                    base_col.y,
+                    base_col.z,
                 );
                 gl.uniform_1_f32(
                     gl.get_uniform_location(self.scene_prog, "u_rough").as_ref(),

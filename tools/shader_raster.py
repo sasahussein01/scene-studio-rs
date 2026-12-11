@@ -150,6 +150,9 @@ else:
     verts = np.fromfile('/tmp/glb_verts.bin', np.float32).reshape(-1, 11).astype(np.float64)
     idx = np.fromfile('/tmp/glb_idx.bin', np.uint16).reshape(-1, 3)
     tex = np.asarray(Image.open('/tmp/glb_image.bin').convert('RGB'), dtype=np.float64) / 255.0
+# The app decodes the image from sRGB to linear in glb::decode_png, so the
+# rasteriser does the same here and the two cannot disagree about midtones.
+tex = np.where(tex <= 0.04045, tex / 12.92, ((tex + 0.055) / 1.055) ** 2.4)
 TH, TW = tex.shape[:2]
 
 pos, nrm, col, uv = verts[:, 0:3], verts[:, 3:6], verts[:, 6:9], verts[:, 9:11]

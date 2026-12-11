@@ -1332,7 +1332,13 @@ fn models_dir(app: &AndroidApp) -> Option<std::path::PathBuf> {
 /// must never leave half an object in the scene.
 /// A model read from the files folder: its name, its vertices, its triangles,
 /// and the base-colour image when the file carried one.
-type LoadedModel = (String, Vec<f32>, Vec<u16>, Option<(u32, u32, Vec<u8>)>);
+type LoadedModel = (
+    String,
+    Vec<f32>,
+    Vec<u16>,
+    Option<(u32, u32, Vec<u8>)>,
+    Option<crate::glb::Material>,
+);
 
 fn load_models(app: &AndroidApp) -> Vec<LoadedModel> {
     let mut out: Vec<LoadedModel> = Vec::new();
@@ -1423,7 +1429,7 @@ fn load_models(app: &AndroidApp) -> Vec<LoadedModel> {
                             g.verts_count()
                         )),
                     }
-                    out.push((name, verts, g.idx, tex));
+                    out.push((name, verts, g.idx, tex, Some(g.material)));
                 }
                 Ok(Err(e)) => trace::line(&format!("model {}: {}", name, e)),
                 Err(_) => trace::line(&format!("model {}: the reader panicked, skipped", name)),
@@ -1441,7 +1447,7 @@ fn load_models(app: &AndroidApp) -> Vec<LoadedModel> {
                     m.tris(),
                     m.verts.len() / 6
                 ));
-                out.push((name, m.verts, m.idx, None));
+                out.push((name, m.verts, m.idx, None, None));
             }
             Ok(Err(e)) => trace::line(&format!("model {}: {}", name, e)),
             Err(_) => trace::line(&format!("model {}: the reader panicked, skipped", name)),
@@ -1716,10 +1722,11 @@ impl Backend {
         verts: &[f32],
         idx: &[u16],
         tex: Option<(u32, u32, Vec<u8>)>,
+        mat: Option<crate::glb::Material>,
     ) {
         match self {
-            Backend::Full(r) => r.set_imported_textured(slot, verts, idx, tex),
-            Backend::Simple(r) => r.set_imported_textured(slot, verts, idx, tex),
+            Backend::Full(r) => r.set_imported_textured(slot, verts, idx, tex, mat),
+            Backend::Simple(r) => r.set_imported_textured(slot, verts, idx, tex, mat),
         }
     }
 
@@ -3057,9 +3064,15 @@ pub fn run(app: AndroidApp) {
                     // object draws on whichever path is running.
                     if !models_uploaded {
                         if let Some(r) = renderer.as_mut() {
-                            for (slot, (name, verts, idx, tex)) in models.iter().enumerate() {
-                                if tex.is_some() {
-                                    r.set_imported_textured(slot, verts, idx, tex.clone());
+                            for (slot, (name, verts, idx, tex, mat)) in models.iter().enumerate() {
+                                if mat.is_some() || tex.is_some() {
+                                    r.set_imported_textured(
+                                        slot,
+                                        verts,
+                                        idx,
+                                        tex.clone(),
+                                        *mat,
+                                    );
                                 } else {
                                     r.set_imported(slot, verts, idx);
                                 }
