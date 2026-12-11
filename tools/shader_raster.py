@@ -94,6 +94,8 @@ U_BASE = np.array(_mat[0:3])      # baseColorFactor rgb, straight from the file
 U_ROUGH = _mat[5]                 # roughnessFactor
 U_METAL = _mat[4]                 # metallicFactor
 U_NORMAL_SCALE = _mat[6] if len(_mat) > 6 else 1.0   # normalTexture.scale
+U_ALPHA_MODE = int(_mat[7]) if len(_mat) > 7 else 0   # 0 opaque, 1 mask, 2 blend
+U_ALPHA_CUTOFF = _mat[8] if len(_mat) > 8 else 0.5
 U_KIND = 0.0
 U_WARM = 0.5
 U_SHADOW_ON = 0.0   # one object, nothing to cast onto it; the ground is not drawn
@@ -150,7 +152,9 @@ else:
         raise SystemExit(run.stdout + run.stderr)
     verts = np.fromfile('/tmp/glb_verts.bin', np.float32).reshape(-1, 11).astype(np.float64)
     idx = np.fromfile('/tmp/glb_idx.bin', np.uint16).reshape(-1, 3)
-    tex = np.asarray(Image.open('/tmp/glb_image.bin').convert('RGB'), dtype=np.float64) / 255.0
+    _rgba = np.asarray(Image.open('/tmp/glb_image.bin').convert('RGBA'), dtype=np.float64) / 255.0
+    tex = _rgba[..., :3]
+    tex_a = _rgba[..., 3]
 # The app decodes the image from sRGB to linear in glb::decode_png, so the
 # rasteriser does the same here and the two cannot disagree about midtones.
 tex = np.where(tex <= 0.04045, tex / 12.92, ((tex + 0.055) / 1.055) ** 2.4)
@@ -258,6 +262,18 @@ for tri in idx:
     sub[sel] = z[sel]
 
 covered = np.isfinite(depth)
+if not ROW and U_ALPHA_MODE == 1:
+    # alphaMode MASK: a texel below the cutoff is not drawn at all, which is a
+    # discard in the shader and a hole here.
+    ii = np.where(covered)
+    cu = tuv[covered][:, 0] % 1.0
+    cv = tuv[covered][:, 1] % 1.0
+    ai = np.clip((cu * TW).astype(int), 0, TW - 1)
+    aj = np.clip(((1.0 - cv) * TH).astype(int), 0, TH - 1)
+    alpha_here = tex_a[aj, ai]
+    kill = alpha_here < U_ALPHA_CUTOFF
+    depth[ii[0][kill], ii[1][kill]] = np.inf
+    covered = np.isfinite(depth)
 
 # ---- the shader's maths, on every covered pixel ---------------------------
 n = norm(normal[covered])

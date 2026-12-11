@@ -60,6 +60,14 @@ uniform float u_has_tex;
 uniform sampler2D u_normal;
 uniform float u_normal_scale;
 uniform float u_has_normal;
+// Green is roughness, blue is metalness, both multiplied by the factors the
+// material states. The flag keeps one shader for a mapped surface and one for
+// a surface with a single number.
+uniform sampler2D u_mr;
+uniform float u_has_mr;
+// 0 opaque, 1 mask. A masked texel below the cutoff is thrown away.
+uniform float u_alpha_mode;
+uniform float u_alpha_cutoff;
 uniform vec3 u_cam;
 uniform vec3 u_base;
 uniform float u_rough;
@@ -128,12 +136,23 @@ void main() {
     // The object's colour is the object colour times the colour this part was
     // built with, so one mesh can be a pale shade over a dark stem.
     vec3 tex_rgb = v_col;
+    float tex_a = 1.0;
     if (u_has_tex > 0.5) {
-        tex_rgb = texture(u_albedo, v_uv).rgb;
+        vec4 texel = texture(u_albedo, v_uv);
+        tex_rgb = texel.rgb;
+        tex_a = texel.a;
+    }
+    if (u_alpha_mode > 0.5 && tex_a < u_alpha_cutoff) {
+        discard;
     }
     vec3 base = u_base * tex_rgb;
     float rough = u_rough;
     float metal = u_metal;
+    if (u_has_mr > 0.5) {
+        vec3 mr = texture(u_mr, v_uv).rgb;
+        rough = clamp(mr.g * u_rough, 0.03, 1.0);
+        metal = clamp(mr.b * u_metal, 0.0, 1.0);
+    }
     float ground_fog = 0.0;
     if (u_kind > 0.5) {
         vec2 g = v_world.xz;
@@ -601,6 +620,8 @@ pub struct Renderer {
     imported_mat: Vec<Option<crate::glb::Material>>,
     /// The normal map behind each imported slot, when the file had one.
     imported_nrm: Vec<Option<glow::Texture>>,
+    /// The metallic-roughness map behind each imported slot.
+    imported_mr: Vec<Option<glow::Texture>>,
     ground: Mesh,
     empty_vao: glow::VertexArray,
     ui_vao: glow::VertexArray,
@@ -883,6 +904,7 @@ impl Renderer {
             imported_tex: Vec::new(),
             imported_mat: Vec::new(),
             imported_nrm: Vec::new(),
+            imported_mr: Vec::new(),
             ground,
             empty_vao,
             ui_vao,
@@ -902,11 +924,13 @@ impl Renderer {
             self.imported_tex.push(None);
             self.imported_mat.push(None);
             self.imported_nrm.push(None);
+            self.imported_mr.push(None);
         }
         self.imported[slot] = Some(m);
         self.imported_tex[slot] = None;
         self.imported_mat[slot] = None;
         self.imported_nrm[slot] = None;
+        self.imported_mr[slot] = None;
     }
 
     /// A model that arrived with its own image: eleven floats a vertex, the
@@ -919,6 +943,7 @@ impl Renderer {
         tex: Option<(u32, u32, Vec<u8>)>,
         mat: Option<crate::glb::Material>,
         nrm: Option<(u32, u32, Vec<u8>)>,
+        mr: Option<(u32, u32, Vec<u8>)>,
     ) {
         let m = mesh_uv(&self.gl, verts, idx);
         while self.imported.len() <= slot {
@@ -926,10 +951,36 @@ impl Renderer {
             self.imported_tex.push(None);
             self.imported_mat.push(None);
             self.imported_nrm.push(None);
+            self.imported_mr.push(None);
         }
         self.imported[slot] = Some(m);
         self.imported_mat[slot] = mat;
         self.imported_tex[slot] = tex.and_then(|(w, h, px)| unsafe {
+            let t = self.gl.create_texture().ok()?;
+            self.gl.bind_texture(glow::TEXTURE_2D, Some(t));
+            self.gl.tex_image_2d(
+                glow::TEXTURE_2D,
+                0,
+                glow::RGBA as i32,
+                w as i32,
+                h as i32,
+                0,
+                glow::RGBA,
+                glow::UNSIGNED_BYTE,
+                glow::PixelUnpackData::Slice(Some(&px)),
+            );
+            self.gl
+                .tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_MIN_FILTER, glow::LINEAR as i32);
+            self.gl
+                .tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_MAG_FILTER, glow::LINEAR as i32);
+            self.gl
+                .tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_WRAP_S, glow::REPEAT as i32);
+            self.gl
+                .tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_WRAP_T, glow::REPEAT as i32);
+            self.gl.bind_texture(glow::TEXTURE_2D, None);
+            Some(t)
+        });
+        self.imported_mr[slot] = mr.and_then(|(w, h, px)| unsafe {
             let t = self.gl.create_texture().ok()?;
             self.gl.bind_texture(glow::TEXTURE_2D, Some(t));
             self.gl.tex_image_2d(
@@ -1266,6 +1317,37 @@ impl Renderer {
                     gl.bind_texture(glow::TEXTURE_2D, Some(t));
                     gl.active_texture(glow::TEXTURE0);
                 }
+                let mr_tex = self
+                    .imported_mr
+                    .get(shapes::slot_of(*packed))
+                    .and_then(|t| *t);
+                gl.uniform_1_f32(
+                    gl.get_uniform_location(self.scene_prog, "u_has_mr").as_ref(),
+                    if mr_tex.is_some() { 1.0 } else { 0.0 },
+                );
+                if let Some(t) = mr_tex {
+                    gl.uniform_1_i32(
+                        gl.get_uniform_location(self.scene_prog, "u_mr").as_ref(),
+                        5,
+                    );
+                    gl.active_texture(glow::TEXTURE5);
+                    gl.bind_texture(glow::TEXTURE_2D, Some(t));
+                    gl.active_texture(glow::TEXTURE0);
+                }
+                let (alpha_mode, alpha_cutoff) = self
+                    .imported_mat
+                    .get(shapes::slot_of(*packed))
+                    .and_then(|m| *m)
+                    .map(|m| (m.alpha_mode as f32, m.alpha_cutoff))
+                    .unwrap_or((0.0, 0.5));
+                gl.uniform_1_f32(
+                    gl.get_uniform_location(self.scene_prog, "u_alpha_mode").as_ref(),
+                    if tex.is_some() { alpha_mode } else { 0.0 },
+                );
+                gl.uniform_1_f32(
+                    gl.get_uniform_location(self.scene_prog, "u_alpha_cutoff").as_ref(),
+                    alpha_cutoff,
+                );
                 gl.draw_elements(glow::TRIANGLES, m.count, glow::UNSIGNED_SHORT, 0);
             }
             // Selection: the same primitive again, larger and brighter, so the

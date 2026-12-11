@@ -1339,6 +1339,7 @@ type LoadedModel = (
     Option<(u32, u32, Vec<u8>)>,
     Option<crate::glb::Material>,
     Option<(u32, u32, Vec<u8>)>,
+    Option<(u32, u32, Vec<u8>)>,
 );
 
 /// Tangents for a mesh that arrived without them, from the positions and the
@@ -1464,6 +1465,7 @@ fn load_models(app: &AndroidApp) -> Vec<LoadedModel> {
                         .normal
                         .as_ref()
                         .and_then(|(b, _m)| crate::glb::decode_png(b, false));
+                    let mr = g.mr.as_ref().and_then(|(b, _m)| crate::glb::decode_png(b, false));
                     match &tex {
                         Some((w, h, px)) => trace::line(&format!(
                             "model {}: {} triangles, {} vertices, image {}x{} ({} bytes)",
@@ -1482,7 +1484,7 @@ fn load_models(app: &AndroidApp) -> Vec<LoadedModel> {
                         )),
                     }
                     add_tangents(&mut verts, &g.idx);
-                    out.push((name, verts, g.idx, tex, Some(g.material), nrm));
+                    out.push((name, verts, g.idx, tex, Some(g.material), nrm, mr));
                 }
                 Ok(Err(e)) => trace::line(&format!("model {}: {}", name, e)),
                 Err(_) => trace::line(&format!("model {}: the reader panicked, skipped", name)),
@@ -1500,7 +1502,7 @@ fn load_models(app: &AndroidApp) -> Vec<LoadedModel> {
                     m.tris(),
                     m.verts.len() / 6
                 ));
-                out.push((name, m.verts, m.idx, None, None, None));
+                out.push((name, m.verts, m.idx, None, None, None, None));
             }
             Ok(Err(e)) => trace::line(&format!("model {}: {}", name, e)),
             Err(_) => trace::line(&format!("model {}: the reader panicked, skipped", name)),
@@ -1777,10 +1779,11 @@ impl Backend {
         tex: Option<(u32, u32, Vec<u8>)>,
         mat: Option<crate::glb::Material>,
         nrm: Option<(u32, u32, Vec<u8>)>,
+        mr: Option<(u32, u32, Vec<u8>)>,
     ) {
         match self {
-            Backend::Full(r) => r.set_imported_textured(slot, verts, idx, tex, mat, nrm),
-            Backend::Simple(r) => r.set_imported_textured(slot, verts, idx, tex, mat, nrm),
+            Backend::Full(r) => r.set_imported_textured(slot, verts, idx, tex, mat, nrm, mr),
+            Backend::Simple(r) => r.set_imported_textured(slot, verts, idx, tex, mat, nrm, mr),
         }
     }
 
@@ -3118,7 +3121,7 @@ pub fn run(app: AndroidApp) {
                     // object draws on whichever path is running.
                     if !models_uploaded {
                         if let Some(r) = renderer.as_mut() {
-                            for (slot, (name, verts, idx, tex, mat, nrm)) in models.iter().enumerate() {
+                            for (slot, (name, verts, idx, tex, mat, nrm, mr)) in models.iter().enumerate() {
                                 if mat.is_some() || tex.is_some() {
                                     r.set_imported_textured(
                                         slot,
@@ -3127,6 +3130,7 @@ pub fn run(app: AndroidApp) {
                                         tex.clone(),
                                         *mat,
                                         nrm.clone(),
+                                        mr.clone(),
                                     );
                                 } else {
                                     r.set_imported(slot, verts, idx);

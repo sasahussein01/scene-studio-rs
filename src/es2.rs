@@ -290,6 +290,7 @@ impl SimpleRenderer {
         _tex: Option<(u32, u32, Vec<u8>)>,
         _mat: Option<crate::glb::Material>,
         _nrm: Option<(u32, u32, Vec<u8>)>,
+        _mr: Option<(u32, u32, Vec<u8>)>,
     ) {
         let mut nine = Vec::with_capacity(verts.len() / 14 * 9);
         for v in verts.chunks(14) {
