@@ -112,6 +112,58 @@ impl<'a> Adts<'a> {
     }
 }
 
+/// Applies a level to 16-bit PCM in place.
+///
+/// This is where the volume he sets is applied: on the samples, before the
+/// encoder, so the level is baked into the track rather than played back at
+/// some other volume by whatever app opens it. Clamped, because a level of one
+/// on a loud track would otherwise wrap a sample round and crackle.
+pub fn apply_volume(pcm: &mut [i16], level: f32) {
+    let level = level.clamp(0.0, 1.0);
+    if level >= 1.0 {
+        return;
+    }
+    for s in pcm.iter_mut() {
+        let scaled = (*s as f32) * level;
+        *s = scaled.clamp(i16::MIN as f32, i16::MAX as f32) as i16;
+    }
+}
+
+/// Turns interleaved PCM of one channel count into another: mono to stereo is
+/// the common case, because a phone's decoder hands back mono for a voice memo
+/// and the encoder wants what the muxer was told.
+pub fn convert_channels(pcm: &[i16], from: u8, to: u8) -> Vec<i16> {
+    if from == to || from == 0 || to == 0 {
+        return pcm.to_vec();
+    }
+    let frames = pcm.len() / from as usize;
+    let mut out = Vec::with_capacity(frames * to as usize);
+    for f in 0..frames {
+        let base = f * from as usize;
+        match (from, to) {
+            // One channel out: average what is there.
+            (_, 1) => {
+                let sum: i32 = (0..from as usize).map(|c| pcm[base + c] as i32).sum();
+                out.push((sum / from as i32) as i16);
+            }
+            // One channel in, more out: the same sample in every channel.
+            (1, _) => {
+                for _ in 0..to {
+                    out.push(pcm[base]);
+                }
+            }
+            // Anything else: copy what fits and repeat the last channel.
+            _ => {
+                for c in 0..to as usize {
+                    let src = base + c.min(from as usize - 1);
+                    out.push(pcm[src]);
+                }
+            }
+        }
+    }
+    out
+}
+
 /// When to hand each audio frame to the muxer, given the video's own clock.
 ///
 /// The muxer wants samples in presentation order across both tracks, and the
@@ -187,6 +239,35 @@ mod tests {
         cut[0] = 0xFF;
         let parsed = Adts::parse(&cut);
         assert!(parsed.is_none() || parsed.unwrap().frame_count() > 0);
+    }
+
+    #[test]
+    fn the_level_is_applied_to_the_samples_without_wrapping() {
+        let mut pcm = vec![1000i16, -1000, 32767, -32768];
+        apply_volume(&mut pcm, 0.5);
+        assert_eq!(pcm, vec![500, -500, 16383, -16384]);
+        // Full level changes nothing at all.
+        let mut same = vec![1000i16, -1000];
+        apply_volume(&mut same, 1.0);
+        assert_eq!(same, vec![1000, -1000]);
+        // And the loudest sample at full level stays the loudest sample rather
+        // than wrapping to the quietest.
+        let mut loud = vec![i16::MAX, i16::MIN];
+        apply_volume(&mut loud, 1.0);
+        assert_eq!(loud, vec![i16::MAX, i16::MIN]);
+    }
+
+    #[test]
+    fn channels_are_converted_the_way_a_phone_needs() {
+        // Mono voice memo to stereo: the same sample twice.
+        assert_eq!(convert_channels(&[10, 20], 1, 2), vec![10, 10, 20, 20]);
+        // Stereo to mono: the average, so nothing is lost outright.
+        assert_eq!(convert_channels(&[10, 30, -10, -30], 2, 1), vec![20, -20]);
+        // Same in, same out.
+        assert_eq!(convert_channels(&[1, 2, 3], 1, 1), vec![1, 2, 3]);
+        // A frame count that does not divide evenly drops the partial frame
+        // rather than reading past the end.
+        assert_eq!(convert_channels(&[10, 20, 30], 2, 1), vec![15]);
     }
 
     #[test]
