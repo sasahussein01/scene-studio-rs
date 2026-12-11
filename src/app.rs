@@ -770,28 +770,42 @@ fn screen_ray(camera: &Camera, x: f32, y: f32, w: f32, h: f32) -> (Vec3, Vec3) {
     (a, (b - a).normalize())
 }
 
-/// Draws a string with the pixel font.
+/// Draws a string with the chrome's typeface.
+///
+/// One quad a glyph, cut from the page in `ui_font`. A quad carries a negative
+/// shape id, which the UI shader reads as "sample the page": glyph edges come
+/// from the coverage there, so text is smooth at any size instead of snapping
+/// to a pixel grid.
 fn push_text(verts: &mut Vec<f32>, text: &str, x: f32, y: f32, px: f32, color: [f32; 4]) {
-    let mut cx = x;
+    let k = px / crate::ui_font::EM;
+    let mut pen = x;
     for ch in text.chars() {
-        if let Some(cols) = crate::font::glyph(ch) {
-            for (col, mask) in cols.iter().enumerate() {
-                for row in 0..7u8 {
-                    if mask & (1 << row) != 0 {
-                        push_rect(
-                            verts,
-                            cx + col as f32 * px,
-                            y + row as f32 * px,
-                            px,
-                            px,
-                            0.0,
-                            color,
-                        );
-                    }
-                }
+        let g = crate::ui_font::glyph(ch);
+        if g.w > 0 && g.h > 0 {
+            let gw = g.w as f32 * k;
+            let gh = g.h as f32 * k;
+            let gx = pen + g.left as f32 * k;
+            let gy = y + g.top as f32 * k;
+            let u0 = g.x as f32 / crate::ui_font::WIDTH as f32;
+            let v0 = g.y as f32 / crate::ui_font::HEIGHT as f32;
+            let u1 = (g.x + g.w) as f32 / crate::ui_font::WIDTH as f32;
+            let v1 = (g.y + g.h) as f32 / crate::ui_font::HEIGHT as f32;
+            let (x0, y0, x1, y1) = (gx, gy, gx + gw, gy + gh);
+            let quad = [
+                (x0, y0, -1.0f32, -1.0f32, u0, v0),
+                (x1, y0, 1.0, -1.0, u1, v0),
+                (x1, y1, 1.0, 1.0, u1, v1),
+                (x0, y0, -1.0, -1.0, u0, v0),
+                (x1, y1, 1.0, 1.0, u1, v1),
+                (x0, y1, -1.0, 1.0, u0, v1),
+            ];
+            for (qx, qy, lx, ly, u, v) in quad {
+                verts.extend_from_slice(&[
+                    qx, qy, color[0], color[1], color[2], color[3], lx, ly, -1.0, u, v,
+                ]);
             }
         }
-        cx += 6.0 * px;
+        pen += g.advance * k;
     }
 }
 
@@ -817,7 +831,11 @@ fn push_rect(
         (cx - hw, cy + hh, -1.0, 1.0),
     ];
     for (px, py, lx, ly) in corners {
-        verts.extend_from_slice(&[px, py, color[0], color[1], color[2], color[3], lx, ly, shape]);
+        // The last two are the atlas coordinate. A shape draws from its own
+        // signed distance, so its uv is never read.
+        verts.extend_from_slice(&[
+            px, py, color[0], color[1], color[2], color[3], lx, ly, shape, 0.0, 0.0,
+        ]);
     }
 }
 

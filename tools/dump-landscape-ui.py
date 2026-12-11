@@ -54,7 +54,7 @@ tail='''
 }
 '''
 version=cut('const VERSION_TEXT:', '\n')
-source= (stub+f'#[path="{root}/src/font.rs"] mod font;\n'+version+'\n'
+source= (stub+f'#[path="{root}/src/font.rs"] mod font;\n#[path="{root}/src/ui_font.rs"] mod ui_font;\n'+version+'\n'
         +cut('#[derive(Clone, Copy, PartialEq)]','/// A camera pose')
         +cut('struct Button {','enum ExportState {')
         +cut('fn build_buttons(', '/// Take a copy')

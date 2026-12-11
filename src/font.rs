@@ -89,8 +89,7 @@ pub fn runs(text: &str, x: f32, y: f32, px: f32) -> Vec<(f32, f32, f32, f32)> {
 
 /// Width in pixels of a string drawn at the given pixel size.
 pub fn width(text: &str, px: f32) -> f32 {
-    if text.is_empty() {
-        return 0.0;
-    }
-    text.chars().count() as f32 * 6.0 * px - px
+    // The chrome is drawn with the proportional page now, so a measurement has
+    // to come from the same place the drawing does.
+    crate::ui_font::width(text, px)
 }

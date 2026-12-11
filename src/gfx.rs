@@ -418,16 +418,19 @@ layout(location=0) in vec2 a_pos;
 layout(location=1) in vec4 a_color;
 layout(location=2) in vec2 a_local;
 layout(location=3) in float a_shape;
+layout(location=4) in vec2 a_uv;
 uniform vec2 u_res;
 out vec4 v_color;
 out vec2 v_local;
 out float v_shape;
+out vec2 v_uv;
 void main() {
     vec2 p = a_pos / u_res * 2.0 - 1.0;
     gl_Position = vec4(p.x, -p.y, 0.0, 1.0);
     v_color = a_color;
     v_local = a_local;
     v_shape = a_shape;
+    v_uv = a_uv;
 }
 "#;
 
@@ -436,6 +439,8 @@ precision highp float;
 in vec4 v_color;
 in vec2 v_local;
 in float v_shape;
+in vec2 v_uv;
+uniform sampler2D u_atlas;
 uniform float u_progress;
 out vec4 frag;
 float sd_box(vec2 p, vec2 b, float r) {
@@ -446,6 +451,11 @@ void main() {
     vec2 p = v_local;
     float d;
     int shape = int(v_shape + 0.5);
+    if (shape < 0) {
+        // A glyph: the page holds coverage, and the colour comes from the quad.
+        frag = vec4(v_color.rgb, v_color.a * texture(u_atlas, v_uv).a);
+        return;
+    }
     if (shape == 1) {
         d = length(p) - 0.86;
     } else if (shape == 2) {
@@ -550,6 +560,7 @@ pub struct Renderer {
     empty_vao: glow::VertexArray,
     ui_vao: glow::VertexArray,
     ui_vbo: glow::Buffer,
+    ui_atlas: glow::Texture,
     targets: Vec<Target>,
     pub width: i32,
     pub height: i32,
@@ -747,7 +758,7 @@ impl Renderer {
             gl.bind_vertex_array(Some(uvao));
             let uvbo = gl.create_buffer().expect("ui vbo");
             gl.bind_buffer(glow::ARRAY_BUFFER, Some(uvbo));
-            let stride = 9 * 4;
+            let stride = 11 * 4;
             gl.enable_vertex_attrib_array(0);
             gl.vertex_attrib_pointer_f32(0, 2, glow::FLOAT, false, stride, 0);
             gl.enable_vertex_attrib_array(1);
@@ -756,8 +767,34 @@ impl Renderer {
             gl.vertex_attrib_pointer_f32(2, 2, glow::FLOAT, false, stride, 6 * 4);
             gl.enable_vertex_attrib_array(3);
             gl.vertex_attrib_pointer_f32(3, 1, glow::FLOAT, false, stride, 8 * 4);
+            gl.enable_vertex_attrib_array(4);
+            gl.vertex_attrib_pointer_f32(4, 2, glow::FLOAT, false, stride, 9 * 4);
             gl.bind_vertex_array(None);
             (empty, uvao, uvbo)
+        };
+        // The chrome's typeface page. One byte a texel of coverage, so it is a
+        // single-channel texture and the shader reads the alpha it multiplies.
+        let ui_atlas = unsafe {
+            let t = gl.create_texture().expect("atlas");
+            gl.bind_texture(glow::TEXTURE_2D, Some(t));
+            gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_MIN_FILTER, glow::LINEAR as i32);
+            gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_MAG_FILTER, glow::LINEAR as i32);
+            gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_WRAP_S, glow::CLAMP_TO_EDGE as i32);
+            gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_WRAP_T, glow::CLAMP_TO_EDGE as i32);
+            gl.pixel_store_i32(glow::UNPACK_ALIGNMENT, 1);
+            gl.tex_image_2d(
+                glow::TEXTURE_2D,
+                0,
+                glow::R8 as i32,
+                crate::ui_font::WIDTH as i32,
+                crate::ui_font::HEIGHT as i32,
+                0,
+                glow::RED,
+                glow::UNSIGNED_BYTE,
+                glow::PixelUnpackData::Slice(Some(crate::ui_font::PAGE)),
+            );
+            gl.bind_texture(glow::TEXTURE_2D, None);
+            t
         };
         let targets = vec![create_target(&gl, width.max(1), height.max(1))];
         unsafe {
@@ -781,6 +818,7 @@ impl Renderer {
             empty_vao,
             ui_vao,
             ui_vbo,
+            ui_atlas,
             targets,
             width,
             height,
@@ -1144,6 +1182,9 @@ impl Renderer {
             gl.enable(glow::BLEND);
             gl.blend_func(glow::SRC_ALPHA, glow::ONE_MINUS_SRC_ALPHA);
             gl.use_program(Some(self.ui_prog));
+            gl.active_texture(glow::TEXTURE0);
+            gl.bind_texture(glow::TEXTURE_2D, Some(self.ui_atlas));
+            gl.uniform_1_i32(gl.get_uniform_location(self.ui_prog, "u_atlas").as_ref(), 0);
             gl.uniform_2_f32(
                 gl.get_uniform_location(self.ui_prog, "u_res").as_ref(),
                 self.width as f32,
@@ -1156,7 +1197,7 @@ impl Renderer {
             gl.bind_vertex_array(Some(self.ui_vao));
             gl.bind_buffer(glow::ARRAY_BUFFER, Some(self.ui_vbo));
             gl.buffer_data_u8_slice(glow::ARRAY_BUFFER, bytemuck::cast_slice(verts), glow::DYNAMIC_DRAW);
-            gl.draw_arrays(glow::TRIANGLES, 0, (verts.len() / 9) as i32);
+            gl.draw_arrays(glow::TRIANGLES, 0, (verts.len() / 11) as i32);
             gl.bind_vertex_array(None);
             gl.disable(glow::BLEND);
             gl.enable(glow::DEPTH_TEST);
