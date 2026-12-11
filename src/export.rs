@@ -187,6 +187,8 @@ pub struct ExportJob {
     muxer_started: bool,
     file: Option<File>,
     pub path: String,
+    /// The name the file was given, so the app can tell him what to look for.
+    pub name: String,
 }
 
 /// Decides where the export's audio comes from, at run time.
@@ -233,6 +235,7 @@ impl ExportJob {
         file: Option<File>,
         fd: i32,
         track: Option<(String, f32)>,
+        name: String,
     ) -> Option<ExportJob> {
         unsafe {
             let format = AMediaFormat_new();
@@ -327,6 +330,7 @@ impl ExportJob {
                 muxer_started: false,
                 file,
                 path,
+                name,
             })
         }
     }

@@ -2245,6 +2245,53 @@ fn place_name(place: u8) -> &'static str {
     }
 }
 
+/// The phone's own clock, for the name a person will read.
+#[repr(C)]
+struct Tm {
+    tm_sec: i32,
+    tm_min: i32,
+    tm_hour: i32,
+    tm_mday: i32,
+    tm_mon: i32,
+    tm_year: i32,
+    tm_wday: i32,
+    tm_yday: i32,
+    tm_isdst: i32,
+    tm_gmtoff: i64,
+    tm_zone: *const i8,
+}
+
+extern "C" {
+    fn localtime_r(t: *const i64, out: *mut Tm) -> *mut Tm;
+}
+
+/// What the export is called: what it is, and when it was made, in the phone's
+/// own time zone.
+///
+/// A name he can read in the gallery, rather than a number that means nothing
+/// to him: the file is the thing he looks for afterwards, and the moment he
+/// cannot find it is the moment he decides the app is no good.
+fn export_name() -> String {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    let mut tm: Tm = unsafe { std::mem::zeroed() };
+    let ok = unsafe { !localtime_r(&now, &mut tm).is_null() };
+    if !ok {
+        // No clock, no date: the seconds still keep two exports apart.
+        return format!("Scene Studio {}.mp4", now);
+    }
+    format!(
+        "Scene Studio {:04}-{:02}-{:02} {:02}-{:02}.mp4",
+        tm.tm_year + 1900,
+        tm.tm_mon + 1,
+        tm.tm_mday,
+        tm.tm_hour,
+        tm.tm_min
+    )
+}
+
 /// What the first seconds of a launch say, in the order they are drawn.
 ///
 /// Kept as a plain function so the words can be measured without a phone: the
@@ -2332,11 +2379,7 @@ fn start_export(
     bitrate: i32,
     track: Option<(String, f32)>,
 ) -> Option<ExportJob> {
-    let stamp = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
-    let name = format!("scene-{}.mp4", stamp);
+    let name = export_name();
     let frames = (seconds.max(1)) * fps.max(1);
 
     // The gallery first: a video he cannot find is worse than no video. If
@@ -2354,6 +2397,7 @@ fn start_export(
             None,
             target.fd,
             track.clone(),
+            name.clone(),
         )?
     } else {
         let dir = app.external_data_path()?;
@@ -2380,6 +2424,7 @@ fn start_export(
             Some(file),
             fd,
             track,
+            name.clone(),
         )?
     };
 
@@ -4249,9 +4294,21 @@ pub fn run(app: AndroidApp) {
                     e.release_current();
                     e.destroy_surface(surface);
                 }
+                let name = job.name.clone();
                 let path = job.finish();
                 crate::mediastore::stop_export_service();
                 trace::line(&format!("export finished: {}", path));
+                // Say where it went, in words, at the moment it lands: a file
+                // he cannot find is the same as a file that was never written.
+                let said = if path.starts_with("content://") {
+                    format!(
+                        "SAVED TO THE GALLERY\nMOVIES / SCENE STUDIO\n{}",
+                        name
+                    )
+                } else {
+                    format!("SAVED\n{}", path)
+                };
+                note = Some((Instant::now(), said));
                 export_state = ExportState::Finished(Instant::now(), path);
             }
             if let (Some(e), false) = (&egl, window_surface.is_null()) {
