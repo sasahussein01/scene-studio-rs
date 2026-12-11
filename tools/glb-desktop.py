@@ -26,6 +26,11 @@ fn main() {
             }
             std::fs::write("/tmp/glb_verts.bin", bytemuck_ish(&widened)).unwrap();
             std::fs::write("/tmp/glb_idx.bin", bytemuck_ish_u16(&g.idx)).unwrap();
+            println!("material base {:?} metallic {:.3} roughness {:.3}",
+                g.material.base_color, g.material.metallic, g.material.roughness);
+            std::fs::write("/tmp/glb_mat.txt", format!("{} {} {} {} {} {}",
+                g.material.base_color[0], g.material.base_color[1], g.material.base_color[2],
+                g.material.base_color[3], g.material.metallic, g.material.roughness)).unwrap();
             println!("verts {} tris {} uv u[{:.3},{:.3}] v[{:.3},{:.3}]",
                 g.verts_count(), g.tris(), uv.0, uv.1, uv.2, uv.3);
             match &g.image {

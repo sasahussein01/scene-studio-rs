@@ -17,6 +17,28 @@ pub struct Glb {
     pub idx: Vec<u16>,
     /// The base-colour image bytes exactly as stored, with its mime type.
     pub image: Option<(Vec<u8>, String)>,
+    /// What the material says about how the surface behaves.
+    pub material: Material,
+}
+
+/// The metallic-roughness values a glTF material carries. The defaults are the
+/// ones the specification gives a material that leaves them out: white, fully
+/// metallic, fully rough.
+#[derive(Clone, Copy)]
+pub struct Material {
+    pub base_color: [f32; 4],
+    pub metallic: f32,
+    pub roughness: f32,
+}
+
+impl Default for Material {
+    fn default() -> Self {
+        Material {
+            base_color: [1.0, 1.0, 1.0, 1.0],
+            metallic: 1.0,
+            roughness: 1.0,
+        }
+    }
 }
 
 impl Glb {
@@ -361,11 +383,25 @@ pub fn parse(bytes: &[u8]) -> Result<Glb, String> {
 
     // The base colour image: material -> texture -> image -> bufferView.
     let mut image = None;
+    let mut material = Material::default();
     if let Some(mat) = prim
         .get("material")
         .and_then(|m| m.int())
         .and_then(|i| json.get("materials").and_then(|m| m.at(i)))
     {
+        if let Some(pbr) = mat.get("pbrMetallicRoughness") {
+            if let Some(c) = pbr.get("baseColorFactor").and_then(|v| v.nums()) {
+                if c.len() == 4 {
+                    material.base_color = [c[0] as f32, c[1] as f32, c[2] as f32, c[3] as f32];
+                }
+            }
+            if let Some(m) = pbr.get("metallicFactor").and_then(|v| v.num()) {
+                material.metallic = m as f32;
+            }
+            if let Some(r) = pbr.get("roughnessFactor").and_then(|v| v.num()) {
+                material.roughness = r as f32;
+            }
+        }
         if let Some(tex) = mat
             .get("pbrMetallicRoughness")
             .and_then(|p| p.get("baseColorTexture"))
@@ -400,10 +436,23 @@ pub fn parse(bytes: &[u8]) -> Result<Glb, String> {
         verts.extend_from_slice(&[nrm[i * 3], nrm[i * 3 + 1], nrm[i * 3 + 2]]);
         verts.extend_from_slice(&[uv[i * 2], uv[i * 2 + 1]]);
     }
-    Ok(Glb { verts, idx, image })
+    Ok(Glb {
+        verts,
+        idx,
+        image,
+        material,
+    })
 }
 
 impl Json {
+    /// The numbers of an array, if this is one and every entry is a number.
+    fn nums(&self) -> Option<Vec<f64>> {
+        match self {
+            Json::Arr(items) => items.iter().map(|v| v.num()).collect(),
+            _ => None,
+        }
+    }
+
     fn text_or(&self, key: &str) -> Option<&str> {
         self.get(key).and_then(|v| v.text())
     }

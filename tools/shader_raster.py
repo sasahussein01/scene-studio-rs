@@ -36,6 +36,26 @@ def mix(a, b, t):
     return a + (b - a) * t
 
 
+def smoothstep(e0, e1, x):
+    t = np.clip((x - e0) / (e1 - e0), 0.0, 1.0)
+    return t * t * (3.0 - 2.0 * t)
+
+
+def env_at(d):
+    """The studio the surface stands in, as a function of direction: sky above,
+    floor bounce below, and the key light's disc where the reflection points at
+    it. This is what a metal has to reflect and what a rough surface has to
+    blur; a flat fill cannot do either."""
+    up = np.clip(d[:, 1] * 0.5 + 0.5, 0.0, 1.0)
+    sky_h = mix(SKY_H_LO, SKY_H_HI, U_WARM)
+    sky_z = mix(SKY_Z_LO, SKY_Z_HI, U_WARM)
+    e = mix(sky_h, sky_z, smoothstep(0.46, 1.0, up)[:, None])
+    e = mix(e, np.array([0.045, 0.045, 0.050]), smoothstep(0.46, 0.05, up)[:, None])
+    disc = np.maximum(d @ SUN, 0.0) ** SUN_DISC_POW * SUN_DISC_SCALE
+    e = e + mix(np.array([0.80, 0.88, 1.00]), np.array([1.00, 0.90, 0.72]), U_WARM) * disc[:, None]
+    return e
+
+
 def norm(v):
     n = np.linalg.norm(v, axis=-1, keepdims=True)
     return v / np.maximum(n, 1e-12)
@@ -69,9 +89,10 @@ FLAT_FILL_POW = need(r'pow\(max\(dot\(n, hf\), 0\.0\), ([\d\.]+)\)', 'fill highl
 FLAT_FILL_SCALE = need(r'pow\(max\(dot\(n, hf\), 0\.0\), [\d\.]+\) \* ([\d\.]+) \* ndf;', 'fill highlight scale')
 
 # ---- uniforms this frame uses (the app's defaults) ------------------------
-U_BASE = np.array([1.0, 1.0, 1.0])
-U_ROUGH = 0.55
-U_METAL = 0.0
+_mat = [float(x) for x in open('/tmp/glb_mat.txt').read().split()]
+U_BASE = np.array(_mat[0:3])      # baseColorFactor rgb, straight from the file
+U_ROUGH = _mat[5]                 # roughnessFactor
+U_METAL = _mat[4]                 # metallicFactor
 U_KIND = 0.0
 U_WARM = 0.5
 U_SHADOW_ON = 0.0   # one object, nothing to cast onto it; the ground is not drawn
@@ -185,8 +206,9 @@ ndf = np.maximum(n @ fl, 0.0)
 vis = 1.0 if U_SHADOW_ON < 0.5 else 1.0
 albedo = base * (1.0 - metal)
 c = albedo * (key_col * ndl[:, None] * vis + fill_col * ndf[:, None])
-up = n[:, 1] * 0.5 + 0.5
-c = c + albedo * mix(AMB_LO, AMB_HI, up[:, None])
+# Diffuse irradiance comes from the same environment, not from a flat fill:
+# a white surface facing the sky picks up more than one facing the floor.
+c = c + albedo * env_at(n) * 0.42
 f0 = mix(np.full(3, 0.05), base, metal)
 h = norm(l + v)
 ndh = np.maximum((n * h).sum(1), 0.0)
@@ -219,7 +241,10 @@ env = env + mix(np.array([0.80, 0.88, 1.00]), np.array([1.00, 0.90, 0.72]), U_WA
 fres = (1.0 - np.maximum((n * v).sum(1), 0.0)) ** 4
 refl_edge = mix(1.0, 0.12, np.clip((rough - 0.15) / (0.85 - 0.15), 0, 1))
 f_refl = mix(0.05 + 0.95 * fres * refl_edge, 0.52 + 0.48 * fres, metal)
-c = c + env * mix(np.ones(3), base * 1.85, metal) * f_refl[:, None] * mix(1.0, 0.34, rough)
+# The reflection is the environment along the reflection vector, pulled
+# toward the normal as the surface gets rougher, which is what makes a rough
+# metal read as brushed and a smooth one as a mirror.
+c = c + env_at(Rr) * mix(np.ones(3), base * 1.85, metal) * f_refl[:, None] * mix(1.0, 0.34, rough)
 rim = (1.0 - np.maximum((n * v).sum(1), 0.0)) ** 4
 rim_tint = np.clip(base @ np.array([0.2126, 0.7152, 0.0722]), 0, 1)
 c = c + RIM_COL * (rim * RIM_SCALE * (0.18 + 0.82 * rim_tint))[:, None]
