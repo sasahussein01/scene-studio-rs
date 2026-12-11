@@ -1000,7 +1000,7 @@ if os.environ.get("LAND", "0") == "1":
     dump_ui = runpy.run_path(str(ROOT/'tools/dump-landscape-ui.py'))['compile_ui']
     with tempfile.TemporaryDirectory() as d:
         exe = dump_ui(d)
-        raw_ui = subprocess.check_output([str(exe), str(W), str(H), str(sun_az), str(sun_el), str(sun_warm)])
+        raw_ui = subprocess.check_output([str(exe), str(W), str(H), str(sun_az), str(sun_el), str(sun_warm), os.environ.get("OPEN","1")])
     verts = np.frombuffer(raw_ui, dtype='<f4').tolist()
 if os.environ.get("PICKER", "0") == "1":
     # The object picker, laid out exactly as objects_ui() in app.rs lays it out.

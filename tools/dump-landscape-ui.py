@@ -21,18 +21,37 @@ stub='''
 struct Job;
 impl Job { fn progress(&self) -> f32 { 0.0 } }
 enum ExportState { Idle, Running(Job), Finished(()) }
-struct Scene{ sun_el:f32, sun_az:f32, sun_warm:f32, export_aspect:u8, export_seconds:i32 }
+struct Scene{ sun_el:f32, sun_az:f32, sun_warm:f32, export_aspect:u8, export_seconds:i32, menu_open:bool }
 '''
 head='''
 fn main() {
     let args:Vec<String> = std::env::args().collect();
     let w:f32 = args[1].parse().unwrap();
     let h:f32 = args[2].parse().unwrap();
-    let scene = Scene { sun_az:args[3].parse().unwrap(), sun_el:args[4].parse().unwrap(), sun_warm:args[5].parse().unwrap(), export_aspect:0, export_seconds:10 };
+    let scene = Scene { sun_az:args[3].parse().unwrap(), sun_el:args[4].parse().unwrap(), sun_warm:args[5].parse().unwrap(), export_aspect:0, export_seconds:10, menu_open:true };
     let export_state=ExportState::Idle;
-    let buttons = if w > h * 1.15 { build_buttons_landscape(w,h) } else { build_buttons(w,h) };
+    let open = std::env::args().nth(6).map(|v| v == "1").unwrap_or(true);
+    let buttons = if w > h * 1.15 { build_buttons_landscape(w,h,open) } else { build_buttons(w,h,open) };
     let hit_buttons:Vec<_>=buttons.iter().filter(|b| b.action!=Action::None).collect();
-    assert_eq!(hit_buttons.len(),17);
+    if w > h * 1.15 {
+        // Shut: the bar, the three-dot key, the four rail keys, export. Every
+        // one of them is in the bar, the rail or the foot, so nothing of the
+        // chrome covers the scene.
+        let closed = build_buttons_landscape(w,h,false);
+        let chit:Vec<_>=closed.iter().filter(|b| b.action!=Action::None).collect();
+        assert_eq!(chit.len(),6,"closed chrome has {} targets @ {}x{}",chit.len(),w,h);
+        let rail = rail_width(w);
+        let bar = (h*0.075).max(72.0);
+        for b in chit.iter() {
+            assert!(b.y+b.h<=bar+0.01 || b.x+b.w<=rail+0.01,
+                    "a key sits over the scene while the panel is shut @ {}x{}",w,h);
+        }
+        if open {
+            assert_eq!(hit_buttons.len(),18,"open chrome has {} targets @ {}x{}",hit_buttons.len(),w,h);
+        }
+    } else {
+        assert_eq!(hit_buttons.len(),17);
+    }
     for (i,b) in hit_buttons.iter().enumerate() {
         let lpx = if b.lpx > 0.0 { b.lpx } else { (b.h * 0.024).clamp(2.2,6.0) };
         assert!(b.x>=0.0 && b.y>=0.0 && b.w>0.0 && b.h>0.0 && b.x+b.w<=w+0.01 && b.y+b.h<=h+0.01, "{} out of bounds @ {}x{}",b.label,w,h);
@@ -45,7 +64,12 @@ fn main() {
         }
     }
     let (wx,_,ww,_)=warm_rect(w,h);
-    let first_chip=hit_buttons.iter().find(|b| b.action==Action::Aspect).unwrap();
+    let first_chip=match hit_buttons.iter().find(|b| b.action==Action::Aspect) {
+        Some(b) => b,
+        // Shut, there is no frame key to measure: the closed state has
+        // already been checked above.
+        None => return,
+    };
 '''
 tail='''
     use std::io::Write;
@@ -59,11 +83,12 @@ source= (stub+f'#[path="{root}/src/font.rs"] mod font;\n#[path="{root}/src/ui_fo
         +cut('struct Button {','enum ExportState {')
         +cut('fn build_buttons(', '/// Take a copy')
         +cut('fn push_text(', 'fn distance_between(')
+        +cut('fn panel_rect(', 'fn dial_centre(')
         +cut('fn dial_centre(', 'fn hit(')
         +cut('fn hit(', 'fn take_new_project(')
         +cut('fn aspect_name(', '\n}',s.index('fn aspect_name('))+'\n}\n'
         +head+cut('let mut verts = Vec::new();','// What the selected object',s.index('let (w, h) = (dw as f32, dh as f32);'))
-        +cut('if let Some(first) = buttons.first()','if let Some((at, note)) = &note')+tail)
+        +cut('for b in &buttons {','if let Some((at, note)) = &note')+tail)
 
 def compile_ui(directory):
     path=Path(directory)/'landscape_ui.rs'; path.write_text(source)
@@ -77,5 +102,7 @@ if __name__=='__main__':
         # Real landscape sizes: a phone at 915x412dp and up. Below about 1000
         # wide the eight scene keys need a second row, which is not built yet.
         for w,h in [(915,412),(1000,450),(1280,600),(1600,720),(1920,1080),(2400,1080),(2560,1600)]:
-            subprocess.run([str(exe),str(w),str(h),'-0.78','0.67','0.35'],stdout=subprocess.PIPE,check=True)
-            print(f'{w}x{h}: 17 control rectangles, no overlap, labels fit in compact mode, hit centers correct')
+            for state in ('1','0'):
+                subprocess.run([str(exe),str(w),str(h),'-0.78','0.67','0.35',state],stdout=subprocess.PIPE,check=True)
+                subprocess.run([str(exe),str(w),str(h),'-0.78','0.67','0.35',state],stdout=subprocess.DEVNULL,check=True)
+            print(f'{w}x{h}: open panel 18 targets, shut chrome 6 targets, none over the scene when shut, no overlap, labels fit')
