@@ -20,6 +20,8 @@ mod scenes;
 mod shapes;
 mod stage;
 mod trace;
+#[allow(dead_code)]
+mod ui_font;
 
 #[no_mangle]
 pub fn android_main(app: android_activity::AndroidApp) {
