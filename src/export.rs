@@ -36,7 +36,11 @@ pub const EXPORT_OWN_TRACK: bool = false;
 /// the decode-and-encode module, and a bad extern shows up in CI.
 #[inline(never)]
 fn own_track_wanted() -> bool {
-    EXPORT_AUDIO && EXPORT_OWN_TRACK
+    // black_box is load bearing, not decoration: without it the optimizer sees
+    // a constant false at the one call site, deletes the branch, and the linker
+    // drops the decode-and-encode module again. With it the branch survives, so
+    // the module is in the binary and a bad extern fails the build.
+    std::hint::black_box(EXPORT_AUDIO && EXPORT_OWN_TRACK)
 }
 
 /// The track that ships inside the app. A four second tone: it is here to
