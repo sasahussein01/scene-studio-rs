@@ -19,9 +19,21 @@ if info.returncode != 0:
     raise SystemExit(info.stdout + info.stderr)
 n = int([l for l in info.stdout.splitlines() if l.startswith('parts ')][0].split()[1])
 
+# One camera for the whole file, from the union of every part's bounds.
+lo = np.array([np.inf] * 3)
+hi = np.array([-np.inf] * 3)
+for k in range(n):
+    v = np.fromfile('/tmp/glb_p%d_verts.bin' % k, np.float32).reshape(-1, 11)
+    lo = np.minimum(lo, v[:, :3].min(0))
+    hi = np.maximum(hi, v[:, :3].max(0))
+centre = (lo + hi) * 0.5
+radius = float(np.linalg.norm(hi - lo) * 0.5)
+
 mats = []
 for k in range(n):
-    env = dict(os.environ, PART=str(k))
+    env = dict(os.environ, PART=str(k),
+               CAM_CENTRE='%f,%f,%f' % (centre[0], centre[1], centre[2]),
+               CAM_RADIUS='%f' % radius)
     r = subprocess.run([sys.executable, str(ROOT / 'tools/shader_raster.py'),
                         '--part', '/tmp/part_%d.png' % k, str(W), str(H)],
                        env=env, capture_output=True, text=True)

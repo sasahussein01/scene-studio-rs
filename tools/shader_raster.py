@@ -256,10 +256,17 @@ proj = np.array([[f / (W / H), 0, 0, 0], [0, f, 0, 0],
                  [0, 0, -1, 0]])
 # Frame the model: a duck is a hundred units across and a test sphere is one,
 # so the camera is placed from the model's own bounds rather than a constant.
-_lo = pos.min(0)
-_hi = pos.max(0)
-CENTRE = (_lo + _hi) * 0.5
-_RAD = float(np.linalg.norm(_hi - _lo) * 0.5)
+# The camera must be the same for every part of one file, so the scene pass
+# passes it in. Framing each part on its own bounds made the glass of a truck
+# appear zoomed and floating in front of the cab.
+if _os.environ.get('CAM_CENTRE'):
+    CENTRE = np.array([float(x) for x in _os.environ['CAM_CENTRE'].split(',')])
+    _RAD = float(_os.environ['CAM_RADIUS'])
+else:
+    _lo = pos.min(0)
+    _hi = pos.max(0)
+    CENTRE = (_lo + _hi) * 0.5
+    _RAD = float(np.linalg.norm(_hi - _lo) * 0.5)
 _dir = np.array([0.55, 0.42, 0.72])
 _dir = _dir / np.linalg.norm(_dir)
 U_CAM = CENTRE + _dir * (_RAD * 3.1)
