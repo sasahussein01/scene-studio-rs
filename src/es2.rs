@@ -280,6 +280,22 @@ impl SimpleRenderer {
         }
     }
 
+    /// The simple path has no image unit for models, so a textured model is
+    /// drawn with its vertex colour, which is what this path always did.
+    pub fn set_imported_textured(
+        &mut self,
+        slot: usize,
+        verts: &[f32],
+        idx: &[u16],
+        _tex: Option<(u32, u32, Vec<u8>)>,
+    ) {
+        let mut nine = Vec::with_capacity(verts.len() / 11 * 9);
+        for v in verts.chunks(11) {
+            nine.extend_from_slice(&v[0..9]);
+        }
+        self.set_imported(slot, &nine, idx);
+    }
+
     /// The mesh a primitive draws: a built-in shape, or the model in its slot.
     fn mesh_for(&self, packed: u8) -> Option<&(glow::Buffer, glow::Buffer, i32)> {
         let shape = shapes::shape_of(packed);

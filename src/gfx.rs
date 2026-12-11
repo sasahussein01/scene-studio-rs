@@ -575,6 +575,8 @@ pub struct Renderer {
     /// nothing, so a scene that lost its model shows an empty space rather
     /// than the wrong object.
     imported: Vec<Option<Mesh>>,
+    /// The base-colour image behind each imported slot, when the file had one.
+    imported_tex: Vec<Option<glow::Texture>>,
     ground: Mesh,
     empty_vao: glow::VertexArray,
     ui_vao: glow::VertexArray,
@@ -851,6 +853,7 @@ impl Renderer {
             meshes,
             library,
             imported: Vec::new(),
+            imported_tex: Vec::new(),
             ground,
             empty_vao,
             ui_vao,
@@ -867,8 +870,52 @@ impl Renderer {
         let m = mesh(&self.gl, &shapes::widen(verts), idx);
         while self.imported.len() <= slot {
             self.imported.push(None);
+            self.imported_tex.push(None);
         }
         self.imported[slot] = Some(m);
+        self.imported_tex[slot] = None;
+    }
+
+    /// A model that arrived with its own image: eleven floats a vertex, the
+    /// coordinate last, and the pixels uploaded once for this slot.
+    pub fn set_imported_textured(
+        &mut self,
+        slot: usize,
+        verts: &[f32],
+        idx: &[u16],
+        tex: Option<(u32, u32, Vec<u8>)>,
+    ) {
+        let m = mesh_uv(&self.gl, verts, idx);
+        while self.imported.len() <= slot {
+            self.imported.push(None);
+            self.imported_tex.push(None);
+        }
+        self.imported[slot] = Some(m);
+        self.imported_tex[slot] = tex.and_then(|(w, h, px)| unsafe {
+            let t = self.gl.create_texture().ok()?;
+            self.gl.bind_texture(glow::TEXTURE_2D, Some(t));
+            self.gl.tex_image_2d(
+                glow::TEXTURE_2D,
+                0,
+                glow::RGBA as i32,
+                w as i32,
+                h as i32,
+                0,
+                glow::RGBA,
+                glow::UNSIGNED_BYTE,
+                glow::PixelUnpackData::Slice(Some(&px)),
+            );
+            self.gl
+                .tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_MIN_FILTER, glow::LINEAR as i32);
+            self.gl
+                .tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_MAG_FILTER, glow::LINEAR as i32);
+            self.gl
+                .tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_WRAP_S, glow::REPEAT as i32);
+            self.gl
+                .tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_WRAP_T, glow::REPEAT as i32);
+            self.gl.bind_texture(glow::TEXTURE_2D, None);
+            Some(t)
+        });
     }
 
     /// The mesh a primitive draws: a built-in shape, or the model in its slot.
@@ -1097,6 +1144,25 @@ impl Renderer {
                     gl.get_uniform_location(self.scene_prog, "u_metal").as_ref(),
                     metal,
                 );
+                // A model that brought an image draws it; every other object
+                // takes the vertex-colour branch, exactly as before.
+                let tex = self
+                    .imported_tex
+                    .get(shapes::slot_of(*packed))
+                    .and_then(|t| *t);
+                gl.uniform_1_f32(
+                    gl.get_uniform_location(self.scene_prog, "u_has_tex").as_ref(),
+                    if tex.is_some() { 1.0 } else { 0.0 },
+                );
+                if let Some(t) = tex {
+                    gl.uniform_1_i32(
+                        gl.get_uniform_location(self.scene_prog, "u_albedo").as_ref(),
+                        3,
+                    );
+                    gl.active_texture(glow::TEXTURE3);
+                    gl.bind_texture(glow::TEXTURE_2D, Some(t));
+                    gl.active_texture(glow::TEXTURE0);
+                }
                 gl.draw_elements(glow::TRIANGLES, m.count, glow::UNSIGNED_SHORT, 0);
             }
             // Selection: the same primitive again, larger and brighter, so the

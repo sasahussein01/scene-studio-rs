@@ -1330,8 +1330,12 @@ fn models_dir(app: &AndroidApp) -> Option<std::path::PathBuf> {
 /// Every .obj in that folder, read once at startup. A file that is too big,
 /// unreadable or not a mesh is skipped with a line in the trace: a bad file
 /// must never leave half an object in the scene.
-fn load_models(app: &AndroidApp) -> Vec<(String, Vec<f32>, Vec<u16>)> {
-    let mut out: Vec<(String, Vec<f32>, Vec<u16>)> = Vec::new();
+/// A model read from the files folder: its name, its vertices, its triangles,
+/// and the base-colour image when the file carried one.
+type LoadedModel = (String, Vec<f32>, Vec<u16>, Option<(u32, u32, Vec<u8>)>);
+
+fn load_models(app: &AndroidApp) -> Vec<LoadedModel> {
+    let mut out: Vec<LoadedModel> = Vec::new();
     let dir = match models_dir(app) {
         Some(d) => d,
         None => {
@@ -1343,12 +1347,12 @@ fn load_models(app: &AndroidApp) -> Vec<(String, Vec<f32>, Vec<u16>)> {
     if let Ok(entries) = std::fs::read_dir(&dir) {
         for entry in entries.flatten() {
             let path = entry.path();
-            let is_obj = path
+            let ext = path
                 .extension()
                 .and_then(|e| e.to_str())
-                .map(|e| e.eq_ignore_ascii_case("obj"))
-                .unwrap_or(false);
-            if !is_obj {
+                .map(|e| e.to_ascii_lowercase())
+                .unwrap_or_default();
+            if ext != "obj" && ext != "glb" {
                 continue;
             }
             if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
@@ -1380,13 +1384,53 @@ fn load_models(app: &AndroidApp) -> Vec<(String, Vec<f32>, Vec<u16>)> {
             ));
             continue;
         }
-        let text = match std::fs::read(&path) {
-            Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
+        let bytes = match std::fs::read(&path) {
+            Ok(bytes) => bytes,
             Err(e) => {
                 trace::line(&format!("model {}: cannot read it: {}", name, e));
                 continue;
             }
         };
+        // A .glb is read by the binary reader, which also hands back the image
+        // the material names; a .obj is read by the text reader as before.
+        if name.to_ascii_lowercase().ends_with(".glb") {
+            match std::panic::catch_unwind(|| crate::glb::parse(&bytes)) {
+                Ok(Ok(g)) => {
+                    let mut verts = Vec::with_capacity(g.verts.len() / 8 * 11);
+                    for v in g.verts.chunks(8) {
+                        verts.extend_from_slice(&v[0..6]);
+                        verts.extend_from_slice(&[1.0, 1.0, 1.0]);
+                        verts.extend_from_slice(&v[6..8]);
+                    }
+                    let tex = g
+                        .image
+                        .as_ref()
+                        .and_then(|(b, _m)| crate::glb::decode_png(b));
+                    match &tex {
+                        Some((w, h, px)) => trace::line(&format!(
+                            "model {}: {} triangles, {} vertices, image {}x{} ({} bytes)",
+                            name,
+                            g.tris(),
+                            g.verts_count(),
+                            w,
+                            h,
+                            px.len()
+                        )),
+                        None => trace::line(&format!(
+                            "model {}: {} triangles, {} vertices, no image",
+                            name,
+                            g.tris(),
+                            g.verts_count()
+                        )),
+                    }
+                    out.push((name, verts, g.idx, tex));
+                }
+                Ok(Err(e)) => trace::line(&format!("model {}: {}", name, e)),
+                Err(_) => trace::line(&format!("model {}: the reader panicked, skipped", name)),
+            }
+            continue;
+        }
+        let text = String::from_utf8_lossy(&bytes).into_owned();
         // The reader is careful, but a file is a file: if it panics, the app
         // still has to be standing.
         match std::panic::catch_unwind(|| crate::obj::parse(&text)) {
@@ -1397,7 +1441,7 @@ fn load_models(app: &AndroidApp) -> Vec<(String, Vec<f32>, Vec<u16>)> {
                     m.tris(),
                     m.verts.len() / 6
                 ));
-                out.push((name, m.verts, m.idx));
+                out.push((name, m.verts, m.idx, None));
             }
             Ok(Err(e)) => trace::line(&format!("model {}: {}", name, e)),
             Err(_) => trace::line(&format!("model {}: the reader panicked, skipped", name)),
@@ -1666,6 +1710,19 @@ impl Backend {
         }
     }
 
+    fn set_imported_textured(
+        &mut self,
+        slot: usize,
+        verts: &[f32],
+        idx: &[u16],
+        tex: Option<(u32, u32, Vec<u8>)>,
+    ) {
+        match self {
+            Backend::Full(r) => r.set_imported_textured(slot, verts, idx, tex),
+            Backend::Simple(r) => r.set_imported_textured(slot, verts, idx, tex),
+        }
+    }
+
     fn draw_ui(&mut self, verts: &[f32], progress: f32) {
         match self {
             Backend::Full(r) => r.draw_ui(verts, progress),
@@ -1698,7 +1755,7 @@ fn build_backend(gl: std::rc::Rc<glow::Context>, w: i32, h: i32, es3: bool) -> O
 /// MODELS chip and the picker's FROM FILE row, so the two cannot drift.
 fn import_model(
     app: &AndroidApp,
-    models: &[(String, Vec<f32>, Vec<u16>)],
+    models: &[LoadedModel],
     next_model: &mut usize,
     next_material: u8,
     scene: &mut Scene,
@@ -3000,8 +3057,12 @@ pub fn run(app: AndroidApp) {
                     // object draws on whichever path is running.
                     if !models_uploaded {
                         if let Some(r) = renderer.as_mut() {
-                            for (slot, (name, verts, idx)) in models.iter().enumerate() {
-                                r.set_imported(slot, verts, idx);
+                            for (slot, (name, verts, idx, tex)) in models.iter().enumerate() {
+                                if tex.is_some() {
+                                    r.set_imported_textured(slot, verts, idx, tex.clone());
+                                } else {
+                                    r.set_imported(slot, verts, idx);
+                                }
                                 trace::line(&format!("model {}: in slot {}", name, slot));
                             }
                             models_uploaded = true;
