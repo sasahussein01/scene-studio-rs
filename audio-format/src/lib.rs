@@ -337,4 +337,41 @@ mod tests {
             last = n;
         }
     }
+
+    #[test]
+    fn the_whole_chain_reaches_the_end_of_a_clip_at_any_length() {
+        // The pieces the export puts together, without a phone: parse the
+        // track, work out how many frames the clip needs, and walk the picture
+        // asking what is due. At the last frame of the clip everything that
+        // fits has been handed over, so the sound ends with the picture rather
+        // than before it.
+        let a = Adts::parse(TONE).expect("parses");
+        let step = a.frame_us();
+        let fps: i64 = 30;
+        let video_step = 1_000_000 / fps;
+        for clip_s in [1i64, 3, 10] {
+            let clip_us = clip_s * 1_000_000;
+            let total = a.frames_for(clip_us);
+            let mut handed = 0usize;
+            let frames = (clip_s * fps) as usize;
+            for v in 0..frames {
+                handed = audio_before_video((v as i64) * video_step, step, total).len();
+            }
+            assert!(handed <= total, "handed more frames than the clip holds");
+            // The last frame handed over starts inside the clip, and the next
+            // one would start after it: the track ends with the picture.
+            assert!(
+                ((handed as i64) - 1) * step < clip_us,
+                "at {}s the sound ran past the picture",
+                clip_s
+            );
+            assert!(
+                (handed as i64) * step <= clip_us + video_step,
+                "at {}s the sound stopped short: {} frames of {}",
+                clip_s,
+                handed,
+                total
+            );
+        }
+    }
 }
