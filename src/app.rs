@@ -72,6 +72,14 @@ const VERSION_TEXT: &str = env!("CARGO_PKG_VERSION");
 /// driver actually are, so a screenshot is a read-out instead of a guess.
 const DIAGNOSTIC: bool = false;
 
+/// Show the launch line on every start, not only when something went wrong.
+///
+/// True for the build that proves the app on a phone, because that build is
+/// about finding out what happens there. Flip it to false once A is good: the
+/// line then appears only when something failed, and a build with a problem
+/// still says so on its own screen. One line, on purpose.
+const STARTUP_ALWAYS: bool = true;
+
 /// A system property, read the way Android's own getprop does. Empty when the
 /// property is not there.
 /// The versionCode the APK was built with, read from the running package so
@@ -5234,8 +5242,12 @@ pub fn run(app: AndroidApp) {
                         }
                         // The launch line, over everything, for the first
                         // seconds of the run.
-                        if Instant::now().duration_since(started_at) < startup_for
-                            && fail.is_none()
+                        let trouble = fail.is_some()
+                            || panic_count > 0
+                            || backend_note.is_some()
+                            || scene_error != 0;
+                        if (STARTUP_ALWAYS || trouble)
+                            && Instant::now().duration_since(started_at) < startup_for
                         {
                             let px = (h / 175.0).clamp(2.0, 3.4);
                             let step = px * 8.6;
