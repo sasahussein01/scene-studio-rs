@@ -24,18 +24,21 @@ layout(location=0) in vec3 a_pos;
 layout(location=1) in vec3 a_nrm;
 layout(location=2) in vec3 a_col;
 layout(location=3) in vec2 a_uv;
+layout(location=4) in vec3 a_tan;
 uniform mat4 u_viewproj;
 uniform mat4 u_model;
 out vec3 v_world;
 out vec3 v_nrm;
 out vec3 v_col;
 out vec2 v_uv;
+out vec3 v_tan;
 void main() {
     vec4 w = u_model * vec4(a_pos, 1.0);
     v_world = w.xyz;
     v_nrm = mat3(u_model) * a_nrm;
     v_col = a_col;
     v_uv = a_uv;
+    v_tan = mat3(u_model) * a_tan;
     gl_Position = u_viewproj * w;
 }
 "#;
@@ -47,10 +50,16 @@ in vec3 v_world;
 in vec3 v_nrm;
 in vec3 v_col;
 in vec2 v_uv;
+in vec3 v_tan;
 // A slot either carries a base-colour image or it does not; the flag keeps
 // one shader for both, so an untextured object renders exactly as before.
 uniform sampler2D u_albedo;
 uniform float u_has_tex;
+// A tangent-space normal map, and the strength the file asked for. The flag
+// keeps one shader for a surface with a map and one without.
+uniform sampler2D u_normal;
+uniform float u_normal_scale;
+uniform float u_has_normal;
 uniform vec3 u_cam;
 uniform vec3 u_base;
 uniform float u_rough;
@@ -105,6 +114,16 @@ float sun_visibility(vec3 world, vec3 n) {
 
 void main() {
     vec3 n = normalize(v_nrm);
+    // The map bends the surface normal before any light uses it, in the
+    // basis the coordinates define. Geometry stays as it is.
+    if (u_has_normal > 0.5) {
+        vec3 t = normalize(v_tan - n * dot(n, v_tan));
+        vec3 b = cross(n, t);
+        vec3 s = texture(u_normal, v_uv).xyz * 2.0 - 1.0;
+        n = normalize(t * (s.x * u_normal_scale)
+                    + b * (s.y * u_normal_scale)
+                    + n * s.z);
+    }
     vec3 v = normalize(u_cam - v_world);
     // The object's colour is the object colour times the colour this part was
     // built with, so one mesh can be a pale shade over a dark stem.
@@ -580,6 +599,8 @@ pub struct Renderer {
     /// What the imported file's material said about its surface. Absent for a
     /// .obj, which keeps the preset material it always had.
     imported_mat: Vec<Option<crate::glb::Material>>,
+    /// The normal map behind each imported slot, when the file had one.
+    imported_nrm: Vec<Option<glow::Texture>>,
     ground: Mesh,
     empty_vao: glow::VertexArray,
     ui_vao: glow::VertexArray,
@@ -690,17 +711,18 @@ pub fn failure(gl: &glow::Context, w: i32, h: i32, stage: i32, total: i32, f: &c
 /// layout and the one shader serve both kinds and an untextured object is
 /// drawn from the same numbers as before.
 fn mesh(gl: &glow::Context, verts: &[f32], indices: &[u16]) -> Mesh {
-    let mut widened = Vec::with_capacity(verts.len() / 9 * 11);
+    let mut widened = Vec::with_capacity(verts.len() / 9 * 14);
     for v in verts.chunks(9) {
         widened.extend_from_slice(v);
-        widened.push(0.0);
-        widened.push(0.0);
+        widened.extend_from_slice(&[0.0, 0.0]);
+        widened.extend_from_slice(&[0.0, 0.0, 0.0]);
     }
     mesh_uv(gl, &widened, indices)
 }
 
-/// Eleven floats a vertex: position, normal, colour, coordinate. The
-/// coordinate is what a base-colour image is sampled with.
+/// Fourteen floats a vertex: position, normal, colour, coordinate, tangent.
+/// The coordinate is what an image is sampled with; the tangent is what a
+/// normal map is read in.
 fn mesh_uv(gl: &glow::Context, verts: &[f32], indices: &[u16]) -> Mesh {
     unsafe {
         let vao = gl.create_vertex_array().expect("vao");
@@ -719,7 +741,7 @@ fn mesh_uv(gl: &glow::Context, verts: &[f32], indices: &[u16]) -> Mesh {
             bytemuck::cast_slice(indices),
             glow::STATIC_DRAW,
         );
-        let stride = 11 * 4;
+        let stride = 14 * 4;
         gl.enable_vertex_attrib_array(0);
         gl.vertex_attrib_pointer_f32(0, 3, glow::FLOAT, false, stride, 0);
         gl.enable_vertex_attrib_array(1);
@@ -728,6 +750,8 @@ fn mesh_uv(gl: &glow::Context, verts: &[f32], indices: &[u16]) -> Mesh {
         gl.vertex_attrib_pointer_f32(2, 3, glow::FLOAT, false, stride, 6 * 4);
         gl.enable_vertex_attrib_array(3);
         gl.vertex_attrib_pointer_f32(3, 2, glow::FLOAT, false, stride, 9 * 4);
+        gl.enable_vertex_attrib_array(4);
+        gl.vertex_attrib_pointer_f32(4, 3, glow::FLOAT, false, stride, 11 * 4);
         gl.bind_vertex_array(None);
         Mesh {
             vao,
@@ -858,6 +882,7 @@ impl Renderer {
             imported: Vec::new(),
             imported_tex: Vec::new(),
             imported_mat: Vec::new(),
+            imported_nrm: Vec::new(),
             ground,
             empty_vao,
             ui_vao,
@@ -876,10 +901,12 @@ impl Renderer {
             self.imported.push(None);
             self.imported_tex.push(None);
             self.imported_mat.push(None);
+            self.imported_nrm.push(None);
         }
         self.imported[slot] = Some(m);
         self.imported_tex[slot] = None;
         self.imported_mat[slot] = None;
+        self.imported_nrm[slot] = None;
     }
 
     /// A model that arrived with its own image: eleven floats a vertex, the
@@ -891,16 +918,43 @@ impl Renderer {
         idx: &[u16],
         tex: Option<(u32, u32, Vec<u8>)>,
         mat: Option<crate::glb::Material>,
+        nrm: Option<(u32, u32, Vec<u8>)>,
     ) {
         let m = mesh_uv(&self.gl, verts, idx);
         while self.imported.len() <= slot {
             self.imported.push(None);
             self.imported_tex.push(None);
             self.imported_mat.push(None);
+            self.imported_nrm.push(None);
         }
         self.imported[slot] = Some(m);
         self.imported_mat[slot] = mat;
         self.imported_tex[slot] = tex.and_then(|(w, h, px)| unsafe {
+            let t = self.gl.create_texture().ok()?;
+            self.gl.bind_texture(glow::TEXTURE_2D, Some(t));
+            self.gl.tex_image_2d(
+                glow::TEXTURE_2D,
+                0,
+                glow::RGBA as i32,
+                w as i32,
+                h as i32,
+                0,
+                glow::RGBA,
+                glow::UNSIGNED_BYTE,
+                glow::PixelUnpackData::Slice(Some(&px)),
+            );
+            self.gl
+                .tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_MIN_FILTER, glow::LINEAR as i32);
+            self.gl
+                .tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_MAG_FILTER, glow::LINEAR as i32);
+            self.gl
+                .tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_WRAP_S, glow::REPEAT as i32);
+            self.gl
+                .tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_WRAP_T, glow::REPEAT as i32);
+            self.gl.bind_texture(glow::TEXTURE_2D, None);
+            Some(t)
+        });
+        self.imported_nrm[slot] = nrm.and_then(|(w, h, px)| unsafe {
             let t = self.gl.create_texture().ok()?;
             self.gl.bind_texture(glow::TEXTURE_2D, Some(t));
             self.gl.tex_image_2d(
@@ -1182,6 +1236,33 @@ impl Renderer {
                         3,
                     );
                     gl.active_texture(glow::TEXTURE3);
+                    gl.bind_texture(glow::TEXTURE_2D, Some(t));
+                    gl.active_texture(glow::TEXTURE0);
+                }
+                let nrm = self
+                    .imported_nrm
+                    .get(shapes::slot_of(*packed))
+                    .and_then(|t| *t);
+                gl.uniform_1_f32(
+                    gl.get_uniform_location(self.scene_prog, "u_has_normal").as_ref(),
+                    if nrm.is_some() { 1.0 } else { 0.0 },
+                );
+                if let Some(t) = nrm {
+                    let scale = self
+                        .imported_mat
+                        .get(shapes::slot_of(*packed))
+                        .and_then(|m| *m)
+                        .map(|m| m.normal_scale)
+                        .unwrap_or(1.0);
+                    gl.uniform_1_i32(
+                        gl.get_uniform_location(self.scene_prog, "u_normal").as_ref(),
+                        4,
+                    );
+                    gl.uniform_1_f32(
+                        gl.get_uniform_location(self.scene_prog, "u_normal_scale").as_ref(),
+                        scale,
+                    );
+                    gl.active_texture(glow::TEXTURE4);
                     gl.bind_texture(glow::TEXTURE_2D, Some(t));
                     gl.active_texture(glow::TEXTURE0);
                 }

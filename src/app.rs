@@ -1338,7 +1338,55 @@ type LoadedModel = (
     Vec<u16>,
     Option<(u32, u32, Vec<u8>)>,
     Option<crate::glb::Material>,
+    Option<(u32, u32, Vec<u8>)>,
 );
+
+/// Tangents for a mesh that arrived without them, from the positions and the
+/// coordinates: the same accumulation a glTF reader does when TANGENT is
+/// absent. Appended to the vertex as three more floats.
+fn add_tangents(verts: &mut Vec<f32>, idx: &[u16]) {
+    let n = verts.len() / 11;
+    let mut acc = vec![[0.0f32; 3]; n];
+    for t in idx.chunks(3) {
+        let (i0, i1, i2) = (t[0] as usize, t[1] as usize, t[2] as usize);
+        let (p0, p1, p2) = (
+            [verts[i0 * 11], verts[i0 * 11 + 1], verts[i0 * 11 + 2]],
+            [verts[i1 * 11], verts[i1 * 11 + 1], verts[i1 * 11 + 2]],
+            [verts[i2 * 11], verts[i2 * 11 + 1], verts[i2 * 11 + 2]],
+        );
+        let (w0, w1, w2) = (
+            [verts[i0 * 11 + 9], verts[i0 * 11 + 10]],
+            [verts[i1 * 11 + 9], verts[i1 * 11 + 10]],
+            [verts[i2 * 11 + 9], verts[i2 * 11 + 10]],
+        );
+        let e1 = [p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]];
+        let e2 = [p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2]];
+        let d1 = [w1[0] - w0[0], w1[1] - w0[1]];
+        let d2 = [w2[0] - w0[0], w2[1] - w0[1]];
+        let det = d1[0] * d2[1] - d2[0] * d1[1];
+        if det.abs() < 1e-12 {
+            continue;
+        }
+        let r = 1.0 / det;
+        let tv = [
+            (e1[0] * d2[1] - e2[0] * d1[1]) * r,
+            (e1[1] * d2[1] - e2[1] * d1[1]) * r,
+            (e1[2] * d2[1] - e2[2] * d1[1]) * r,
+        ];
+        for k in [i0, i1, i2] {
+            acc[k][0] += tv[0];
+            acc[k][1] += tv[1];
+            acc[k][2] += tv[2];
+        }
+    }
+    for a in acc {
+        let len = (a[0] * a[0] + a[1] * a[1] + a[2] * a[2]).sqrt();
+        let s = if len > 1e-9 { 1.0 / len } else { 0.0 };
+        verts.push(a[0] * s);
+        verts.push(a[1] * s);
+        verts.push(a[2] * s);
+    }
+}
 
 fn load_models(app: &AndroidApp) -> Vec<LoadedModel> {
     let mut out: Vec<LoadedModel> = Vec::new();
@@ -1402,7 +1450,7 @@ fn load_models(app: &AndroidApp) -> Vec<LoadedModel> {
         if name.to_ascii_lowercase().ends_with(".glb") {
             match std::panic::catch_unwind(|| crate::glb::parse(&bytes)) {
                 Ok(Ok(g)) => {
-                    let mut verts = Vec::with_capacity(g.verts.len() / 8 * 11);
+                    let mut verts = Vec::with_capacity(g.verts.len() / 8 * 14);
                     for v in g.verts.chunks(8) {
                         verts.extend_from_slice(&v[0..6]);
                         verts.extend_from_slice(&[1.0, 1.0, 1.0]);
@@ -1411,7 +1459,11 @@ fn load_models(app: &AndroidApp) -> Vec<LoadedModel> {
                     let tex = g
                         .image
                         .as_ref()
-                        .and_then(|(b, _m)| crate::glb::decode_png(b));
+                        .and_then(|(b, _m)| crate::glb::decode_png(b, true));
+                    let nrm = g
+                        .normal
+                        .as_ref()
+                        .and_then(|(b, _m)| crate::glb::decode_png(b, false));
                     match &tex {
                         Some((w, h, px)) => trace::line(&format!(
                             "model {}: {} triangles, {} vertices, image {}x{} ({} bytes)",
@@ -1429,7 +1481,8 @@ fn load_models(app: &AndroidApp) -> Vec<LoadedModel> {
                             g.verts_count()
                         )),
                     }
-                    out.push((name, verts, g.idx, tex, Some(g.material)));
+                    add_tangents(&mut verts, &g.idx);
+                    out.push((name, verts, g.idx, tex, Some(g.material), nrm));
                 }
                 Ok(Err(e)) => trace::line(&format!("model {}: {}", name, e)),
                 Err(_) => trace::line(&format!("model {}: the reader panicked, skipped", name)),
@@ -1447,7 +1500,7 @@ fn load_models(app: &AndroidApp) -> Vec<LoadedModel> {
                     m.tris(),
                     m.verts.len() / 6
                 ));
-                out.push((name, m.verts, m.idx, None, None));
+                out.push((name, m.verts, m.idx, None, None, None));
             }
             Ok(Err(e)) => trace::line(&format!("model {}: {}", name, e)),
             Err(_) => trace::line(&format!("model {}: the reader panicked, skipped", name)),
@@ -1723,10 +1776,11 @@ impl Backend {
         idx: &[u16],
         tex: Option<(u32, u32, Vec<u8>)>,
         mat: Option<crate::glb::Material>,
+        nrm: Option<(u32, u32, Vec<u8>)>,
     ) {
         match self {
-            Backend::Full(r) => r.set_imported_textured(slot, verts, idx, tex, mat),
-            Backend::Simple(r) => r.set_imported_textured(slot, verts, idx, tex, mat),
+            Backend::Full(r) => r.set_imported_textured(slot, verts, idx, tex, mat, nrm),
+            Backend::Simple(r) => r.set_imported_textured(slot, verts, idx, tex, mat, nrm),
         }
     }
 
@@ -3064,7 +3118,7 @@ pub fn run(app: AndroidApp) {
                     // object draws on whichever path is running.
                     if !models_uploaded {
                         if let Some(r) = renderer.as_mut() {
-                            for (slot, (name, verts, idx, tex, mat)) in models.iter().enumerate() {
+                            for (slot, (name, verts, idx, tex, mat, nrm)) in models.iter().enumerate() {
                                 if mat.is_some() || tex.is_some() {
                                     r.set_imported_textured(
                                         slot,
@@ -3072,6 +3126,7 @@ pub fn run(app: AndroidApp) {
                                         idx,
                                         tex.clone(),
                                         *mat,
+                                        nrm.clone(),
                                     );
                                 } else {
                                     r.set_imported(slot, verts, idx);

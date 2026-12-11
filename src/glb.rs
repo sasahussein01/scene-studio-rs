@@ -485,7 +485,7 @@ fn image_of(
 
 /// Decode the base-colour image to tightly packed RGBA8.
 /// Returns (width, height, pixels) or None if the image is not a PNG we can read.
-pub fn decode_png(bytes: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
+pub fn decode_png(bytes: &[u8], srgb: bool) -> Option<(u32, u32, Vec<u8>)> {
     let mut decoder = png_crate::Decoder::new(bytes);
     decoder.set_transformations(png_crate::Transformations::EXPAND);
     let mut reader = decoder.read_info().ok()?;
@@ -512,9 +512,10 @@ pub fn decode_png(bytes: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
     if rgba.len() != (w as usize) * (h as usize) * 4 {
         return None;
     }
-    // The image is stored in sRGB; the shader works in linear light, so the
-    // colour channels are decoded here, once, instead of at every sample.
-    for px in rgba.chunks_mut(4) {
+    // A base-colour image is stored in sRGB and the shader works in linear
+    // light, so it is decoded here once. A normal map is data, not colour, and
+    // must be left exactly as the file wrote it.
+    for px in rgba.chunks_mut(4).take(if srgb { usize::MAX } else { 0 }) {
         for c in 0..3 {
             let v = px[c] as f32 / 255.0;
             let lin = if v <= 0.04045 {

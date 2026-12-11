@@ -289,9 +289,10 @@ impl SimpleRenderer {
         idx: &[u16],
         _tex: Option<(u32, u32, Vec<u8>)>,
         _mat: Option<crate::glb::Material>,
+        _nrm: Option<(u32, u32, Vec<u8>)>,
     ) {
-        let mut nine = Vec::with_capacity(verts.len() / 11 * 9);
-        for v in verts.chunks(11) {
+        let mut nine = Vec::with_capacity(verts.len() / 14 * 9);
+        for v in verts.chunks(14) {
             nine.extend_from_slice(&v[0..9]);
         }
         self.set_imported(slot, &nine, idx);
