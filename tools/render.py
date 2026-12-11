@@ -792,10 +792,10 @@ def build_buttons(width, height):
                         "label": label, "shape": 4.0, "tint": [0.20, 0.22, 0.29, 0.98],
                         "icon": [0.55, 0.80, 0.95, 1.0], "export": False, "bg": 0.0,
                         "lpx": key_lpx, "mid": True})
-    chip_w = min(max(width * 0.20, 150.0), 260.0)
+    chip_w = min(max(width * 0.155, 120.0), 200.0)
     chip_y = max(height * 0.075, 72.0) + 24.0
-    for i, label in enumerate(["SIZE", "LEN"]):
-        out.append({"x": width - pad - chip_w * (2 - i) - gap * (1 - i), "y": chip_y,
+    for i, label in enumerate(["SIZE", "LEN", "QUALITY"]):
+        out.append({"x": width - pad - chip_w * (3 - i) - gap * (2 - i), "y": chip_y,
                     "w": chip_w, "h": key, "label": label, "shape": 0.0,
                     "tint": [0.09, 0.11, 0.15, 0.92],
                     "icon": [0.0, 0.0, 0.0, 0.0], "export": False, "bg": 0.0,
@@ -907,8 +907,8 @@ if os.environ.get("LAND", "0") != "1":
         push_rect(verts, b["x"] + (b["w"] - iw) * 0.5, b["y"] + b["h"] * 0.10,
                   iw, ih, b["shape"], b["icon"])
         lpx = b.get("lpx") or min(max(b["h"] * 0.024, 2.2), 6.0)
-        if b["label"] in ("SIZE", "LEN"):
-            val = "16:9" if b["label"] == "SIZE" else "10s"
+        if b["label"] in ("SIZE", "LEN", "QUALITY"):
+            val = {"SIZE": "16:9", "LEN": "10s", "QUALITY": "HIGH"}[b["label"]]
             vpx = min(max(b["h"] * 0.034, 2.4), 7.0)
             vw2 = text_width(val, vpx)
             push_text(verts, val, b["x"] + (b["w"] - vw2) * 0.5, b["y"] + b["h"] * 0.16,

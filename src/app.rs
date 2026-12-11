@@ -647,7 +647,9 @@ fn build_buttons(width: f32, height: f32, open: bool, scroll: f32) -> Vec<Button
     }
     // Export options, top right under the version: the shape of the frame and
     // how long the video runs.
-    let chip_w = (width * 0.20).clamp(150.0, 260.0);
+    // Three chips now share the top right, so each is narrower than the two
+    // it used to be, and the sun controls keep their room on the left.
+    let chip_w = (width * 0.155).clamp(120.0, 200.0);
     let chip_y = (height * 0.075).max(72.0) + 24.0;
     for (i, (action, label)) in [
         (Action::Aspect, "SIZE"),
@@ -658,7 +660,7 @@ fn build_buttons(width: f32, height: f32, open: bool, scroll: f32) -> Vec<Button
     .enumerate()
     {
         out.push(Button {
-            x: width - pad - chip_w * (2 - i) as f32 - gap * (2 - i) as f32,
+            x: width - pad - chip_w * (3 - i) as f32 - gap * (2 - i) as f32,
             y: chip_y,
             w: chip_w,
             h: key,
