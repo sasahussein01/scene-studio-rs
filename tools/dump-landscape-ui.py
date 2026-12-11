@@ -46,10 +46,18 @@ fn main() {
     let export_state=ExportState::Idle;
     // NOTE=1 draws the note card the app shows after an export, with the words
     // it actually uses, so its layout can be looked at without a phone.
-    let note: Option<(Instant, String)> = if std::env::var_os("NOTE").is_some() {
-        Some((Instant::now(), "SAVED TO THE GALLERY\nMOVIES / SCENE STUDIO\nScene Studio 2026-12-11 23-41.mp4".to_string()))
-    } else {
-        None
+    // NOTE=good|warn|bad draws the note card in each of its three colours.
+    let note: Option<(Instant, String, NoteKind)> = match std::env::var("NOTE").ok().as_deref() {
+        Some(k) => {
+            let kind = match k { "bad" => NoteKind::Bad, "warn" => NoteKind::Warn, _ => NoteKind::Good };
+            let text = match k {
+                "bad" => "COULD NOT KEEP THE LAST SCENE\nNOTHING SAVED YET",
+                "warn" => "SAVED, BUT THE SCENE LIST IS ONE STEP BEHIND\nIT CATCHES UP ON THE NEXT CHANGE",
+                _ => "SAVED TO THE GALLERY\nMOVIES / SCENE STUDIO\nScene Studio 2026-12-11 23-41.mp4",
+            };
+            Some((Instant::now(), text.to_string(), kind))
+        }
+        None => None,
     };
     let dw = w as i32;
     let dh = h as i32;
@@ -232,7 +240,12 @@ startup_call = """
 # reads the same file, so a frame can never carry a number the app would not:
 # a stale version string on a diagnostic line is worse than no line at all.
 _app_version = re.search(r'^version = "(.*?)"', (Path(root) / 'Cargo.toml').read_text(), re.M).group(1)
-version='const VERSION_TEXT: &str = "%s";' % _app_version
+version='const VERSION_TEXT: &str = "%s";\n%s' % (
+    _app_version,
+    # How long a note stays up, taken from the app so the frame and the app
+    # cannot disagree about it.
+    re.search(r'const NOTE_FOR: Duration = .*?;', (Path(root) / 'src/app.rs').read_text()).group(0),
+)
 source= (stub+f'#[path="{root}/src/font.rs"] mod font;\n#[path="{root}/src/ui_font.rs"] mod ui_font;\n#[path="{root}/src/shapes.rs"] mod shapes;\n'+version+'\n'
         +cut('#[derive(Clone, Copy, PartialEq)]','/// A camera pose')
         +cut('struct Button {','enum ExportState {')

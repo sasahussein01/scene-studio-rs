@@ -72,6 +72,10 @@ const VERSION_TEXT: &str = env!("CARGO_PKG_VERSION");
 /// driver actually are, so a screenshot is a read-out instead of a guess.
 const DIAGNOSTIC: bool = false;
 
+/// How long a note stays on screen. Short: it has said its piece by then, and a
+/// tap clears it sooner.
+const NOTE_FOR: Duration = Duration::from_secs(5);
+
 /// Show the launch line on every start, not only when something went wrong.
 ///
 /// True for the build that proves the app on a phone, because that build is
@@ -2245,6 +2249,29 @@ fn place_name(place: u8) -> &'static str {
     }
 }
 
+/// What a note is telling him, which decides its colour.
+///
+/// Green means it worked, so nothing that did not work may use it: a save that
+/// was held or a file that went somewhere less good is amber, and a failure is
+/// red. Every note goes through this, so no screen can say "fine" in the colour
+/// he trusts for fine.
+#[derive(Clone, Copy, PartialEq)]
+enum NoteKind {
+    Good,
+    Warn,
+    Bad,
+}
+
+impl NoteKind {
+    fn colour(self) -> [f32; 4] {
+        match self {
+            NoteKind::Good => [0.72, 0.95, 0.78, 0.97],
+            NoteKind::Warn => [1.00, 0.82, 0.42, 0.97],
+            NoteKind::Bad => [1.00, 0.55, 0.52, 0.97],
+        }
+    }
+}
+
 /// The phone's own clock, for the name a person will read.
 #[repr(C)]
 struct Tm {
@@ -2575,10 +2602,10 @@ fn import_model(
     scene: &mut Scene,
     history: &mut Vec<Vec<crate::gfx::Prim>>,
     redo: &mut Vec<Vec<crate::gfx::Prim>>,
-) -> Option<String> {
+) -> Option<(String, NoteKind)> {
     if models.is_empty() {
         trace::line("import: no model files found");
-        return Some(model_hint(app));
+        return Some((model_hint(app), NoteKind::Warn));
     }
     let slot = *next_model % models.len();
     *next_model = next_model.wrapping_add(1);
@@ -2611,7 +2638,7 @@ fn import_model(
     }
     save_scene(app, scene);
     trace::line(&format!("model added: {}", models[slot].0));
-    Some(format!("MODEL ADDED {}/{}", slot + 1, models.len()))
+    Some((format!("MODEL ADDED {}/{}", slot + 1, models.len()), NoteKind::Good))
 }
 
 /// Takes the window, and does nothing else with it.
@@ -2932,7 +2959,7 @@ pub fn run(app: AndroidApp) {
     // A still is captured at the end of the frame that was already drawn, so
     // what he gets is the frame he was looking at.
     let mut still_wanted = false;
-    let mut note: Option<(Instant, String)> = None;
+    let mut note: Option<(Instant, String, NoteKind)> = None;
     // The credits card is shown when the demo scene is opened, and a tap
     // anywhere dismisses it.
     let mut demo_card = false;
@@ -2982,12 +3009,14 @@ pub fn run(app: AndroidApp) {
             note = Some((
                 Instant::now(),
                 String::from("SAVED, BUT THE SCENE LIST IS ONE STEP BEHIND\nIT CATCHES UP ON THE NEXT CHANGE"),
+                NoteKind::Warn,
             ));
         }
         if SAVE_HELD.swap(false, Ordering::SeqCst) {
             note = Some((
                 Instant::now(),
                 String::from("COULD NOT KEEP THE LAST SCENE\nNOTHING SAVED YET"),
+                NoteKind::Bad,
             ));
         }
 
@@ -3290,7 +3319,7 @@ pub fn run(app: AndroidApp) {
                                             &mut history,
                                             &mut redo,
                                         )
-                                        .map(|t| (Instant::now(), t));
+                                        .map(|(t, k)| (Instant::now(), t, k));
                                     }
                                     objects_open = false;
                                     return InputStatus::Handled;
@@ -3368,6 +3397,12 @@ pub fn run(app: AndroidApp) {
                             if m.pointer_count() > 0 {
                                 let p = m.pointer_at_index(0);
                                 last_touch = (p.x(), p.y());
+                                // A touch clears a note: it has been read, or
+                                // he is getting on with something else, and
+                                // either way it should not wait out its time.
+                                if note.is_some() {
+                                    note = None;
+                                }
                                 tap_start = Some(last_touch);
                                 tap_moved = 0.0;
                                 let (sw, sh) = match renderer.as_ref() {
@@ -3596,7 +3631,7 @@ pub fn run(app: AndroidApp) {
                                                     &mut history,
                                                     &mut redo,
                                                 )
-                                                .map(|t| (Instant::now(), t));
+                                                .map(|(t, k)| (Instant::now(), t, k));
                                             }
                                             Action::SetColor => {
                                                 if let Some(i) = selected {
@@ -3873,6 +3908,7 @@ pub fn run(app: AndroidApp) {
                                                                     note = Some((
                                                                         Instant::now(),
                                                                         "EXPORT FAILED".to_string(),
+                                                                        NoteKind::Bad,
                                                                     ));
                                                                 }
                                                             }
@@ -3884,6 +3920,7 @@ pub fn run(app: AndroidApp) {
                                                             note = Some((
                                                                 Instant::now(),
                                                                 "EXPORT FAILED".to_string(),
+                                                                NoteKind::Bad,
                                                             ));
                                                         }
                                                     }
@@ -4301,6 +4338,12 @@ pub fn run(app: AndroidApp) {
                 trace::line(&format!("export finished: {}", path));
                 // Say where it went, in words, at the moment it lands: a file
                 // he cannot find is the same as a file that was never written.
+                let kind = if path.starts_with("content://") {
+                    NoteKind::Good
+                } else {
+                    // It saved, but somewhere he has to go looking for.
+                    NoteKind::Warn
+                };
                 let said = if path.starts_with("content://") {
                     format!(
                         "SAVED TO THE GALLERY\nMOVIES / SCENE STUDIO\n{}",
@@ -4309,7 +4352,7 @@ pub fn run(app: AndroidApp) {
                 } else {
                     format!("SAVED\n{}", path)
                 };
-                note = Some((Instant::now(), said));
+                note = Some((Instant::now(), said, kind));
                 export_state = ExportState::Finished(Instant::now(), path);
             }
             if let (Some(e), false) = (&egl, window_surface.is_null()) {
@@ -4638,7 +4681,7 @@ pub fn run(app: AndroidApp) {
                                 if png.is_empty() {
                                     trace::line("still: encoding failed");
                                     note =
-                                        Some((Instant::now(), "STILL FAILED".to_string()));
+                                        Some((Instant::now(), "STILL FAILED".to_string(), NoteKind::Bad));
                                 } else {
                                     let wrote = match crate::mediastore::create_image(&name) {
                                         Some(target) => {
@@ -4660,11 +4703,12 @@ pub fn run(app: AndroidApp) {
                                         note = Some((
                                             Instant::now(),
                                             format!("SAVED {:.0} KB", png.len() as f32 / 1024.0),
+                                            NoteKind::Good,
                                         ));
                                     } else {
                                         trace::line("still: could not publish to the gallery");
                                         note =
-                                            Some((Instant::now(), "STILL FAILED".to_string()));
+                                            Some((Instant::now(), "STILL FAILED".to_string(), NoteKind::Bad));
                                     }
                                 }
                             }
@@ -5134,12 +5178,9 @@ pub fn run(app: AndroidApp) {
                             let tpx = (bh * 0.28).clamp(1.6, 3.0);
                             let ty = by + (bh - tpx * 5.5) * 0.5;
                             let state = match &note {
-                                Some((at, text)) if at.elapsed() < Duration::from_secs(9) => {
-                                    // One line only: the card above carries the
-                                    // whole note, and a newline in this strip
-                                    // draws as a box.
-                                    text.lines().next().unwrap_or("READY")
-                                }
+                                // While a note is up the card is saying it in
+                                // full; a second copy in the strip is noise.
+                                Some((at, _, _)) if at.elapsed() < NOTE_FOR => "READY",
                                 _ => "READY",
                             };
                             push_text(
@@ -5181,8 +5222,8 @@ pub fn run(app: AndroidApp) {
                                 );
                             }
                         }
-                        if let Some((at, note)) = &note {
-                            if at.elapsed() < Duration::from_secs(9) {
+                        if let Some((at, note, kind)) = &note {
+                            if at.elapsed() < NOTE_FOR {
                                 // A note can be several lines: a path to put
                                 // files in does not fit on one, and shrinking
                                 // it to fit would make it unreadable. Sized
@@ -5220,7 +5261,7 @@ pub fn run(app: AndroidApp) {
                                         (w - tw) * 0.5,
                                         base_y + line_h * i as f32,
                                         tpx,
-                                        [0.72, 0.95, 0.78, 0.95],
+                                        kind.colour(),
                                     );
                                 }
                             }
