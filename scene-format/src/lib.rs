@@ -89,6 +89,22 @@ pub struct Title {
     pub place: u8,
 }
 
+/// A light in the scene, beyond the sun: a direction, how warm it is and how
+/// strong. Its own line, so a build from before it existed skips it and a
+/// scene saved with lights still opens there, just lit by the sun alone.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Light {
+    /// Around, in radians.
+    pub az: f32,
+    /// Up from the floor, in radians. Negative is a light below the horizon,
+    /// which is how a low fill reads.
+    pub el: f32,
+    /// 0 cold, 1 warm.
+    pub warm: f32,
+    /// 0 to 4, where 1 is as strong as the sun.
+    pub power: f32,
+}
+
 /// The whole saved scene.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SceneFile {
@@ -101,6 +117,10 @@ pub struct SceneFile {
     pub sun_az: f32,
     pub sun_el: f32,
     pub sun_warm: f32,
+    /// Extra lights beyond the sun, each one a direction, a warmth and a
+    /// power. A scene saved before they existed has none, which is exactly
+    /// the look it was saved with.
+    pub lights: Vec<Light>,
     /// The shots the clip flies through, in order. Two or more make a move;
     /// one or none leaves the camera doing its slow turn.
     pub shots: Vec<Shot>,
@@ -126,6 +146,7 @@ impl Default for SceneFile {
             sun_az: -0.78,
             sun_el: 0.67,
             sun_warm: 0.35,
+            lights: Vec::new(),
             shots: Vec::new(),
             title: None,
             old_packing: false,
@@ -173,6 +194,12 @@ pub fn write(s: &SceneFile) -> String {
         "sun {:.4} {:.4} {:.4}\n",
         s.sun_az, s.sun_el, s.sun_warm
     ));
+    for l in &s.lights {
+        text.push_str(&format!(
+            "light {:.4} {:.4} {:.4} {:.4}\n",
+            l.az, l.el, l.warm, l.power
+        ));
+    }
     if let Some(t) = &s.title {
         // The text is the rest of the line, spaces and all.
         let clean: String = t.text.chars().filter(|c| *c != '\n' && *c != '\r').collect();
@@ -284,6 +311,19 @@ pub fn parse(text: &str) -> Option<SceneFile> {
                     if nums.len() >= 2 {
                         scene.backdrop = (nums[0].max(0.0) as u8).min(3);
                         scene.floor_grid = nums[1] > 0.5;
+                    }
+                }
+                continue;
+            }
+            "light" => {
+                if let Some(nums) = numbers(&words[1..]) {
+                    if nums.len() >= 4 {
+                        scene.lights.push(Light {
+                            az: nums[0],
+                            el: nums[1].clamp(-1.45, 1.45),
+                            warm: nums[2].clamp(0.0, 1.0),
+                            power: nums[3].clamp(0.0, 4.0),
+                        });
                     }
                 }
                 continue;
@@ -431,6 +471,7 @@ mod tests {
             floor_grid: false,
             sun_az: -0.4,
             sun_el: 0.9,
+            lights: Vec::new(),
             sun_warm: 0.6,
             title: Some(Title { text: "THE ONLY WAY OUT IS THROUGH".to_string(), place: 0 }),
             shots: vec![
@@ -547,6 +588,34 @@ mod tests {
     }
 
     // A title keeps its words, its spaces and its place.
+    #[test]
+    fn lights_round_trip_on_their_own_line() {
+        let mut scene = SceneFile::default();
+        scene.lights.push(Light { az: 1.25, el: 0.30, warm: 0.8, power: 1.5 });
+        scene.lights.push(Light { az: -2.0, el: -0.10, warm: 0.1, power: 0.6 });
+        let back = parse(&write(&scene)).expect("parse");
+        assert_eq!(back.lights, scene.lights);
+        assert_eq!(back.lights.len(), 2);
+    }
+
+    #[test]
+    fn a_scene_without_lights_opens_with_none() {
+        // What a file saved before lights existed looks like: no light lines.
+        let back = parse(&write(&SceneFile::default())).expect("parse");
+        assert!(back.lights.is_empty());
+        assert_eq!(back, SceneFile::default());
+    }
+
+    #[test]
+    fn a_half_written_light_line_is_skipped() {
+        let mut text = write(&SceneFile::default());
+        text.push_str("light 1.0 0.2\n");
+        text.push_str("light 0.5 0.1 0.3 2.0\n");
+        let back = parse(&text).expect("parse");
+        assert_eq!(back.lights.len(), 1, "the short line is not a light");
+        assert_eq!(back.lights[0].power, 2.0);
+    }
+
     #[test]
     fn a_title_round_trips_with_its_words() {
         let s = full();
