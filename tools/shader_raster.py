@@ -1,0 +1,233 @@
+"""Render a textured model by evaluating the app's own scene shader maths.
+
+The GLSL in src/gfx.rs is the source of truth. This reads the constants out of
+it (and refuses to run if a pattern it needs is gone, so the two cannot drift),
+then evaluates the same expressions on the CPU. It is not a GLSL compiler: the
+expression order below mirrors main() in SCENE_FS line for line.
+
+Usage: shader_raster.py MODEL.glb OUT.png [WIDTH HEIGHT]
+"""
+import math, re, subprocess, sys
+from pathlib import Path
+
+import numpy as np
+from PIL import Image
+
+ROOT = Path(__file__).resolve().parent.parent
+SRC = (ROOT / 'src/gfx.rs').read_text()
+FS = re.search(r'const SCENE_FS: &str = r#"(.*?)"#;', SRC, re.S).group(1)
+
+
+def need(pattern, what, cast=float, group=1):
+    m = re.search(pattern, FS)
+    if not m:
+        raise SystemExit('shader changed: could not find %s' % what)
+    return cast(m.group(group))
+
+
+def vec(pattern, what):
+    m = re.search(pattern, FS)
+    if not m:
+        raise SystemExit('shader changed: could not find %s' % what)
+    return np.array([float(x) for x in m.group(1).split(',')], dtype=np.float64)
+
+
+def mix(a, b, t):
+    return a + (b - a) * t
+
+
+def norm(v):
+    n = np.linalg.norm(v, axis=-1, keepdims=True)
+    return v / np.maximum(n, 1e-12)
+
+
+# ---- constants, read out of the shader ------------------------------------
+SUN = norm(vec(r'return normalize\(vec3\(([-\d\., ]+)\)\);', 'l_dir'))
+FILL_DIR = norm(vec(r'vec3 fl = normalize\(vec3\(([-\d\., ]+)\)\);', 'fill direction'))
+FILL_COL = vec(r'vec3 fill_col = vec3\(([-\d\., ]+)\) \*', 'fill colour') * need(
+    r'vec3 fill_col = vec3\([-\d\., ]+\) \* ([\d\.]+);', 'fill scale')
+KEY_LO = vec(r'vec3 key_col = mix\(vec3\(([-\d\., ]+)\),', 'key colour cool end')
+KEY_HI = vec(r'vec3 key_col = mix\(vec3\([-\d\., ]+\), vec3\(([-\d\., ]+)\), u_warm\)', 'key colour warm end')
+KEY_SCALE = need(r'u_warm\) \* ([\d\.]+);', 'key scale')
+SKY_H_LO = vec(r'vec3 sky_h = mix\(vec3\(([-\d\., ]+)\),', 'sky horizon cool')
+SKY_H_HI = vec(r'vec3 sky_h = mix\(vec3\([-\d\., ]+\), vec3\(([-\d\., ]+)\), u_warm\)', 'sky horizon warm')
+SKY_Z_LO = vec(r'vec3 sky_z = mix\(vec3\(([-\d\., ]+)\),', 'sky zenith cool')
+SKY_Z_HI = vec(r'vec3 sky_z = mix\(vec3\([-\d\., ]+\), vec3\(([-\d\., ]+)\), u_warm\)', 'sky zenith warm')
+AMB_LO = vec(r'mix\(vec3\(([-\d\., ]+)\), vec3\([-\d\., ]+\), up\)', 'ambient low')
+AMB_HI = vec(r'mix\(vec3\([-\d\., ]+\), vec3\(([-\d\., ]+)\), up\)', 'ambient high')
+KICK_POS = vec(r'vec3 kp = vec3\(([-\d\., ]+)\);', 'kicker position')
+KICK_COL = vec(r'col \+= albedo \* vec3\(([-\d\., ]+)\) \* kndl \* ([\d\.]+) / \(1\.0 \+ kd2 \* ([\d\.]+)\);',
+               'kicker colour')
+KICK_SCALE = need(r'col \+= albedo \* vec3\([-\d\., ]+\) \* kndl \* ([\d\.]+) / \(1\.0 \+ kd2 \* [\d\.]+\);', 'kicker scale')
+KICK_FALL = need(r'col \+= albedo \* vec3\([-\d\., ]+\) \* kndl \* [\d\.]+ / \(1\.0 \+ kd2 \* ([\d\.]+)\);', 'kicker falloff')
+RIM_COL = vec(r'col \+= vec3\(([-\d\., ]+)\) \* rim \* ([\d\.]+) \* \(0\.18 \+ 0\.82 \* rim_tint\);', 'rim colour')
+RIM_SCALE = need(r'col \+= vec3\([-\d\., ]+\) \* rim \* ([\d\.]+) \* \(0\.18', 'rim scale')
+SPEC_SCALE = need(r'\(4\.0 \* ndl \* ndv \+ 1\.0e-4\)\) \* ([\d\.]+) \* vis \* ndl;', 'spec scale')
+SUN_DISC_POW = need(r'pow\(sdisc, ([\d\.]+)\)', 'sun disc power')
+SUN_DISC_SCALE = need(r'\* pow\(sdisc, [\d\.]+\) \* ([\d\.]+);', 'sun disc scale')
+FLAT_FILL_POW = need(r'pow\(max\(dot\(n, hf\), 0\.0\), ([\d\.]+)\)', 'fill highlight power')
+FLAT_FILL_SCALE = need(r'pow\(max\(dot\(n, hf\), 0\.0\), [\d\.]+\) \* ([\d\.]+) \* ndf;', 'fill highlight scale')
+
+# ---- uniforms this frame uses (the app's defaults) ------------------------
+U_BASE = np.array([1.0, 1.0, 1.0])
+U_ROUGH = 0.55
+U_METAL = 0.0
+U_KIND = 0.0
+U_WARM = 0.5
+U_SHADOW_ON = 0.0   # one object, nothing to cast onto it; the ground is not drawn
+U_CAM = np.array([1.9, 1.5, 2.6])
+FOV = math.radians(40.0)
+
+W = int(sys.argv[3]) if len(sys.argv) > 3 else 1920
+H = int(sys.argv[4]) if len(sys.argv) > 4 else 1080
+model, out_path = sys.argv[1], sys.argv[2]
+
+# ---- geometry and texture, from the app's own reader ----------------------
+run = subprocess.run([sys.executable, str(ROOT / 'tools/glb-desktop.py'), model],
+                     capture_output=True, text=True)
+print(run.stdout.strip())
+if run.returncode != 0:
+    raise SystemExit(run.stdout + run.stderr)
+verts = np.fromfile('/tmp/glb_verts.bin', np.float32).reshape(-1, 11).astype(np.float64)
+idx = np.fromfile('/tmp/glb_idx.bin', np.uint16).reshape(-1, 3)
+tex = np.asarray(Image.open('/tmp/glb_image.bin').convert('RGB'), dtype=np.float64) / 255.0
+TH, TW = tex.shape[:2]
+
+pos, nrm, col, uv = verts[:, 0:3], verts[:, 3:6], verts[:, 6:9], verts[:, 9:11]
+
+# ---- camera ---------------------------------------------------------------
+def look(eye, ctr, up=(0, 1, 0)):
+    f = norm(np.array(ctr, float) - eye)
+    s = norm(np.cross(f, np.array(up, float)))
+    u = np.cross(s, f)
+    m = np.eye(4)
+    m[0, :3], m[1, :3], m[2, :3] = s, u, -f
+    m[0, 3], m[1, 3], m[2, 3] = -s @ eye, -u @ eye, f @ eye
+    return m
+
+f = 1.0 / math.tan(FOV / 2)
+proj = np.array([[f / (W / H), 0, 0, 0], [0, f, 0, 0],
+                 [0, 0, (60.0 + 0.1) / (0.1 - 60.0), (2 * 60.0 * 0.1) / (0.1 - 60.0)],
+                 [0, 0, -1, 0]])
+MVP = proj @ look(U_CAM, (0, 0, 0))
+clip = (MVP @ np.hstack([pos, np.ones((len(pos), 1))]).T).T
+ndc = clip[:, :3] / clip[:, 3:4]
+sx = (ndc[:, 0] * 0.5 + 0.5) * W
+sy = (1.0 - (ndc[:, 1] * 0.5 + 0.5)) * H
+sz = ndc[:, 2]
+w = clip[:, 3]
+
+# ---- rasterise ------------------------------------------------------------
+depth = np.full((H, W), np.inf)
+world = np.zeros((H, W, 3))
+normal = np.zeros((H, W, 3))
+tcol = np.ones((H, W, 3))
+tuv = np.zeros((H, W, 2))
+for tri in idx:
+    x0, y0, z0 = sx[tri], sy[tri], sz[tri]
+    area = (x0[1] - x0[0]) * (y0[2] - y0[0]) - (x0[2] - x0[0]) * (y0[1] - y0[0])
+    if abs(area) < 1e-12:
+        continue
+    xmin, xmax = int(max(0, math.floor(x0.min()))), int(min(W - 1, math.ceil(x0.max())))
+    ymin, ymax = int(max(0, math.floor(y0.min()))), int(min(H - 1, math.ceil(y0.max())))
+    if xmin > xmax or ymin > ymax:
+        continue
+    gx, gy = np.meshgrid(np.arange(xmin, xmax + 1) + 0.5, np.arange(ymin, ymax + 1) + 0.5)
+    w0 = ((x0[1] - gx) * (y0[2] - gy) - (x0[2] - gx) * (y0[1] - gy)) / area
+    w1 = ((x0[2] - gx) * (y0[0] - gy) - (x0[0] - gx) * (y0[2] - gy)) / area
+    w2 = 1.0 - w0 - w1
+    inside = (w0 >= -1e-9) & (w1 >= -1e-9) & (w2 >= -1e-9)
+    if not inside.any():
+        continue
+    z = w0 * z0[0] + w1 * z0[1] + w2 * z0[2]
+    sub = depth[ymin:ymax + 1, xmin:xmax + 1]
+    hit = inside & (z < sub)
+    if not hit.any():
+        continue
+    # perspective-correct weights
+    iw = w0 / w[tri[0]] + w1 / w[tri[1]] + w2 / w[tri[2]]
+    p0, p1, p2 = (w0 / w[tri[0]]) / iw, (w1 / w[tri[1]]) / iw, (w2 / w[tri[2]]) / iw
+    sel = np.where(hit)
+    for src, dest in ((pos, world), (nrm, normal), (col, tcol), (uv, tuv)):
+        dest[ymin:ymax + 1, xmin:xmax + 1][sel] = (
+            p0[sel][:, None] * src[tri[0]] + p1[sel][:, None] * src[tri[1]] + p2[sel][:, None] * src[tri[2]])
+    sub[sel] = z[sel]
+
+covered = np.isfinite(depth)
+
+# ---- the shader's maths, on every covered pixel ---------------------------
+n = norm(normal[covered])
+wp = world[covered]
+v = norm(U_CAM - wp)
+
+u = tuv[covered][:, 0] % 1.0
+t = tuv[covered][:, 1] % 1.0
+px = np.clip((u * TW).astype(int), 0, TW - 1)
+py = np.clip(((1.0 - t) * TH).astype(int), 0, TH - 1)
+albedo_tex = tex[py, px]
+# u_has_tex is 1 for this model, so the sampled image is the colour,
+# exactly as the shader's branch does. Vertex colour is not mixed in.
+tex_rgb = albedo_tex
+base = U_BASE * tex_rgb
+rough, metal = U_ROUGH, U_METAL
+
+l = SUN
+key_col = mix(KEY_LO, KEY_HI, U_WARM) * KEY_SCALE
+fl = FILL_DIR
+fill_col = FILL_COL
+ndl = np.maximum(n @ l, 0.0)
+ndf = np.maximum(n @ fl, 0.0)
+vis = 1.0 if U_SHADOW_ON < 0.5 else 1.0
+albedo = base * (1.0 - metal)
+c = albedo * (key_col * ndl[:, None] * vis + fill_col * ndf[:, None])
+up = n[:, 1] * 0.5 + 0.5
+c = c + albedo * mix(AMB_LO, AMB_HI, up[:, None])
+f0 = mix(np.full(3, 0.05), base, metal)
+h = norm(l + v)
+ndh = np.maximum((n * h).sum(1), 0.0)
+ndv = np.maximum((n * v).sum(1), 1e-4)
+a = max(rough * rough, 0.002)
+a2 = a * a
+dd = ndh * ndh * (a2 - 1.0) + 1.0
+D = a2 / (np.pi * dd * dd)
+k = (rough + 1.0) ** 2 * 0.125
+G = (ndl / (ndl * (1 - k) + k)) * (ndv / (ndv * (1 - k) + k))
+F = f0 + (1.0 - f0) * (1.0 - np.maximum((h * v).sum(1), 0.0))[:, None] ** 5
+c = c + F * (D * G / (4.0 * ndl * ndv + 1e-4))[:, None] * SPEC_SCALE * vis * ndl[:, None]
+hf = norm(fl + v)
+c = c + f0 * (np.maximum((n * hf).sum(1), 0.0) ** FLAT_FILL_POW)[:, None] * FLAT_FILL_SCALE * ndf[:, None]
+kd = KICK_POS - wp
+kd2 = (kd * kd).sum(1)
+kl = kd / np.sqrt(np.maximum(kd2, 1e-4))[:, None]
+kndl = np.maximum((n * kl).sum(1), 0.0)
+c = c + albedo * KICK_COL * (kndl * KICK_SCALE / (1.0 + kd2 * KICK_FALL))[:, None]
+R = -v + 2.0 * (n * v).sum(1)[:, None] * n
+Rr = norm(mix(R, n, rough * 0.85))
+upr = np.clip(Rr[:, 1] * 0.5 + 0.5, 0, 1)
+sky_h = mix(SKY_H_LO, SKY_H_HI, U_WARM)
+sky_z = mix(SKY_Z_LO, SKY_Z_HI, U_WARM)
+env = mix(sky_h, sky_z, np.clip((upr - 0.46) / (1.0 - 0.46), 0, 1)[:, None])
+env = mix(env, np.array([0.045, 0.045, 0.050]), np.clip((0.46 - upr) / (0.46 - 0.05), 0, 1)[:, None])
+sdisc = np.maximum(Rr @ l, 0.0)
+env = env + mix(np.array([0.80, 0.88, 1.00]), np.array([1.00, 0.90, 0.72]), U_WARM) * \
+    (sdisc ** SUN_DISC_POW * SUN_DISC_SCALE)[:, None]
+fres = (1.0 - np.maximum((n * v).sum(1), 0.0)) ** 4
+refl_edge = mix(1.0, 0.12, np.clip((rough - 0.15) / (0.85 - 0.15), 0, 1))
+f_refl = mix(0.05 + 0.95 * fres * refl_edge, 0.52 + 0.48 * fres, metal)
+c = c + env * mix(np.ones(3), base * 1.85, metal) * f_refl[:, None] * mix(1.0, 0.34, rough)
+rim = (1.0 - np.maximum((n * v).sum(1), 0.0)) ** 4
+rim_tint = np.clip(base @ np.array([0.2126, 0.7152, 0.0722]), 0, 1)
+c = c + RIM_COL * (rim * RIM_SCALE * (0.18 + 0.82 * rim_tint))[:, None]
+
+# ---- to display: linear to sRGB, the same curve the post pass ends with ---
+def srgb(x):
+    x = np.clip(x, 0.0, 1.0)
+    return np.where(x <= 0.0031308, x * 12.92, 1.055 * np.power(x, 1 / 2.4) - 0.055)
+
+img = np.empty((H, W, 3), np.uint8)
+img[:, :] = (srgb(np.array([0.055, 0.060, 0.070])) * 255).round()
+img[covered] = (srgb(c) * 255).round().astype(np.uint8)
+Image.fromarray(img).save(out_path)
+print('wrote %s %dx%d covered %.2f%% mean rgb %s' % (
+    out_path, W, H, 100.0 * covered.mean(),
+    np.round(img[covered].mean(0), 1) if covered.any() else 'none'))

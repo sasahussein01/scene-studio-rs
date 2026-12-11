@@ -12,6 +12,7 @@ mod es2;
 mod font;
 mod export;
 mod gfx;
+mod glb;
 mod mediastore;
 mod obj;
 mod paint;
