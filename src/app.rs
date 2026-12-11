@@ -4093,7 +4093,7 @@ pub fn run(app: AndroidApp) {
                                                 // the sun: the light that makes
                                                 // an object read without
                                                 // flattening it.
-                                                if scene.file.lights.len() < 2 {
+                                                if scene.file.lights.len() < 4 {
                                                     let az = scene.file.sun_az + 3.14159;
                                                     scene.file.lights.push(
                                                         scene_format::Light {
@@ -4109,7 +4109,7 @@ pub fn run(app: AndroidApp) {
                                                         scene.file.lights.len()
                                                     ));
                                                 } else {
-                                                    trace::line("two lights is the limit");
+                                                    trace::line("four lights is the limit");
                                                 }
                                             }
                                             Action::LightDel => {

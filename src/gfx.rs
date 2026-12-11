@@ -86,9 +86,9 @@ uniform float u_warm;
 // Extra lights, a fixed small number so the loop is the same length every
 // frame: a scene with none costs two skipped iterations, not a branch per
 // light and not a second pass over the scene.
-uniform vec3 u_light_dir[2];
-uniform float u_light_warm[2];
-uniform float u_light_power[2];
+uniform vec3 u_light_dir[4];
+uniform float u_light_warm[4];
+uniform float u_light_power[4];
 uniform mat4 u_light_vp;
 uniform sampler2DShadow u_shadow;
 // Up to 24 primitives as (centre xyz, radius), so the ground can darken
@@ -245,7 +245,7 @@ void main() {
     col += f0 * pow(max(dot(n, hf), 0.0), 48.0) * 0.30 * ndf;
     // Extra lights: the same key light maths as the sun, no shadow map of
     // their own, added after it. A scene with none adds nothing at all.
-    for (int li = 0; li < 2; li++) {
+    for (int li = 0; li < 4; li++) {
         float power = u_light_power[li];
         if (power > 0.001) {
             vec3 ld = u_light_dir[li];
@@ -1384,9 +1384,9 @@ impl Renderer {
                 gl.get_uniform_location(self.scene_prog, "u_warm").as_ref(),
                 warm,
             );
-            // The extra lights: two slots, unused ones at zero power, so the
+            // The extra lights: four slots, unused ones at zero power, so the
             // shader's loop never reads a stale light from the frame before.
-            for i in 0..2usize {
+            for i in 0..4usize {
                 let (dir, warm_l, power) = match lights.get(i) {
                     Some(l) => (
                         crate::gfx::sun_dir(l.az, l.el),

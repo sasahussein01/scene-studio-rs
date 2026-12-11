@@ -690,13 +690,13 @@ uniform_matrix(scene_prog, "u_viewproj", vp)
 uniform3f(scene_prog, "u_cam", *eye)
 uniform3f(scene_prog, "u_sun_dir", *light_dir)
 uniform1f(scene_prog, "u_warm", sun_warm)
-# Extra lights, same upload the app does: two slots, unused ones at zero power.
-# LIGHTS="az:el:warm:power,az:el:warm:power" in radians.
+# Extra lights, same upload the app does: four slots, unused ones at zero power.
+# LIGHTS="az:el:warm:power,..." in radians, up to four.
 _lights = []
 for _spec in [t for t in os.environ.get("LIGHTS", "").split(",") if t.strip()]:
     _a, _e, _w, _p = (float(v) for v in _spec.split(":"))
     _lights.append((normalize([np.cos(_e) * np.sin(_a), np.sin(_e), np.cos(_e) * np.cos(_a)]), _w, _p))
-for _i in range(2):
+for _i in range(4):
     if _i < len(_lights):
         _d, _w2, _p2 = _lights[_i]
     else:
