@@ -892,7 +892,7 @@ if os.environ.get("LAND", "0") != "1":
     text_y = (bar_h - 7.0 * px) * 0.5
     _edge = Wf * 0.06 + bar_h * 0.10
     # app.rs draws one string in the bar, sized to the room it has.
-    _title = "SCENE STUDIO " + VERSION_TEXT + " GLES3"
+    _title = "SCENE STUDIO PREVIEW"
     _room = Wf - _edge * 2.0 - 74.0
     _tpx = min(max(max(Hf * 0.075, 72.0) * 0.055, 3.0), 7.0)
     while _tpx > 3.0 and text_width(_title, _tpx) > _room:
@@ -1181,9 +1181,9 @@ if os.environ.get("DIAG", "0") == "1":
     verts.clear()
     push_rect(verts, 0.0, 0.0, Wf, Hf, 0.0, [0.055, 0.065, 0.085, 1.0])
     hpx = min(max(max(Hf * 0.075, 72.0) * 0.055, 3.0), 7.0)
-    while hpx > 3.0 and text_width("SCENE STUDIO " + VERSION_TEXT + " GLES3", hpx) > Wf * 0.88:
+    while hpx > 3.0 and text_width("SCENE STUDIO PREVIEW", hpx) > Wf * 0.88:
         hpx -= 0.25
-    push_text(verts, "SCENE STUDIO " + VERSION_TEXT + " GLES3", Wf * 0.06, hpx * 2.2,
+    push_text(verts, "SCENE STUDIO PREVIEW", Wf * 0.06, hpx * 2.2,
               hpx, [0.95, 0.96, 1.0, 0.96])
     y = hpx * 8.0
     for l in wrapped:

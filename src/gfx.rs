@@ -310,7 +310,12 @@ void main() {
     } else {
         col += u_emissive;
     }
-    frag = vec4(col, 1.0 - ground_fog);
+    // The floor is a set, not a landscape: it ends, softly, so the backdrop
+    // is a wall standing behind the objects instead of a strip above a
+    // horizon. The edge is a fade in the same alpha the far ground already
+    // uses, so there is no second colour to keep in sync.
+    float edge = 1.0 - smoothstep(8.5, 13.5, max(abs(v_world.x), abs(v_world.z)));
+    frag = vec4(col, (1.0 - ground_fog) * edge);
 }
 "#;
 
@@ -472,6 +477,11 @@ void main() {
     vec3 vdir = normalize(far.xyz / far.w - u_cam);
     float vup = clamp(vdir.y * 0.5 + 0.5, 0.0, 1.0);
     vec3 backdrop = mix(u_back_horizon, u_back_zenith, smoothstep(0.500, 1.000, vup));
+    // The wall catches light off the floor at its base. Without that band the
+    // backdrop is a flat field and the floor's soft edge lands on nothing; with
+    // it the eye reads a wall standing behind the set.
+    float base_glow = exp(-max(vup - 0.500, 0.0) * 26.0) * smoothstep(0.462, 0.530, vup);
+    backdrop += u_back_horizon * base_glow * 0.70;
     float sd = max(dot(vdir, u_sun), 0.0);
     backdrop += vec3(0.55, 0.46, 0.34) * pow(sd, 14.0) * 0.10;
     c = mix(backdrop, c, clamp(s.a, 0.0, 1.0));
