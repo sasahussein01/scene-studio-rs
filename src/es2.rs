@@ -345,6 +345,10 @@ impl SimpleRenderer {
         h: i32,
         sun_dir: Vec3,
         warm: f32,
+        // The fallback renderer draws the sun alone: it exists for devices
+        // where the full path will not compile, and a second light there would
+        // be a second thing that could fail on exactly those devices.
+        _lights: &[scene_format::Light],
     ) {
         self.width = w.max(1);
         self.height = h.max(1);

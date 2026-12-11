@@ -83,6 +83,12 @@ uniform float u_kind;
 uniform float u_shadow_on;
 uniform vec3 u_sun_dir;
 uniform float u_warm;
+// Extra lights, a fixed small number so the loop is the same length every
+// frame: a scene with none costs two skipped iterations, not a branch per
+// light and not a second pass over the scene.
+uniform vec3 u_light_dir[2];
+uniform float u_light_warm[2];
+uniform float u_light_power[2];
 uniform mat4 u_light_vp;
 uniform sampler2DShadow u_shadow;
 // Up to 24 primitives as (centre xyz, radius), so the ground can darken
@@ -237,6 +243,19 @@ void main() {
     col += F * (D * G / (4.0 * ndl * ndv + 1.0e-4)) * 2.9 * vis * ndl;
     vec3 hf = normalize(fl + v);
     col += f0 * pow(max(dot(n, hf), 0.0), 48.0) * 0.30 * ndf;
+    // Extra lights: the same key light maths as the sun, no shadow map of
+    // their own, added after it. A scene with none adds nothing at all.
+    for (int li = 0; li < 2; li++) {
+        float power = u_light_power[li];
+        if (power > 0.001) {
+            vec3 ld = u_light_dir[li];
+            float nd = max(dot(n, ld), 0.0);
+            vec3 lc = mix(vec3(0.80, 0.88, 1.10), vec3(1.18, 1.02, 0.80), u_light_warm[li]) * power;
+            col += albedo * lc * nd * pool;
+            vec3 hl = normalize(ld + v);
+            col += f0 * pow(max(dot(n, hl), 0.0), 48.0) * 0.25 * power * nd;
+        }
+    }
     // Kicker: a point light close to the scene. A directional light alone
     // gives every face of a cube one flat tone, which is what made the
     // primitives read as coloured paper; falloff across a face gives form.
@@ -1191,6 +1210,7 @@ impl Renderer {
         dst_h: i32,
         sun_dir: Vec3,
         warm: f32,
+        lights: &[scene_format::Light],
     ) {
         let (dst_x, dst_y) = self.dst_origin;
         let dst_w = dst_w.max(1);
@@ -1364,6 +1384,32 @@ impl Renderer {
                 gl.get_uniform_location(self.scene_prog, "u_warm").as_ref(),
                 warm,
             );
+            // The extra lights: two slots, unused ones at zero power, so the
+            // shader's loop never reads a stale light from the frame before.
+            for i in 0..2usize {
+                let (dir, warm_l, power) = match lights.get(i) {
+                    Some(l) => (
+                        crate::gfx::sun_dir(l.az, l.el),
+                        l.warm,
+                        l.power,
+                    ),
+                    None => (Vec3::new(0.0, 1.0, 0.0), 0.0, 0.0),
+                };
+                gl.uniform_3_f32(
+                    gl.get_uniform_location(self.scene_prog, &format!("u_light_dir[{}]", i)).as_ref(),
+                    dir.x,
+                    dir.y,
+                    dir.z,
+                );
+                gl.uniform_1_f32(
+                    gl.get_uniform_location(self.scene_prog, &format!("u_light_warm[{}]", i)).as_ref(),
+                    warm_l,
+                );
+                gl.uniform_1_f32(
+                    gl.get_uniform_location(self.scene_prog, &format!("u_light_power[{}]", i)).as_ref(),
+                    power,
+                );
+            }
             gl.draw_elements(glow::TRIANGLES, self.ground.count, glow::UNSIGNED_SHORT, 0);
 
             gl.uniform_1_f32(

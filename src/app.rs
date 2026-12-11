@@ -2316,10 +2316,11 @@ impl Backend {
         h: i32,
         sun_dir: Vec3,
         warm: f32,
+        lights: &[scene_format::Light],
     ) {
         match self {
-            Backend::Full(r) => r.draw(cam, cubes, selected, exposure, w, h, sun_dir, warm),
-            Backend::Simple(r) => r.draw(cam, cubes, selected, exposure, w, h, sun_dir, warm),
+            Backend::Full(r) => r.draw(cam, cubes, selected, exposure, w, h, sun_dir, warm, lights),
+            Backend::Simple(r) => r.draw(cam, cubes, selected, exposure, w, h, sun_dir, warm, lights),
         }
     }
 
@@ -3992,6 +3993,7 @@ pub fn run(app: AndroidApp) {
                             job.height,
                             crate::gfx::sun_dir(scene.file.sun_az, scene.file.sun_el),
                             scene.file.sun_warm,
+                            &scene.file.lights,
                         );
                         // A video carries the attribution too: the CC-BY
                         // models ship inside the app, and a clip of them
@@ -4338,6 +4340,7 @@ pub fn run(app: AndroidApp) {
                             dh,
                             crate::gfx::sun_dir(scene.file.sun_az, scene.file.sun_el),
                             scene.file.sun_warm,
+                            &scene.file.lights,
                         );
                         if !playing_now && scene.playing {
                             scene.playing = false;

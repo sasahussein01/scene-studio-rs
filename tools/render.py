@@ -610,7 +610,7 @@ vp = proj @ view
 # A knob set under the wrong name silently renders the same picture, which has
 # already cost two round trips. Any environment variable that matches a knob
 # case-insensitively but not exactly is a typo, and it is loud from here.
-_KNOBS = ["OUT", "HINT", "SCENES", "PICKER", "LAND", "NOTE", "OBJ", "PRIM0", "SHAPES", "MOVE", "ANIM", "SHOT", "EASE", "SHOTS", "PLAY", "PLAYING", "SCROLL", "TITLE", "TITLE_PLACE", "TITLE_BOTTOM", "BOX",
+_KNOBS = ["OUT", "HINT", "SCENES", "PICKER", "LAND", "NOTE", "OBJ", "PRIM0", "SHAPES", "MOVE", "ANIM", "SHOT", "EASE", "SHOTS", "PLAY", "PLAYING", "SCROLL", "LIGHTS", "TITLE", "TITLE_PLACE", "TITLE_BOTTOM", "BOX",
           "SUN_AZ", "SUN_EL", "SUN_WARM", "SEL", "KEY", "POSTSAT", "AO", "MAT", "YAW",
           "PITCH", "DIST", "W", "H"]
 _upper = {k.upper(): k for k in _KNOBS}
@@ -684,6 +684,22 @@ uniform_matrix(scene_prog, "u_viewproj", vp)
 uniform3f(scene_prog, "u_cam", *eye)
 uniform3f(scene_prog, "u_sun_dir", *light_dir)
 uniform1f(scene_prog, "u_warm", sun_warm)
+# Extra lights, same upload the app does: two slots, unused ones at zero power.
+# LIGHTS="az:el:warm:power,az:el:warm:power" in radians.
+_lights = []
+for _spec in [t for t in os.environ.get("LIGHTS", "").split(",") if t.strip()]:
+    _a, _e, _w, _p = (float(v) for v in _spec.split(":"))
+    _lights.append((normalize([np.cos(_e) * np.sin(_a), np.sin(_e), np.cos(_e) * np.cos(_a)]), _w, _p))
+for _i in range(2):
+    if _i < len(_lights):
+        _d, _w2, _p2 = _lights[_i]
+    else:
+        _d, _w2, _p2 = np.array([0.0, 1.0, 0.0]), 0.0, 0.0
+    uniform3f(scene_prog, "u_light_dir[%d]" % _i, float(_d[0]), float(_d[1]), float(_d[2]))
+    uniform1f(scene_prog, "u_light_warm[%d]" % _i, _w2)
+    uniform1f(scene_prog, "u_light_power[%d]" % _i, _p2)
+if _lights:
+    print("extra lights:", [(round(float(a[0]), 2), w, p) for a, w, p in _lights])
 uniform1f(scene_prog, "u_grid_on", 1.0 if os.environ.get("LOOK_FLOOR", "1") == "1" else 0.0)
 
 _prim_table = []
