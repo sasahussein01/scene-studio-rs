@@ -46,14 +46,15 @@ pub extern "system" fn Java_com_mostafa_scenestudiorust_SceneActivity_nativeSurf
     ));
 }
 
-/// The window to draw into: the SurfaceView's when there is one, the activity's
-/// own window otherwise.
-pub fn window_or(fallback: *mut c_void) -> *mut c_void {
+/// The window to draw into: the SurfaceView's, and nothing else. The activity's
+/// own window is never given an EGL surface, because it is the one thing on this
+/// phone that has never shown a frame.
+pub fn window() -> Option<*mut c_void> {
     let sv = SURFACE_WINDOW.load(Ordering::Acquire);
     if sv.is_null() {
-        fallback
+        None
     } else {
-        sv
+        Some(sv)
     }
 }
 

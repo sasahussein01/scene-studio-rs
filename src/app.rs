@@ -2908,6 +2908,14 @@ pub fn run(app: AndroidApp) {
     // Which SurfaceView surface we are drawing into. A new one means the old
     // EGL surface is gone with it.
     let mut surface_gen = crate::surfaceview::generation();
+    // The window the current EGL surface was created from, and the frame it was
+    // created on, so the first swap can name both handles.
+    let mut surface_window_ptr: *mut c_void = std::ptr::null_mut();
+    // The red Canvas frame the Java side posts into the SurfaceView is left on
+    // screen for two seconds before an EGL surface goes on it.
+    let mut hold_until: Option<Instant> = None;
+    let mut surface_created_at: u64 = 0;
+    let mut identity_logged = false;
     let mut camera = Camera::new();
     // A file, a folder or a saved scene can only be trusted so far: if reading
     // the startup state panics, the app opens on an empty scene instead of
@@ -3125,16 +3133,34 @@ pub fn run(app: AndroidApp) {
             } else {
                 crate::early::mark("surfaceview: generation changed, no EGL surface yet");
             }
+            if crate::surfaceview::window().is_some() {
+                hold_until = Some(Instant::now() + Duration::from_millis(2000));
+                crate::early::mark(
+                    "surface handed over: the red Canvas frame stays up for 2 seconds before GL",
+                );
+            }
             created = true;
         }
-        let want_paint = window_surface.is_null()
-            && !created
-            && !destroyed
-            && Instant::now() >= next_paint_try;
+        // Nothing is painted into the activity's own window any more: the
+        // editor has one producer on one layer, the SurfaceView. That window
+        // is left to the framework.
+        let want_paint = false;
+        let holding = match hold_until {
+            Some(t) => {
+                if Instant::now() >= t {
+                    hold_until = None;
+                    false
+                } else {
+                    true
+                }
+            }
+            None => false,
+        };
         let attaching = (created
             || (window_surface.is_null() && Instant::now() >= next_surface_try))
             && !destroyed
-            && !want_paint;
+            && !want_paint
+            && !holding;
 
         // Keeps the screen alive while there is no GL surface: the system
         // splash only comes down when the app posts a frame, so if EGL has not
@@ -3172,12 +3198,12 @@ pub fn run(app: AndroidApp) {
             }
             if egl.is_some() {
                 next_surface_try = Instant::now() + Duration::from_millis(300);
-                match app.native_window() {
-                    Some(window) => {
-                        let activity_ptr = window.ptr().as_ptr() as *mut c_void;
-                        // The SurfaceView's window when Java has given us one,
-                        // the activity's own otherwise.
-                        let ptr = crate::surfaceview::window_or(activity_ptr);
+                // Only the SurfaceView's window. The activity's own window is
+                // never given an EGL surface: it has been the one thing on this
+                // phone that has never shown a frame.
+                match crate::surfaceview::window() {
+                    Some(ptr) => {
+                        let context_before = egl.as_ref().map(|e| e.context as usize);
                         let (s, why) = match attach_surface(
                                 &mut egl,
                                 ptr,
@@ -3187,6 +3213,16 @@ pub fn run(app: AndroidApp) {
                             Ok(s) => (s, None),
                             Err(f) => (std::ptr::null_mut(), Some(f)),
                         };
+                        // The bit-depth fallback builds a whole new Egl, and
+                        // with it a new context: every GL object the old one
+                        // held is gone, so the function table is dropped and
+                        // loaded again on the new context.
+                        if egl.as_ref().map(|e| e.context as usize) != context_before {
+                            gl = None;
+                            crate::early::mark(
+                                "EGL context replaced (bit depth fallback): GL table dropped and reloaded",
+                            );
+                        }
                         if s.is_null() {
                             let why = why.unwrap_or_else(|| {
                                 Failure::new(FAIL_SURFACE, "NO SURFACE", "no surface and no error")
@@ -3195,6 +3231,11 @@ pub fn run(app: AndroidApp) {
                             fail = Some(why);
                         } else {
                             window_surface = s;
+                            // The window this surface was created from, kept so
+                            // the first swap can name both handles rather than
+                            // compare a variable with itself.
+                            surface_window_ptr = ptr;
+                            surface_created_at = frame_no;
                             let (w, h) = match egl.as_ref() {
                                 Some(e) => e.surface_size(s),
                                 None => (1, 1),
@@ -3207,17 +3248,15 @@ pub fn run(app: AndroidApp) {
                                 let egl_size = egl.as_ref().map(|e| e.surface_size(s));
                                 let stype = egl.as_ref().map(|e| e.surface_type()).unwrap_or(-1);
                                 crate::early::mark(&format!(
-                                    "surface identity: created {:#x}, swapping {:#x}, same {}, egl size {:?}, window {}x{} format {}, config surface type {:#06x} (window bit {}), from surfaceview {}",
+                                    "surface created: egl surface {:#x} from window {:#x}, egl size {:?}, window {}x{} format {}, config surface type {:#06x} (window bit {})",
                                     s as usize,
-                                    window_surface as usize,
-                                    s == window_surface,
+                                    ptr as usize,
                                     egl_size,
                                     crate::paint::window_width(ptr),
                                     crate::paint::window_height(ptr),
                                     crate::paint::window_format(ptr),
                                     stype,
                                     (stype & 0x0004) != 0,
-                                    crate::surfaceview::has_surfaceview(),
                                 ));
                             }
                             // A context is current for the first time here, so
@@ -3320,12 +3359,16 @@ pub fn run(app: AndroidApp) {
                         }
                     }
                     None => {
-                        trace::line("native window was not available");
-                        fail = Some(Failure::new(
-                            FAIL_SURFACE,
-                            "NO WINDOW",
-                            "the window had gone by the time the surface was asked for",
-                        ));
+                        // No SurfaceView surface yet. Nothing is drawn into the
+                        // activity's own window, so the loop simply waits for
+                        // the view to hand one over.
+                        if !identity_logged {
+                            identity_logged = true;
+                            crate::early::mark(
+                                "waiting for the SurfaceView surface: no EGL surface is put on the activity window",
+                            );
+                        }
+                        trace::line("no SurfaceView surface yet");
                     }
                 }
             }
@@ -5957,6 +6000,21 @@ pub fn run(app: AndroidApp) {
                         Ok(()) => {
                             frame_no = frame_no.wrapping_add(1);
                             heartbeat(frame_no);
+                            if !identity_logged && !surface_window_ptr.is_null() {
+                                identity_logged = true;
+                                let (qw, qh) = e.surface_size(window_surface);
+                                crate::early::mark(&format!(
+                                    "first swap: swapping egl surface {:#x}, created from window {:#x} at frame {}, eglQuerySurface says {}x{}, window says {}x{} format {}",
+                                    window_surface as usize,
+                                    surface_window_ptr as usize,
+                                    surface_created_at,
+                                    qw,
+                                    qh,
+                                    crate::paint::window_width(surface_window_ptr),
+                                    crate::paint::window_height(surface_window_ptr),
+                                    crate::paint::window_format(surface_window_ptr),
+                                ));
+                            }
                             if frame_no <= 3 {
                                 // A black screen has to be diagnosable from the
                                 // record alone: how big the viewport was, how
@@ -6034,7 +6092,8 @@ pub fn run(app: AndroidApp) {
 /// loop is turning at all, and how far it has got.
 fn heartbeat(n: u64) {
     if n <= 3 || n % 60 == 0 {
-        crate::early::mark(&format!("frame {} presented", n));
+        // Queued, not written here: this runs in the middle of a frame.
+        crate::early::queue(&format!("frame {} presented", n));
     }
 }
 

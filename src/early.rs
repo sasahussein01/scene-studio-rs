@@ -39,7 +39,43 @@ fn stamp() -> u128 {
 /// accepts the write wins; the others are only there because the first may not
 /// exist yet on the first launch.
 pub fn mark(tag: &str) {
-    let entry = format!("{} {}\n", stamp(), tag);
+    append(&format!("{} {}\n", stamp(), tag));
+}
+
+/// One step, queued. For lines written from the render thread: a file write
+/// with an fsync in the middle of a frame is a stall the frame does not need,
+/// so these go to a worker that writes and flushes them in order.
+pub fn queue(tag: &str) {
+    if let Ok(mut q) = QUEUE.lock() {
+        q.push(format!("{} {}\n", stamp(), tag));
+    }
+    WORKER.call_once(|| {
+        let _ = std::thread::Builder::new()
+            .name("early-log".to_string())
+            .spawn(worker);
+    });
+}
+
+static QUEUE: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+static WORKER: std::sync::Once = std::sync::Once::new();
+
+fn worker() {
+    loop {
+        let next = QUEUE.lock().ok().and_then(|mut q| {
+            if q.is_empty() {
+                None
+            } else {
+                Some(q.remove(0))
+            }
+        });
+        match next {
+            Some(line) => append(&line),
+            None => std::thread::sleep(std::time::Duration::from_millis(4)),
+        }
+    }
+}
+
+fn append(entry: &str) {
     for dir in dirs().iter() {
         let _ = std::fs::create_dir_all(dir);
         let path = dir.join(FILE);

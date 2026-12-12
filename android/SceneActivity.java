@@ -89,6 +89,11 @@ public class SceneActivity extends NativeActivity implements Runnable,
     /** The SurfaceView's surface: a Surface when it exists, null when it is gone. */
     static native void nativeSurface(android.view.Surface surface);
 
+    /** Called from the surface callback when the Canvas frame cannot be drawn. */
+    static void noteSurfaceProblem(String what) {
+        android.util.Log.e("SceneStudioRS", what);
+    }
+
     // ---------------------------------------------------------------- trace
     // A Java-side record of the editor's life. Java cannot be broken by
     // anything the native side does, so this says exactly how far the framework
@@ -232,10 +237,20 @@ public class SceneActivity extends NativeActivity implements Runnable,
         // window: the Java window path displays correctly on this phone and the
         // activity window path never has.
         try {
+            FrameLayout root = new FrameLayout(this);
             SurfaceView view = new SurfaceView(this);
             view.getHolder().addCallback(new EditorSurface());
-            setContentView(view);
-            life("editor: SurfaceView attached, the native side draws into its surface");
+            root.addView(view, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT));
+            // The read-out is a real view on top of the surface this time, and
+            // it is attached: the last build built it and never added it, so
+            // every update went to a view nobody could see.
+            if (readout != null) {
+                root.addView(readout, readoutParams());
+            }
+            setContentView(root);
+            life("editor: SurfaceView attached with the read-out above it");
         } catch (Throwable t) {
             lifeThrowable("SurfaceView", t);
         }

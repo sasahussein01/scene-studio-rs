@@ -61,7 +61,6 @@ extern "C" {
     fn eglMakeCurrent(dpy: EGLDisplay, draw: EGLSurface, read: EGLSurface, ctx: EGLContext) -> u32;
     fn eglDestroySurface(dpy: EGLDisplay, surface: EGLSurface) -> u32;
     fn eglDestroyContext(dpy: EGLDisplay, ctx: EGLContext) -> u32;
-    fn eglTerminate(dpy: EGLDisplay) -> u32;
     fn eglGetError() -> EGLint;
     fn eglGetProcAddress(name: *const std::ffi::c_char) -> *const c_void;
 }
@@ -209,7 +208,6 @@ pub fn probe() -> String {
         }
         if cfg.is_null() {
             out.push_str("EGL: no config for a pbuffer\n");
-            eglTerminate(dpy);
             return out;
         }
         let surf_attribs: [EGLint; 5] = [EGL_WIDTH, 64, EGL_HEIGHT, 64, EGL_NONE];
@@ -219,7 +217,6 @@ pub fn probe() -> String {
                 "EGL: pbuffer surface failed, {}\n",
                 egl_hex(eglGetError())
             ));
-            eglTerminate(dpy);
             return out;
         }
         let ctx_attribs: [EGLint; 3] = [EGL_CONTEXT_CLIENT_VERSION, 3, EGL_NONE];
@@ -243,7 +240,6 @@ pub fn probe() -> String {
                 egl_hex(eglGetError())
             ));
             eglDestroySurface(dpy, surface);
-            eglTerminate(dpy);
             return out;
         }
         if eglMakeCurrent(dpy, surface, surface, context) == 0 {
@@ -253,7 +249,6 @@ pub fn probe() -> String {
             ));
             eglDestroyContext(dpy, context);
             eglDestroySurface(dpy, surface);
-            eglTerminate(dpy);
             return out;
         }
         out.push_str(&format!("context: ES{}\n", version));
@@ -288,10 +283,13 @@ pub fn probe() -> String {
         compile_pair(&gl, "post", crate::gfx::POST_VS, crate::gfx::POST_FS, &mut out);
         compile_pair(&gl, "ui", crate::gfx::UI_VS, crate::gfx::UI_FS, &mut out);
 
+        // The display is the process-wide default one, shared with the editor.
+        // eglTerminate on it would take the editor's context down with this
+        // screen, so it is never called here: the context and surface this
+        // probe made are destroyed, and nothing else.
         eglMakeCurrent(dpy, std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut());
         eglDestroyContext(dpy, context);
         eglDestroySurface(dpy, surface);
-        eglTerminate(dpy);
     }
     out
 }
