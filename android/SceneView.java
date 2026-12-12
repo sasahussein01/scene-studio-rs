@@ -107,7 +107,7 @@ public class SceneView extends GLSurfaceView {
             + "void main() {\n"
             + "  vec3 n = normalize(v_nrm);\n"
             + "  float d = max(dot(n, u_sun), 0.0);\n"
-            + "  vec3 lit = u_color * (0.22 + 0.78 * d);\n"
+            + "  vec3 lit = u_color * (0.45 + 0.55 * d);\n"
             + "  vec3 v = normalize(u_eye - v_pos);\n"
             + "  vec3 h = normalize(u_sun + v);\n"
             + "  float s = pow(max(dot(n, h), 0.0), 40.0) * 0.18;\n"
@@ -178,7 +178,7 @@ public class SceneView extends GLSurfaceView {
             Matrix.multiplyMM(mvp, 0, vp, 0, model, 0);
             GLES20.glUniformMatrix4fv(uMvp, 1, false, mvp, 0);
             GLES20.glUniformMatrix4fv(uModel, 1, false, model, 0);
-            GLES20.glUniform3f(uColor, 0.82f, 0.79f, 0.74f);
+            GLES20.glUniform3f(uColor, 0.84f, 0.81f, 0.76f);
             grid.draw(aPos, aNrm);
 
             for (int i = 0; i < scene.objects.size(); i++) {
@@ -255,8 +255,8 @@ public class SceneView extends GLSurfaceView {
         private static float[] gridVerts() {
             // Twelve cells over twelve units: a smaller floor keeps the far
             // edge inside the frame, where a line is still a line.
-            int n = 8;
-            float half = 4f;
+            int n = 7;
+            float half = 3.5f;
             float step = half * 2f / n;
             // Two lines an iteration, six vertices a line, six floats a vertex:
             // the first version sized this for one line an iteration and the
@@ -276,7 +276,7 @@ public class SceneView extends GLSurfaceView {
         private static int line(float[] out, int k, float x0, float z0, float x1, float z1) {
             // 0.012 of a unit was under a pixel at this camera and the grid
             // came back as a field of dots. A line has to be a line.
-            float w = 0.045f;
+            float w = 0.06f;
             float[][] quad = {
                 {x0 - w, 0f, z0}, {x0 + w, 0f, z0},
                 {x1 + w, 0f, z1}, {x1 - w, 0f, z1},
