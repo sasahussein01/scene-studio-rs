@@ -20,6 +20,10 @@ s = s.replace(
     'android:name=".EditorActivity"\n            android:exported="false"',
     'android:name=".EditorActivity"\n            android:exported="true"',
 )
+s = s.replace(
+    'android:name=".DesignActivity"\n            android:exported="false"',
+    'android:name=".DesignActivity"\n            android:exported="true"',
+)
 if s == before:
     sys.exit('neither editor block found in ' + PATH)
 open(PATH, 'w', encoding='utf-8').write(s)

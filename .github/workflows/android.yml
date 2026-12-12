@@ -106,6 +106,7 @@ jobs:
           JAR="$ANDROID_HOME/platforms/android-34/android.jar"
           rm -rf javaout out && mkdir -p javaout out/dex
           javac -source 8 -target 8 -nowarn -classpath "$JAR" -d javaout \
+            android/DesignActivity.java \
             android/EditorActivity.java android/Scene.java \
             android/SceneView.java android/Meshes.java android/SceneLog.java \
             android/EditorSurface.java android/ExportService.java \
@@ -307,7 +308,7 @@ jobs:
             # image has no SystemUI, so the insets are forced to the values a
             # Samsung SM-A725F reports, in pixels at density 450.
             adb shell setprop debug.scenestudio.insets 0,24,0,48
-            adb shell am start -n com.mostafa.scenestudiorust/.EditorActivity
+            adb shell am start -n com.mostafa.scenestudiorust/.DesignActivity
             # One second in, the Canvas red frame should be up; thirteen
             # seconds in, the EGL surface has had the window for ten.
             sleep 1
