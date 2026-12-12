@@ -5275,6 +5275,10 @@ pub fn run(app: AndroidApp) {
                         // them put every key inside the box at a fraction of
                         // its size.
                         crate::layout::begin();
+                        // Set before anything is drawn: the sheet's state
+                        // decides where the light controls go, and the dial is
+                        // painted well before the keys are built.
+                        SHEET_OPEN.store(scene.menu_open, std::sync::atomic::Ordering::Relaxed);
                         let (ww, wh) = r.dims();
                         {
                             // The frame and the strip are not text runs or
