@@ -47,7 +47,9 @@ public class DesignActivity extends Activity implements Runnable {
         // wrap, not match: a match-parent height in a vertical LinearLayout
         // takes the whole window and pushes every other band off the screen.
         root.addView(appBar(), wrap());
-        root.addView(canvas(), weight(1f));
+        // weightHeight, not weight: weight() is width 0 with a weight, which
+        // is right inside a row and zero wide inside this column.
+        root.addView(canvas(), weightHeight(1f));
         root.addView(controls(), wrap());
         root.addView(actionBar(), wrap());
 
@@ -211,11 +213,18 @@ public class DesignActivity extends Activity implements Runnable {
         bar.setOrientation(LinearLayout.HORIZONTAL);
         bar.setBackgroundColor(SURFACE);
         bar.setPadding(dp(10), dp(10), dp(10), dp(10));
-        bar.addView(key("Add", false), weight(1f));
-        bar.addView(key("Colour", false), weight(1f));
-        bar.addView(key("Delete", false), weight(1f));
-        bar.addView(key("Export", true), weight(1f));
+        bar.addView(key("Add", false), keyParams());
+        bar.addView(key("Colour", false), keyParams());
+        bar.addView(key("Delete", false), keyParams());
+        bar.addView(key("Export", true), keyParams());
         return bar;
+    }
+
+    /** A key is 52dp tall whatever its label needs, so the bar is one height. */
+    private LinearLayout.LayoutParams keyParams() {
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, dp(52), 1f);
+        p.setMargins(dp(4), 0, dp(4), 0);
+        return p;
     }
 
     private Button key(String label, boolean accent) {
@@ -230,9 +239,7 @@ public class DesignActivity extends Activity implements Runnable {
             b.setBackgroundTintList(ColorStateList.valueOf(0xFF23262F));
             b.setTextColor(INK);
         }
-        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, dp(52), 1f);
-        p.setMargins(dp(4), 0, dp(4), 0);
-        b.setLayoutParams(p);
+        b.setLayoutParams(keyParams());
         return b;
     }
 
@@ -273,6 +280,12 @@ public class DesignActivity extends Activity implements Runnable {
     private static LinearLayout.LayoutParams wrap() {
         return new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+    }
+
+    /** Fills the rest of a column: full width, height from the weight. */
+    private static LinearLayout.LayoutParams weightHeight(float w) {
+        return new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, w);
     }
 
     private static LinearLayout.LayoutParams weight(float w) {
