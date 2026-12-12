@@ -203,30 +203,27 @@ public class SceneActivity extends NativeActivity implements Runnable,
         } catch (Throwable t) {
             lifeThrowable("meta-data lookup", t);
         }
+        // No Java view is attached to this window in this build.
+        //
+        // A NativeActivity's window surface is the same surface the view
+        // hierarchy is drawn into, so a panel added here is drawn over the
+        // frames the native side presents: every GL call succeeds, every swap
+        // is accepted, and the screen shows the panel's background instead of
+        // the frame. The panel is still built, and the step it would have
+        // shown is in the lifecycle file and on the home screen, but the
+        // window is left to the GL surface alone.
         panel = buildPanel();
-        setContentView(panel);
+        life("editor: no Java views attached, the window belongs to the GL surface");
         startedAt = System.currentTimeMillis();
         try {
             super.onCreate(state);
         } catch (Throwable t) {
-            // The library did not load, or the native entry point threw on the
-            // way in. Put the panel back and say which.
-            setContentView(panel);
-            if (readout != null) {
-                addContentView(readout, readoutParams());
-            }
             fail("native startup failed", t);
             lifeThrowable("native startup failed", t);
             goHome("the editor could not start: " + t);
             return;
         }
-        addContentView(panel, new ViewGroup.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT));
-        // The read-out goes on last, so it is above the panel and above the
-        // native view. It is never removed and never hidden.
         readout = buildReadout();
-        addContentView(readout, readoutParams());
         life("onCreate returned: the native entry point ran without throwing");
         handler.postDelayed(this, 80);
     }

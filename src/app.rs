@@ -2702,6 +2702,7 @@ fn take_window(app: &AndroidApp) {
 fn format_words(format: i32) -> String {
     match format {
         crate::paint::WINDOW_RGBA_8888 => String::from("32 BIT"),
+        crate::paint::WINDOW_RGBX_8888 => String::from("32 BIT OPAQUE"),
         crate::paint::WINDOW_RGB_565 => String::from("16 BIT"),
         other => format!("FORMAT {}", other),
     }
@@ -2714,7 +2715,15 @@ fn attach_surface(
     format_set: &mut bool,
 ) -> Result<EGLSurface, Failure> {
     let mut note = String::from("NO EGL ERROR WAS LEFT BY EITHER CALL");
-    for _ in 0..2 {
+    // A fresh window gets an opaque buffer first: RGBX_8888 has no alpha
+    // channel, so the compositor cannot blend our frames into the background.
+    // If the driver refuses to attach a surface in that format, the second
+    // attempt asks for the format the EGL config itself names.
+    let fresh = !*format_set;
+    if fresh {
+        *format_set = true;
+    }
+    for attempt in 0..2 {
         let (visual, mode) = match egl.as_ref() {
             Some(e) => (e.visual_id(), e.mode),
             None => {
@@ -2732,12 +2741,18 @@ fn attach_surface(
         // it, and never inside this retry loop: reconfiguring the buffer
         // queue under a live surface throws its buffers away and the
         // compositor shows black.
+        let want = if !fresh {
+            0
+        } else if attempt == 0 {
+            crate::paint::WINDOW_RGBX_8888
+        } else {
+            visual
+        };
         let before = crate::paint::window_format(window);
-        let set = if visual == 0 || *format_set {
+        let set = if want == 0 {
             0
         } else {
-            *format_set = true;
-            crate::paint::set_window_format(window, visual)
+            crate::paint::set_window_format(window, want)
         };
         let after = crate::paint::window_format(window);
         trace::line(&format!(
@@ -2746,12 +2761,12 @@ fn attach_surface(
         ));
         // Short enough to read on a phone: the note has to fit a screen
         // beside the code and the step row.
-        let what = if visual == 0 {
+        let what = if want == 0 {
             format!("WINDOW {}", format_words(after))
         } else if set != 0 {
-            format!("WINDOW {}, CONFIG {}, SET REFUSED", format_words(after), format_words(visual))
+            format!("WINDOW {}, ASKED {}, SET REFUSED", format_words(after), format_words(want))
         } else {
-            format!("WINDOW {}, CONFIG {}", format_words(after), format_words(visual))
+            format!("WINDOW {}, ASKED {}", format_words(after), format_words(want))
         };
         let e = match egl.as_ref() {
             Some(e) => e,

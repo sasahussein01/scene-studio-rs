@@ -43,6 +43,9 @@ const FORMAT_RGB_565: i32 = 4;
 /// numbers them. These are also the numbers a config reports as its native
 /// visual id, so a config's format can be compared with a window's directly.
 pub const WINDOW_RGBA_8888: i32 = 1;
+/// WINDOW_FORMAT_RGBX_8888: 32 bits a pixel with no alpha channel at all, so
+/// the compositor has nothing to blend the frame into.
+pub const WINDOW_RGBX_8888: i32 = 2;
 pub const WINDOW_RGB_565: i32 = 4;
 
 #[link(name = "android")]
