@@ -33,6 +33,7 @@ struct Scene{ file: SceneFile, menu_open:bool, panel_scroll:f32, playing:bool, c
 mod demo { pub const CREDITS: [&str; 0] = []; }
 // The layout guard is inert in this harness: the checks it makes are the ones
 // the harness itself makes, on the real rects, and it needs no GL to do it.
+mod trace { pub fn line(_s: &str) {} }
 mod layout {
     pub fn rect(_name: &str, _x: f32, _y: f32, _w: f32, _h: f32) {}
     pub fn too_wide(_name: &str, _measured: f32, _room: f32) -> bool { false }
@@ -268,7 +269,8 @@ version='const VERSION_TEXT: &str = "%s";\n%s' % (
 source= (stub+f'#[path="{root}/src/font.rs"] mod font;\n#[path="{root}/src/ui_font.rs"] mod ui_font;\n#[path="{root}/src/shapes.rs"] mod shapes;\n'+version+'\n'
         +cut('#[derive(Clone, Copy, PartialEq)]','/// A camera pose')
         +cut('struct Button {','enum ExportState {')
-        +cut('/// Where the portrait keys live, computed once.', 'fn build_buttons(')
+        +cut('/// Where the portrait keys live, computed once.', 'fn push_menu_and_sheet(')
+        +cut('fn push_menu_and_sheet(', 'fn build_buttons(')
         +cut('struct ObjectUi {', '/// The keys for the state the frame is being drawn from.')
         +cut('fn build_buttons(', '/// Take a copy')
         +cut('fn push_text(', 'fn distance_between(')
