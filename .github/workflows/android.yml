@@ -330,7 +330,14 @@ jobs:
             adb exec-out screencap -p > phone-portrait.png || true
             python3 tools/emulator_check.py pixel red.png || true
             python3 tools/emulator_check.py pixel editor.png || true
+            # The whole log this time, not just our tag: a crash in the Java
+            # editor is an AndroidRuntime line, and filtering by our tag threw
+            # exactly the lines that would say why the screen was black away.
+            adb logcat -d > logcat-full.txt || true
             adb logcat -d -s SceneStudioRS > logcat.txt || true
+            adb shell dumpsys activity activities > activities.txt || true
+            adb shell wm size > wm-size.txt || true
+            adb shell wm density >> wm-size.txt || true
             adb root || true
             sleep 3
             adb shell cat /data/data/com.mostafa.scenestudiorust/files/early.txt > early.txt || true
@@ -364,3 +371,6 @@ jobs:
             ui.xml
             surfaces.txt
             logcat.txt
+            logcat-full.txt
+            activities.txt
+            wm-size.txt
