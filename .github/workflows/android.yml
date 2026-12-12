@@ -269,8 +269,11 @@ jobs:
           # the CPU in software. Slow, and the only way to get a device here.
           ANDROID_I_WANT_MY_TCG: yes
         with:
-          api-level: 34
-          target: google_apis
+          # A headless ATD image: the full API 34 image with software CPU
+          # emulation made the system process itself stop responding, which
+          # costs a run and proves nothing.
+          api-level: 30
+          target: aosp_atd
           arch: x86_64
           disable-animations: true
           emulator-boot-timeout: 1800
