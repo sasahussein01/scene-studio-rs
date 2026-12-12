@@ -81,7 +81,10 @@ public class DesignActivity extends Activity
         scene.addDefaultRoom();
         // A short, wide viewport: the camera looks down on the room from
         // close, or the room is a speck in a letterbox.
-        scene.camDist = 2.6f;
+        // Orbited to the far side of the room: from the near side the lamp
+        // stands between the eye and the table and fills a third of the frame.
+        scene.camYaw = 2.5f;
+        scene.camDist = 2.8f;
         scene.camPitch = 0.28f;
         scene.lookX = 0.35f;
         scene.lookY = 1.15f;
