@@ -527,7 +527,10 @@ _lsrc = _shapes.split("pub fn library_material(", 1)[1].split("struct Part", 1)[
 _lib_mat = {int(k): int(m) for k, m in re.findall(r"(\d+) => (\d+),", _lsrc)}
 assert len(_mats) == 4 and len(_lib_mat) == len(_lib_half)
 prims = []
-for slot, x, z, yaw, scale, colour in room:
+# EMPTY=1 draws the scene with no objects at all, which is what the editor shows
+# for a project with nothing in it: the floor, the sky and the shadows, and
+# nothing standing on them.
+for slot, x, z, yaw, scale, colour in ([] if os.environ.get("EMPTY") == "1" else room):
     slot = int(slot)
     mat = _lib_mat.get(slot, 0)
     y = _lib_half[slot] * scale * (1.2 if slot == 7 else 1.0)

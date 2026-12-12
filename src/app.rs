@@ -2912,8 +2912,13 @@ pub fn run(app: AndroidApp) {
     // whether the scene opened, and the first thing that failed. A screenshot
     // of it answers the questions that otherwise take a day of guessing, and
     // five seconds of it on a good launch is worth that.
-    let started_at = Instant::now();
-    let startup_for = Duration::from_secs(8);
+    // The launch line is timed from the editor's first drawn frame, not from
+    // the moment the process started. He launches the app, the home screen
+    // sits there, and only then does the editor open; a clock started at launch
+    // has expired by the time there is anything to look at, which is exactly
+    // what happened on the first phone run.
+    let mut editor_first_frame: Option<Instant> = None;
+    let startup_for = Duration::from_secs(12);
     let mut last_gl_error: u32 = 0;
     // The EGL error from the last failed swap, if there was one.
     let mut egl_swap_error: i32 = 0;
@@ -5358,15 +5363,22 @@ pub fn run(app: AndroidApp) {
                                 [0.95, 0.82, 0.46, 0.88],
                             );
                         }
-                        // The launch line, over everything, for the first
-                        // seconds of the run.
+                        // The launch line, over everything. It stays while
+                        // anything is wrong, whatever the clock says: a screen
+                        // that is failing is the one that needs to say why, and
+                        // a timer that expires before the failure arrives is
+                        // worse than no line at all.
+                        if editor_first_frame.is_none() {
+                            editor_first_frame = Some(Instant::now());
+                        }
                         let trouble = fail.is_some()
                             || panic_count > 0
                             || backend_note.is_some()
                             || scene_error != 0;
-                        if (STARTUP_ALWAYS || trouble)
-                            && Instant::now().duration_since(started_at) < startup_for
-                        {
+                        let young = editor_first_frame
+                            .map(|t| t.elapsed() < startup_for)
+                            .unwrap_or(true);
+                        if trouble || (STARTUP_ALWAYS && young) {
                             let px = (h / 175.0).clamp(2.0, 3.4);
                             let step = px * 8.6;
                             let mut y = px * 3.2;
