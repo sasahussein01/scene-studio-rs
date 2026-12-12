@@ -1324,6 +1324,14 @@ impl Renderer {
                 );
                 drew();
                 gl.draw_elements(glow::TRIANGLES, self.ground.count, glow::UNSIGNED_SHORT, 0);
+            {
+                let e = gl.get_error();
+                if e != 0 && self.stage_error == 0 {
+                    log::warn!("gl error {:#x} at the ground draw", e);
+                    self.stage_error = e;
+                }
+            }
+
                 for _prim in cubes {
                     let (pos, _color, packed, yaw, scale) = (&_prim.pos, &_prim.color, &_prim.packed, &_prim.yaw, &_prim.scale);
                     for (m, _t, _n, _r, _o, _e, _mat) in self.parts_for(*packed) {
@@ -1431,6 +1439,13 @@ impl Renderer {
                 gl.get_uniform_location(self.scene_prog, "u_prim").as_ref(),
                 &prim_table,
             );
+            {
+                let e = gl.get_error();
+                if e != 0 && self.stage_error == 0 {
+                    log::warn!("gl error {:#x} at the scene uniforms", e);
+                    self.stage_error = e;
+                }
+            }
             gl.bind_vertex_array(Some(self.ground.vao));
             gl.uniform_matrix_4_f32_slice(
                 gl.get_uniform_location(self.scene_prog, "u_model").as_ref(),
@@ -1498,6 +1513,7 @@ impl Renderer {
                 gl.get_uniform_location(self.scene_prog, "u_kind").as_ref(),
                 0.0,
             );
+            let mut prim_err: u32 = 0;
             for _prim in cubes {
                 let (pos, color, packed, yaw, scale) = (&_prim.pos, &_prim.color, &_prim.packed, &_prim.yaw, &_prim.scale);
                 let mut parts = self.parts_for(*packed);
@@ -1644,11 +1660,22 @@ impl Renderer {
                 );
                 drew();
                 gl.draw_elements(glow::TRIANGLES, m.count, glow::UNSIGNED_SHORT, 0);
+                {
+                    let e = gl.get_error();
+                    if e != 0 && prim_err == 0 {
+                        log::warn!("gl error {:#x} at a primitive draw", e);
+                        prim_err = e;
+                    }
+                }
+
                 if blended {
                     gl.depth_mask(true);
                     gl.disable(glow::BLEND);
                 }
                 }
+            }
+            if prim_err != 0 && self.stage_error == 0 {
+                self.stage_error = prim_err;
             }
             // Selection: the same primitive again, larger and brighter, so the
             // chosen primitive reads as chosen with no new geometry.
