@@ -124,6 +124,27 @@ pub fn report() {
                 if w < 1.5 || h < 1.5 {
                     continue;
                 }
+                // A caption that pokes out of the key or strip it belongs to
+                // is the case a containment rule would otherwise hide. Name
+                // both rectangles so the number says which one is lying.
+                let (outer, inner) = if is_container(a) {
+                    (a, b)
+                } else if is_container(b) {
+                    (b, a)
+                } else {
+                    (&*a, &*b)
+                };
+                if is_container(outer) && !contains(outer, inner) {
+                    let key = format!("escape:{}|{}", outer.name, inner.name);
+                    let first = SEEN.with(|s| s.borrow_mut().insert(key));
+                    if first {
+                        crate::trace::line(&format!(
+                            "layout: \"{}\" {:.0}x{:.0} at {:.0},{:.0} is not inside \"{}\" {:.0}x{:.0} at {:.0},{:.0}",
+                            inner.name, inner.w, inner.h, inner.x, inner.y,
+                            outer.name, outer.w, outer.h, outer.x, outer.y
+                        ));
+                    }
+                }
                 let key = format!("overlap:{}|{}", a.name, b.name);
                 let first = SEEN.with(|s| s.borrow_mut().insert(key));
                 if first {

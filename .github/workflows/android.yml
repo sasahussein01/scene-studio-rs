@@ -281,6 +281,11 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -accel off
           script: |
             set -x
+            # His phone's shape, not the emulator's 640x320: mdpi here, so
+            # pixels are dp, and 393x873 is a modern phone upright.
+            adb shell wm size 393x873
+            adb shell wm density 160
+            sleep 3
             adb install -r scenestudio-emulator.apk
             adb shell am start -n com.mostafa.scenestudiorust/.HomeActivity
             sleep 10
@@ -299,27 +304,20 @@ jobs:
             sleep 10
             adb exec-out screencap -p > editor-35s.png || true
             # Taps, because a key that draws and does nothing is not a key.
-            # The editor is portrait now, so on this 640x320 display the window
-            # is 320x640: the hint takes the first tap, ADD is the first key of
-            # the foot row, and the three dots sit at the title bar's right.
-            adb shell input tap 160 320
+            # This run is a phone's shape from the start (393x873 at mdpi), so
+            # the window is the whole screen: the hint takes the first tap, ADD
+            # is the first key of the foot row, and the three dots sit at the
+            # title bar's right.
+            adb shell input tap 196 436
             sleep 2
             adb exec-out screencap -p > editor-ready.png || true
-            adb shell input tap 39 606
-            sleep 3
-            adb exec-out screencap -p > editor-added.png || true
-            adb shell input tap 270 36
-            sleep 3
-            adb exec-out screencap -p > editor-menu.png || true
-            # A modern phone's shape, without restarting the app: the activity
-            # takes the configuration change and the surface resizes.
-            adb shell wm size 393x873
-            adb shell wm density 160
-            sleep 10
-            adb exec-out screencap -p > phone-portrait.png || true
             adb shell input tap 48 831
             sleep 3
-            adb exec-out screencap -p > phone-portrait-added.png || true
+            adb exec-out screencap -p > editor-added.png || true
+            adb shell input tap 338 36
+            sleep 3
+            adb exec-out screencap -p > editor-menu.png || true
+            adb exec-out screencap -p > phone-portrait.png || true
             python3 tools/emulator_check.py pixel red.png || true
             python3 tools/emulator_check.py pixel editor.png || true
             adb logcat -d -s SceneStudioRS > logcat.txt || true
@@ -350,7 +348,7 @@ jobs:
             editor-added.png
             editor-ready.png
             phone-portrait.png
-            phone-portrait-added.png
+
             early.txt
             lifecycle.txt
             ui.xml
