@@ -2931,6 +2931,12 @@ pub fn run(app: AndroidApp) {
     // what happened on the first phone run.
     let mut editor_first_frame: Option<Instant> = None;
     let startup_for = Duration::from_secs(12);
+    // The Toast repeats for the first half minute of the editor: he has to
+    // catch it with a screenshot, and a three second Toast is easy to miss.
+    // A repeated Toast on a working build is a small annoyance; a missed one
+    // costs another day.
+    let mut toast_until: Option<Instant> = None;
+    let mut next_toast = Instant::now();
     let mut last_gl_error: u32 = 0;
     // The EGL error from the last failed swap, if there was one.
     let mut egl_swap_error: i32 = 0;
@@ -5401,7 +5407,27 @@ pub fn run(app: AndroidApp) {
                         // a timer that expires before the failure arrives is
                         // worse than no line at all.
                         if editor_first_frame.is_none() {
-                            editor_first_frame = Some(Instant::now());
+                            let now = Instant::now();
+                            editor_first_frame = Some(now);
+                            toast_until = Some(now + Duration::from_secs(30));
+                            next_toast = now;
+                        }
+                        if let Some(until) = toast_until {
+                            let now = Instant::now();
+                            if now < until && now >= next_toast {
+                                next_toast = now + Duration::from_secs(4);
+                                let failure = if let Some(f) = &fail {
+                                    Some(format!("{} {}", f.code, f.note))
+                                } else if panic_count > 0 {
+                                    Some(format!("{} PANIC(S) CONTAINED", panic_count))
+                                } else {
+                                    None
+                                };
+                                crate::readout::toast(&toast_summary(
+                                    path_note,
+                                    failure.as_deref().or(backend_note),
+                                ));
+                            }
                         }
                         let trouble = fail.is_some()
                             || panic_count > 0
