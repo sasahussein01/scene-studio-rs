@@ -4557,8 +4557,14 @@ pub fn run(app: AndroidApp) {
                     crate::early::mark("PROBE taking over: drawing red only from here");
                     red_probe(e, window_surface, gl.as_ref());
                 }
-                // Count this frame's draw calls from zero.
+                // Count this frame's draw calls from zero, and start it on the
+                // window: a renderer that fails part way through can leave its
+                // own framebuffer bound, and then every later draw goes
+                // somewhere nobody composites.
                 crate::gfx::draws_reset();
+                if let Some(g) = &gl {
+                    unsafe { g.bind_framebuffer(glow::FRAMEBUFFER, None) };
+                }
                 // Set when the last failure frame is deliberately left on
                 // screen instead of being redrawn and swapped again.
                 let mut held_frame = false;

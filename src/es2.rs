@@ -394,6 +394,11 @@ impl SimpleRenderer {
         let eye = camera.eye();
         let gl = &self.gl;
         unsafe {
+            // The window, explicitly. The full renderer binds its own render
+            // target and the fallback is built after it has failed, so without
+            // this every draw here lands in a framebuffer nobody composites and
+            // the screen keeps showing only the clear.
+            gl.bind_framebuffer(glow::FRAMEBUFFER, None);
             gl.viewport(0, 0, vw, vh);
             gl.clear_color(0.055, 0.065, 0.085, 1.0);
             gl.clear(glow::COLOR_BUFFER_BIT | glow::DEPTH_BUFFER_BIT);
@@ -470,6 +475,7 @@ impl SimpleRenderer {
         }
         let gl = &self.gl;
         unsafe {
+            gl.bind_framebuffer(glow::FRAMEBUFFER, None);
             gl.disable(glow::DEPTH_TEST);
             gl.enable(glow::BLEND);
             gl.blend_func(glow::SRC_ALPHA, glow::ONE_MINUS_SRC_ALPHA);

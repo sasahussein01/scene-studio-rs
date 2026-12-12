@@ -107,6 +107,7 @@ jobs:
           rm -rf javaout out && mkdir -p javaout out/dex
           javac -source 8 -target 8 -nowarn -classpath "$JAR" -d javaout \
             android/EditorSurface.java android/ExportService.java \
+            android/RedSurface.java \
             android/HomeActivity.java android/NewProjectMarker.java \
             android/SceneActivity.java
           # This toolchain cannot take anonymous classes or lambdas: d8 dies
