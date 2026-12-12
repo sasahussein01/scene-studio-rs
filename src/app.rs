@@ -70,6 +70,11 @@ const APP_BG: [f32; 4] = [0.055, 0.065, 0.085, 1.0];
 /// Off in a build that has the scene in it: the probe answers red or black,
 /// and a build that draws the scene answers the more useful question.
 const PROBE_RED: bool = false;
+
+/// Whether the raw green triangle is drawn over everything. It answers one
+/// question and covers the editor while it does, so it is off in a build whose
+/// screenshot is meant to show the editor itself.
+const RAW_TRIANGLE: bool = false;
 /// Read from Cargo.toml, so the screen and the build cannot disagree.
 const VERSION_TEXT: &str = env!("CARGO_PKG_VERSION");
 /// Diagnostic build: no scene pass, no models, no camera, no scene shaders.
@@ -5954,7 +5959,7 @@ pub fn run(app: AndroidApp) {
                 // one shader, no uniforms. Bright green means raw GL output
                 // reaches this window; anything else means the window is the
                 // suspect and the drawing is not.
-                if !raw_tried {
+                if RAW_TRIANGLE && !raw_tried {
                     raw_tried = true;
                     if let Some(g) = &gl {
                         raw = crate::rawprobe::RawTriangle::new(g);

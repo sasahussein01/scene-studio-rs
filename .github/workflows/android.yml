@@ -288,8 +288,12 @@ jobs:
             # seconds in, the EGL surface has had the window for ten.
             sleep 1
             adb exec-out screencap -p > red.png || true
-            sleep 12
+            sleep 9
+            adb exec-out screencap -p > editor-10s.png || true
+            sleep 15
             adb exec-out screencap -p > editor.png || true
+            sleep 10
+            adb exec-out screencap -p > editor-35s.png || true
             python3 tools/emulator_check.py pixel red.png || true
             python3 tools/emulator_check.py pixel editor.png || true
             adb logcat -d -s SceneStudioRS > logcat.txt || true
@@ -308,6 +312,8 @@ jobs:
             home.png
             red.png
             editor.png
+            editor-10s.png
+            editor-35s.png
             early.txt
             lifecycle.txt
             ui.xml
