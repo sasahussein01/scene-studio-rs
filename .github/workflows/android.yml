@@ -317,7 +317,10 @@ jobs:
             # Landscape puts the bars on the long edges: a 24dp status bar at
             # the top and a 48dp gesture bar at the bottom, forced, because the
             # emulator image has no SystemUI to report its own.
-            adb shell setprop debug.scenestudio.insets 0,24,0,48
+            # 24dp and 48dp in pixels at density 120: 18 and 36. The insets
+            # are pixels, so a dp value has to be converted or the bars eat
+            # 96dp of a 384dp screen instead of 72.
+            adb shell setprop debug.scenestudio.insets 0,18,0,36
             # The app writes its own frame to a PNG as well: screencap on this
             # image returns an empty buffer at this size, and a screen nobody
             # can photograph cannot be checked before it is shown.

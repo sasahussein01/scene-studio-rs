@@ -57,9 +57,12 @@ public class Meshes {
         } else if (id == LAMP) {
             // A floor lamp has to read as a lamp from across a viewport: a
             // 0.035 pole is a hairline at this distance.
+            // A cylinder runs from its y up by its height, not around it: the
+            // pole was starting at 0.85 and ending past the shade, which is
+            // why the lamp read as a ring with a floating shade.
             b.cylinder(0f, 0.02f, 0f, 0.34f, 0.06f, 16);
-            b.cylinder(0f, 0.85f, 0f, 0.10f, 1.65f, 12);
-            b.cone(0f, 1.78f, 0f, 0.58f, 0.42f, 18);
+            b.cylinder(0f, 0.06f, 0f, 0.10f, 1.74f, 12);
+            b.cone(0f, 1.80f, 0f, 0.58f, 0.42f, 18);
         } else {
             b.sphere(0f, 0f, 0f, 0.6f, 18, 12);
         }
