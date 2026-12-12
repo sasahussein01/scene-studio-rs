@@ -24,6 +24,16 @@ import android.view.SurfaceHolder;
 public class EditorSurface implements SurfaceHolder.Callback {
     @Override
     public void surfaceCreated(SurfaceHolder holder) {
+        // A SurfaceView is translucent by default (format -3), which gives the
+        // buffer an alpha channel and makes an opaque EGL config refuse it. The
+        // editor has nothing behind it, so the surface is opaque.
+        try {
+            holder.setFormat(android.graphics.PixelFormat.OPAQUE);
+        } catch (Throwable t) {
+            SceneActivity.noteSurfaceProblem("setFormat OPAQUE failed: " + t);
+        }
+        SceneActivity.noteSurfaceFormat(holder.getSurfaceFrame().width(),
+                holder.getSurfaceFrame().height(), holder.getSurface().toString());
         paintRed(holder);
         SceneActivity.nativeSurface(holder.getSurface());
     }

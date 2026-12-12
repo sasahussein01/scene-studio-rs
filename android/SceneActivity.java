@@ -92,6 +92,12 @@ public class SceneActivity extends NativeActivity implements Runnable,
     /** Called from the surface callback when the Canvas frame cannot be drawn. */
     static void noteSurfaceProblem(String what) {
         android.util.Log.e("SceneStudioRS", what);
+        life("editor: " + what);
+    }
+
+    /** The surface the callback handed over, in words the record can keep. */
+    static void noteSurfaceFormat(int width, int height, String surface) {
+        life("editor: surface " + width + "x" + height + " " + surface);
     }
 
     // ---------------------------------------------------------------- trace

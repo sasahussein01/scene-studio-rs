@@ -2764,13 +2764,13 @@ fn attach_surface(
         // it, and never inside this retry loop: reconfiguring the buffer
         // queue under a live surface throws its buffers away and the
         // compositor shows black.
-        let want = if !fresh {
-            0
-        } else if attempt == 0 {
-            crate::paint::WINDOW_RGBX_8888
-        } else {
-            visual
-        };
+        // The window's format has to be the one the EGL config presents to:
+        // eglCreateWindowSurface refuses a window in any other format with
+        // EGL_BAD_MATCH. Forcing RGBX_8888 here is what stopped the SurfaceView
+        // from ever getting a surface on the emulator (early.txt stops at
+        // "EGL context replaced (bit depth fallback)"), so the config's own
+        // native visual id is used, as it was before.
+        let want = if !fresh { 0 } else { visual };
         let before = crate::paint::window_format(window);
         let set = if want == 0 {
             0
