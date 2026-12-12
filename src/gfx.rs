@@ -24,6 +24,12 @@ fn drew() {
     DRAWS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
 }
 
+/// How many times the full renderer's draw has been entered.
+static FULL_DRAWS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// How many times the UI pass was asked to draw nothing.
+static UI_EMPTY: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
 // The primitive and its animation live in the format crate, so the renderer
 // draws exactly the type the file holds and there is no conversion to get
 // wrong.
@@ -1229,6 +1235,18 @@ impl Renderer {
         warm: f32,
         lights: &[scene_format::Light],
     ) {
+        let entered = FULL_DRAWS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        if entered < 3 {
+            crate::early::mark(&format!(
+                "full renderer draw #{}: objects {}, target {}x{}, camera eye {:?}, determinant {:.6}",
+                entered + 1,
+                cubes.len(),
+                dst_w,
+                dst_h,
+                camera.eye().to_array(),
+                camera.view_proj(1.0).determinant(),
+            ));
+        }
         let (dst_x, dst_y) = self.dst_origin;
         let dst_w = dst_w.max(1);
         let dst_h = dst_h.max(1);
@@ -1849,6 +1867,10 @@ impl Renderer {
     /// Draws UI quads. `verts` is a flat list of 9-float vertices, 6 per quad.
     pub fn draw_ui(&mut self, verts: &[f32], progress: f32) {
         if verts.is_empty() {
+            let n = UI_EMPTY.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            if n < 3 {
+                crate::early::mark("draw_ui returned early: no vertices to draw");
+            }
             return;
         }
         unsafe {

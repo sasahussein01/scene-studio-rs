@@ -14,6 +14,12 @@ use glow::HasContext;
 use crate::gfx::Camera;
 use crate::shapes;
 
+/// How many times the fallback renderer's draw has been entered.
+static SIMPLE_DRAWS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// How many times the fallback UI pass was asked for less than a triangle.
+static SIMPLE_UI_EMPTY: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
 const SCENE_VS: &str = r#"#version 100
 attribute vec3 a_pos;
 attribute vec3 a_normal;
@@ -350,6 +356,18 @@ impl SimpleRenderer {
         // be a second thing that could fail on exactly those devices.
         _lights: &[scene_format::Light],
     ) {
+        let entered = SIMPLE_DRAWS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        if entered < 3 {
+            crate::early::mark(&format!(
+                "simple renderer draw #{}: objects {}, size {}x{}, camera eye {:?}, determinant {:.6}",
+                entered + 1,
+                cubes.len(),
+                w,
+                h,
+                camera.eye().to_array(),
+                camera.view_proj(1.0).determinant(),
+            ));
+        }
         self.width = w.max(1);
         self.height = h.max(1);
         let aspect = self.width as f32 / self.height as f32;
@@ -433,6 +451,13 @@ impl SimpleRenderer {
     /// ignored here: flat rectangles only.
     pub fn draw_ui(&mut self, verts: &[f32], _progress: f32) {
         if verts.len() < 9 {
+            let n = SIMPLE_UI_EMPTY.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            if n < 3 {
+                crate::early::mark(&format!(
+                    "simple draw_ui returned early: {} floats is not a triangle",
+                    verts.len()
+                ));
+            }
             return;
         }
         let gl = &self.gl;

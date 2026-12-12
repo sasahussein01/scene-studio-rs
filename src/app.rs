@@ -2487,6 +2487,10 @@ enum Backend {
     Simple(crate::es2::SimpleRenderer),
 }
 
+/// How many times the backend draw has been entered, so the record can tell
+/// "the renderer was never asked" from "the renderer was asked and drew nothing".
+static BACKEND_DRAWS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
 impl Backend {
     fn dims(&self) -> (i32, i32) {
         match self {
@@ -2514,6 +2518,18 @@ impl Backend {
         warm: f32,
         lights: &[scene_format::Light],
     ) {
+        let entered = BACKEND_DRAWS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        if entered < 3 {
+            crate::early::mark(&format!(
+                "backend draw entered #{}: objects {}, size {}x{}, camera eye {:?}, view_proj determinant {:.6}",
+                entered + 1,
+                cubes.len(),
+                w,
+                h,
+                cam.eye().to_array(),
+                cam.view_proj(1.0).determinant(),
+            ));
+        }
         match self {
             Backend::Full(r) => r.draw(cam, cubes, selected, exposure, w, h, sun_dir, warm, lights),
             Backend::Simple(r) => r.draw(cam, cubes, selected, exposure, w, h, sun_dir, warm, lights),
@@ -4639,6 +4655,24 @@ pub fn run(app: AndroidApp) {
                             }
                             models_uploaded = true;
                         }
+                    }
+                    // What the frame is about to draw with, in the record, for
+                    // the first three frames: a frame that issues no draw calls
+                    // has to say why on its own.
+                    if frame_no < 3 {
+                        crate::early::mark(&format!(
+                            "frame {} state: gl={} renderer={} pending={} built={} stopped={} fail={} stage={} objects={} models={}",
+                            frame_no + 1,
+                            gl.is_some(),
+                            renderer.is_some(),
+                            renderer_pending,
+                            built_surface,
+                            stopped,
+                            fail.as_ref().map(|f| f.code).unwrap_or("none"),
+                            crate::stage::get(),
+                            scene.cubes.len(),
+                            models.len(),
+                        ));
                     }
                     match &mut renderer {
                     Some(r) => {
