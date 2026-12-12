@@ -255,8 +255,8 @@ public class SceneView extends GLSurfaceView {
         private static float[] gridVerts() {
             // Twelve cells over twelve units: a smaller floor keeps the far
             // edge inside the frame, where a line is still a line.
-            int n = 10;
-            float half = 5f;
+            int n = 8;
+            float half = 4f;
             float step = half * 2f / n;
             // Two lines an iteration, six vertices a line, six floats a vertex:
             // the first version sized this for one line an iteration and the
@@ -276,7 +276,7 @@ public class SceneView extends GLSurfaceView {
         private static int line(float[] out, int k, float x0, float z0, float x1, float z1) {
             // 0.012 of a unit was under a pixel at this camera and the grid
             // came back as a field of dots. A line has to be a line.
-            float w = 0.05f;
+            float w = 0.045f;
             float[][] quad = {
                 {x0 - w, 0f, z0}, {x0 + w, 0f, z0},
                 {x1 + w, 0f, z1}, {x1 - w, 0f, z1},
