@@ -55,9 +55,11 @@ public class Meshes {
             b.box(-0.22f, 0.22f, 0.22f, 0.07f, 0.45f, 0.07f);
             b.box(0.22f, 0.22f, 0.22f, 0.07f, 0.45f, 0.07f);
         } else if (id == LAMP) {
-            b.cylinder(0f, 0.02f, 0f, 0.28f, 0.04f, 16);
-            b.cylinder(0f, 0.85f, 0f, 0.035f, 1.65f, 12);
-            b.cone(0f, 1.80f, 0f, 0.42f, 0.32f, 18);
+            // A floor lamp has to read as a lamp from across a viewport: a
+            // 0.035 pole is a hairline at this distance.
+            b.cylinder(0f, 0.02f, 0f, 0.30f, 0.05f, 16);
+            b.cylinder(0f, 0.85f, 0f, 0.06f, 1.65f, 12);
+            b.cone(0f, 1.80f, 0f, 0.50f, 0.36f, 18);
         } else {
             b.sphere(0f, 0f, 0f, 0.6f, 18, 12);
         }

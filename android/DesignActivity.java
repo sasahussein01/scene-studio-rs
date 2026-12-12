@@ -76,10 +76,10 @@ public class DesignActivity extends Activity
         scene.addDefaultRoom();
         // A short, wide viewport: the camera looks down on the room from
         // close, or the room is a speck in a letterbox.
-        scene.camDist = 3.0f;
-        scene.camPitch = 0.42f;
+        scene.camDist = 3.2f;
+        scene.camPitch = 0.50f;
         scene.lookX = 0.4f;
-        scene.lookY = 1.0f;
+        scene.lookY = 0.7f;
         scene.lookZ = -0.1f;
 
         view = new SceneView(this, scene);
