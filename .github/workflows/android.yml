@@ -297,11 +297,11 @@ jobs:
             # which is the geometry the editor is being built for. The display
             # is set upright at mdpi and then rotated, because an 823-wide
             # override is refused on a 320-wide panel and a rotation is not.
-            adb shell wm size 384x823
+            # 823x384 directly: the display accepts an override larger than its
+            # own panel (393x873 worked), and a rotation lock did not take on
+            # this image, so the size is set landscape rather than turned.
+            adb shell wm size 823x384
             adb shell wm density 160
-            adb shell settings put system accelerometer_rotation 0 || true
-            adb shell cmd window user-rotation lock 1 || true
-            adb shell settings put system user_rotation 1 || true
             sleep 5
             adb exec-out screencap -p > sized.png || true
             adb shell wm size >> display.txt || true
@@ -330,7 +330,7 @@ jobs:
             sleep 4
             adb exec-out screencap -p > editor-added.png || true
             # The overflow, which should do nothing to the scene.
-            adb shell input tap 806 24
+            adb shell input tap 796 48
             sleep 3
             adb exec-out screencap -p > editor-menu.png || true
             python3 tools/emulator_check.py pixel editor.png || true

@@ -87,7 +87,9 @@ public class DesignActivity extends Activity
         column.addView(topBar(), new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(48)));
         column.addView(divider(), bar());
-        column.addView(middle(), weight(1f));
+        // weightHeight, not weight: inside a column, a weight on the width is
+        // a zero-width row and nothing in it draws.
+        column.addView(middle(), weightHeight(1f));
         column.addView(divider(), bar());
         column.addView(timeline(), new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(72)));
@@ -442,6 +444,12 @@ public class DesignActivity extends Activity
 
     private static LinearLayout.LayoutParams weight(float w) {
         return new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, w);
+    }
+
+    /** Fills the rest of a column: full width, height from the weight. */
+    private static LinearLayout.LayoutParams weightHeight(float w) {
+        return new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, w);
     }
 
     private static FrameLayout.LayoutParams match() {
