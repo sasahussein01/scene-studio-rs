@@ -622,6 +622,57 @@ fn stop_target(width: f32, height: f32) -> Vec<Button> {
     }]
 }
 
+/// The keys for the state the frame is being drawn from.
+///
+/// The list used to be built only when an input arrived, and built before that
+/// input was applied. So the frame after a tap that opened the controls sheet
+/// drew the sheet's dial and slider from the new state and the sheet's rows
+/// from the old one, which is why the sheet came up empty. Everything the keys
+/// say about themselves is derived here, once, from the same state the frame
+/// draws.
+fn live_buttons(
+    scene: &Scene,
+    selected: Option<usize>,
+    w: f32,
+    h: f32,
+) -> Vec<Button> {
+    let shot_label: &'static str = match scene.file.shots.len() {
+        0 => "0 SHOTS",
+        1 => "1 SHOT",
+        2 => "2 SHOTS",
+        3 => "3 SHOTS",
+        4 => "4 SHOTS",
+        5 => "5 SHOTS",
+        6 => "6 SHOTS",
+        7 => "7 SHOTS",
+        8 => "8 SHOTS",
+        _ => "9+ SHOTS",
+    };
+    let ease_label: &'static str = match scene.file.shots.last().map(|s| s.ease) {
+        None => "EASE",
+        Some(e) => ease_name(e),
+    };
+    let move_label: &'static str = match selected.and_then(|i| scene.cubes.get(i)) {
+        None => "MOVE",
+        Some(p) => match (p.anim.is_some(), scene.move_mode) {
+            (_, true) => "MOVING",
+            (true, false) => "MOVES",
+            (false, false) => "MOVE",
+        },
+    };
+    build_buttons(
+        w,
+        h,
+        scene.menu_open,
+        scene.panel_scroll,
+        move_label,
+        shot_label,
+        ease_label,
+        if scene.playing { "STOP" } else { "PLAY" },
+        scene.playing,
+    )
+}
+
 fn build_buttons(width: f32, height: f32, open: bool, scroll: f32, move_label: &'static str, shot_label: &'static str, ease_label: &'static str, play_label: &'static str, playing: bool) -> Vec<Button> {
     // A running preview is the one mode with no chrome: no rail, no keys, no
     // sheet, and the whole screen is the stop key, so the tools come back with
@@ -5253,6 +5304,10 @@ pub fn run(app: AndroidApp) {
                             }
                         }
 
+                        // Rebuilt here, from the state this frame draws: a
+                        // list built only on input is a list that lags the
+                        // state the rest of the frame uses.
+                        buttons = live_buttons(&scene, selected, w, h);
                         if std::env::var_os("SCENE_UI_PROBE").is_some() {
                             eprintln!("PROBE loop reached with {} buttons", buttons.len());
                         }
