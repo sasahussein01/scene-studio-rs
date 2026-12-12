@@ -35,9 +35,29 @@ pub fn last_panic() -> Option<String> {
     PANIC.lock().ok().and_then(|slot| slot.clone())
 }
 
+/// The name of a step, for the record on disk.
+pub fn name(stage: i32) -> &'static str {
+    match stage {
+        ACTIVITY => "activity",
+        LIBRARY => "library",
+        WINDOW => "window",
+        CONTEXT => "context",
+        SURFACE => "surface",
+        RENDERER => "renderer",
+        SCENE => "scene",
+        _ => "unknown",
+    }
+}
+
 /// Steps only ever go forwards: a later failure must not erase how far we got.
+///
+/// Every step that goes forwards is also written to the library's own file, so
+/// the last step reached survives a hang that leaves no trace file at all.
 pub fn set(stage: i32) {
-    let _ = STAGE.fetch_max(stage, Ordering::Relaxed);
+    let before = STAGE.fetch_max(stage, Ordering::Relaxed);
+    if stage > before {
+        crate::early::mark(&format!("stage {} reached ({})", stage, name(stage)));
+    }
 }
 
 pub fn get() -> i32 {

@@ -9,6 +9,7 @@
 mod app;
 mod demo;
 mod diag;
+mod early;
 mod egl;
 mod es2;
 mod font;
@@ -33,19 +34,31 @@ mod ui_font;
 
 #[no_mangle]
 pub fn android_main(app: android_activity::AndroidApp) {
+    // The literal first statement, before the logger and before anything that
+    // can fail: if this line is the last one on disk, the library was entered
+    // and something after it stopped the thread.
+    early::mark("android_main entered");
     android_logger::init_once(
         android_logger::Config::default()
             .with_max_level(log::LevelFilter::Info)
             .with_tag("SceneStudioRS"),
     );
+    early::mark("android_logger initialised");
     log::info!("Scene Studio RS starting");
+    early::mark("logcat line written");
     let external = app.external_data_path();
-    if let Some(dir) = app.internal_data_path() {
+    early::mark(&format!("external_data_path = {:?}", external));
+    let internal = app.internal_data_path();
+    early::mark(&format!("internal_data_path = {:?}", internal));
+    if let Some(dir) = internal {
         // The second copy goes in the external directory when there is one, and
         // next to the first when there is not: a log that was never written and
         // a log with nothing in it must not look the same.
         let mirror = external.clone().unwrap_or_else(|| dir.clone());
         trace::start(&dir, Some(&mirror));
+        early::mark(&format!("trace started, mirror = {:?}", mirror));
+    } else {
+        early::mark("no internal data path: the trace file was never opened");
     }
     trace::line("android_main entered, library loaded");
     stage::set(stage::LIBRARY);

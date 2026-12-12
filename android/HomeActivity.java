@@ -142,8 +142,14 @@ public class HomeActivity extends Activity implements View.OnClickListener {
         // complete, goes on the page by itself: he should not have to press a
         // button to report the thing he just saw.
         String unfinished = unfinishedLaunch();
+        String library = earlyTail(14);
         if (unfinished != null) {
-            showReason(unfinished);
+            showReason(unfinished + "\nThe library's own record:\n\n" + library);
+        } else if (library.length() > 0) {
+            // Nothing else to show, so the library's last lines go up on their
+            // own: the phone is the only place this is readable without a
+            // cable, and pressing a button first is one tap too many.
+            showReason("The library's record of the last launch:\n\n" + library);
         }
     }
 
@@ -315,6 +321,10 @@ public class HomeActivity extends Activity implements View.OnClickListener {
                 .append(" (SDK ").append(Build.VERSION.SDK_INT).append(")\n");
         text.append("ABIs ").append(join(Build.SUPPORTED_ABIS)).append("\n");
         text.append("device ").append(Build.MANUFACTURER).append(" ").append(Build.MODEL).append("\n");
+        text.append("\n-- the library's own record, from load --\n");
+        text.append(earlyTail(0));
+        text.append("\n-- where that record was looked for --\n");
+        text.append(earlyPaths());
         text.append("\n-- Java lifecycle of the editor --\n");
         text.append(readLifecycle());
         text.append("\n-- from the native library --\n");
@@ -400,6 +410,87 @@ public class HomeActivity extends Activity implements View.OnClickListener {
     }
 
     /** The editor's Java-side trace, written by SceneActivity as it goes. */
+    /**
+     * The library's own file, written from its first instruction, before it has
+     * been told where anything is. The last `n` lines, or all of them when n is
+     * zero or less.
+     */
+    private String earlyTail(int n) {
+        File internal = new File(getFilesDir(), "early.txt");
+        String out = readTail(internal, n);
+        if (out.length() > 0) {
+            return out;
+        }
+        String[] external = externalEarlyPaths();
+        for (int i = 0; i < external.length; i++) {
+            out = readTail(new File(external[i]), n);
+            if (out.length() > 0) {
+                return out;
+            }
+        }
+        return "";
+    }
+
+    /** Every place the library may have put that file, with what is there. */
+    private String earlyPaths() {
+        StringBuilder b = new StringBuilder();
+        b.append("internal ").append(new File(getFilesDir(), "early.txt").getAbsolutePath());
+        b.append(" ").append(describeFile(new File(getFilesDir(), "early.txt"))).append("\n");
+        String[] external = externalEarlyPaths();
+        for (int i = 0; i < external.length; i++) {
+            b.append("external ").append(external[i]);
+            b.append(" ").append(describeFile(new File(external[i]))).append("\n");
+        }
+        return b.toString();
+    }
+
+    private String[] externalEarlyPaths() {
+        java.util.ArrayList<String> out = new java.util.ArrayList<String>();
+        File dir = getExternalFilesDir(null);
+        if (dir != null) {
+            out.add(new File(dir, "early.txt").getAbsolutePath());
+        }
+        out.add("/storage/emulated/0/Android/data/com.mostafa.scenestudiorust/files/early.txt");
+        return out.toArray(new String[0]);
+    }
+
+    private String describeFile(File f) {
+        if (!f.exists()) {
+            return "does not exist";
+        }
+        return f.length() + " bytes";
+    }
+
+    private String readTail(File f, int n) {
+        try {
+            if (!f.exists()) {
+                return "";
+            }
+            java.io.BufferedReader r = new java.io.BufferedReader(new java.io.FileReader(f));
+            java.util.ArrayList<String> lines = new java.util.ArrayList<String>();
+            String line;
+            while ((line = r.readLine()) != null) {
+                lines.add(line);
+            }
+            r.close();
+            if (lines.isEmpty()) {
+                return "(the file exists but is empty)\n";
+            }
+            int from = 0;
+            if (n > 0 && lines.size() > n) {
+                from = lines.size() - n;
+            }
+            StringBuilder b = new StringBuilder();
+            for (int i = from; i < lines.size(); i++) {
+                b.append(lines.get(i)).append('\n');
+            }
+            return b.toString();
+        } catch (Throwable t) {
+            Log.e(TAG, "could not read the library record", t);
+            return "(could not read " + f.getAbsolutePath() + ": " + t + ")\n";
+        }
+    }
+
     private String readLifecycle() {
         try {
             File f = new File(getFilesDir(), "lifecycle.txt");
