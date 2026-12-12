@@ -295,9 +295,15 @@ jobs:
             # 640x1280. What matters to a layout in dp is the dp size, so the
             # display is set to 384x823 at mdpi, where a pixel is a dp, and the
             # bars are forced in dp: a 24dp status bar and a 48dp gesture bar.
+            # Whether screencap works at all on this image, before any
+            # override: every frame from the last run came back empty, so the
+            # first question is the capture path and not the app.
+            adb exec-out screencap -p > boot.png || true
+            adb shell dumpsys display > display.txt || true
             adb shell wm size 384x823
             adb shell wm density 160
             sleep 3
+            adb exec-out screencap -p > sized.png || true
             adb install -r scenestudio-emulator.apk
             adb shell am start -n com.mostafa.scenestudiorust/.HomeActivity
             sleep 10
@@ -308,6 +314,10 @@ jobs:
             # image has no SystemUI, so the insets are forced to the values a
             # Samsung SM-A725F reports, in pixels at density 450.
             adb shell setprop debug.scenestudio.insets 0,24,0,48
+            # The app writes its own window to a PNG as well: screencap on this
+            # image returns an empty buffer, and a screen nobody can photograph
+            # cannot be checked before it is shown.
+            adb shell setprop debug.scenestudio.dumpframe 1
             adb shell am start -n com.mostafa.scenestudiorust/.DesignActivity
             # One second in, the Canvas red frame should be up; thirteen
             # seconds in, the EGL surface has had the window for ten.
@@ -346,6 +356,7 @@ jobs:
             adb shell wm density >> wm-size.txt || true
             adb root || true
             sleep 3
+            adb pull /data/data/com.mostafa.scenestudiorust/files/frame.png frame.png || true
             adb shell cat /data/data/com.mostafa.scenestudiorust/files/early.txt > early.txt || true
             adb shell cat /data/data/com.mostafa.scenestudiorust/files/lifecycle.txt > lifecycle.txt || true
             adb shell dumpsys SurfaceFlinger --list > surfaces.txt || true
@@ -380,3 +391,7 @@ jobs:
             logcat-full.txt
             activities.txt
             wm-size.txt
+            frame.png
+            boot.png
+            sized.png
+            display.txt

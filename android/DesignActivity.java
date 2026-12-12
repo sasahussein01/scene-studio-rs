@@ -25,7 +25,8 @@ import android.widget.TextView;
  * only custom drawing is the preview's rounded background, which is a
  * GradientDrawable - a shape, not a rectangle we painted.
  */
-public class DesignActivity extends Activity {
+public class DesignActivity extends Activity implements Runnable {
+    private View root;
     private static final int BG = 0xFF0E1014;
     private static final int SURFACE = 0xFF171A21;
     private static final int INK = 0xFFF2F4F8;
@@ -49,6 +50,7 @@ public class DesignActivity extends Activity {
         root.addView(actionBar(), wrap());
 
         setContentView(root);
+        this.root = root;
         View content = root;
         String forced = forcedInsets();
         if (forced != null) {
@@ -58,6 +60,42 @@ public class DesignActivity extends Activity {
             }
         }
         SceneLog.line("design: screen built");
+        if (property("debug.scenestudio.dumpframe") != null) {
+            content.post(this);
+        }
+    }
+
+    /**
+     * Writes the window to a PNG in the app's files directory.
+     *
+     * The emulator's own screencap came back empty, and a screen that cannot
+     * be photographed cannot be checked. This draws the real hierarchy - the
+     * same views, the same theme, the same padding - at the display's own
+     * pixel size, so the picture is the app's pixels and not a mock-up of
+     * them. It runs only when the property above is set.
+     */
+    public void run() {
+        if (root == null) {
+            return;
+        }
+        try {
+            int w = getResources().getDisplayMetrics().widthPixels;
+            int h = getResources().getDisplayMetrics().heightPixels;
+            root.measure(View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(h, View.MeasureSpec.EXACTLY));
+            root.layout(0, 0, w, h);
+            android.graphics.Bitmap bmp = android.graphics.Bitmap.createBitmap(
+                    w, h, android.graphics.Bitmap.Config.ARGB_8888);
+            root.draw(new android.graphics.Canvas(bmp));
+            java.io.File out = new java.io.File(getFilesDir(), "frame.png");
+            java.io.FileOutputStream fos = new java.io.FileOutputStream(out);
+            bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, fos);
+            fos.close();
+            SceneLog.line("design: frame written " + w + "x" + h + " " + out.getAbsolutePath()
+                    + " " + out.length() + " bytes");
+        } catch (Throwable t) {
+            SceneLog.line("design: frame dump failed: " + t);
+        }
     }
 
     private View appBar() {
@@ -197,10 +235,14 @@ public class DesignActivity extends Activity {
     }
 
     private static String forcedInsets() {
+        return property("debug.scenestudio.insets");
+    }
+
+    private static String property(String name) {
         try {
             Class<?> sp = Class.forName("android.os.SystemProperties");
             java.lang.reflect.Method get = sp.getMethod("get", String.class);
-            String v = (String) get.invoke(null, "debug.scenestudio.insets");
+            String v = (String) get.invoke(null, name);
             if (v != null && v.length() > 0) {
                 return v;
             }
