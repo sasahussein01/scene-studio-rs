@@ -192,7 +192,7 @@ jobs:
     # build does not wait for it.
     if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
 
@@ -261,25 +261,35 @@ jobs:
 
       - name: Run it and screenshot it
         uses: reactivecircus/android-emulator-runner@v2
+        env:
+          # This runner has no hardware CPU accelerator, so the emulator runs
+          # the CPU in software. Slow, and the only way to get a device here.
+          ANDROID_I_WANT_MY_TCG: yes
         with:
           api-level: 34
           target: google_apis
           arch: x86_64
           disable-animations: true
-          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          emulator-boot-timeout: 1800
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -accel off
           script: |
             set -x
             adb install -r scenestudio-emulator.apk
             adb shell am start -n com.mostafa.scenestudiorust/.HomeActivity
-            sleep 10
+            sleep 12
             adb exec-out screencap -p > home.png
             adb shell uiautomator dump /sdcard/ui.xml || true
             adb pull /sdcard/ui.xml ui.xml || true
             TAP=$(python3 tools/emulator_check.py tap ui.xml)
             echo "tapping $TAP"
             adb shell input tap $TAP
+            # One second in, the Canvas red frame should be up; twelve seconds
+            # in, the EGL surface has had the window for ten.
+            sleep 1
+            adb exec-out screencap -p > red.png || true
             sleep 12
             adb exec-out screencap -p > editor.png
+            python3 tools/emulator_check.py pixel red.png || true
             python3 tools/emulator_check.py pixel editor.png || true
             adb root || true
             sleep 2
@@ -294,6 +304,7 @@ jobs:
           name: emulator-shots
           path: |
             home.png
+            red.png
             editor.png
             early.txt
             lifecycle.txt
