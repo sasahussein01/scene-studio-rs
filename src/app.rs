@@ -1483,7 +1483,7 @@ fn push_rect(
 fn push_quad(verts: &mut Vec<f32>, b: &Button, shape: f32, color: [f32; 4], inset: f32) {
     // A key's own rectangle, named by what it says.
     crate::layout::rect(
-        if b.label.is_empty() { "key" } else { b.label },
+        &format!("key:{}", if b.label.is_empty() { "?" } else { b.label }),
         b.x,
         b.y,
         b.w,
@@ -5127,6 +5127,33 @@ pub fn run(app: AndroidApp) {
                         // its size.
                         crate::layout::begin();
                         let (ww, wh) = r.dims();
+                        {
+                            // The frame and the strip are not text runs or
+                            // keys, and a chip drawn over the frame was today's
+                            // worst fault, so they are registered too.
+                            let (bx0, by0, bw0, bh0) = preview_box(
+                                ww as f32,
+                                wh as f32,
+                                scene.file.export_aspect,
+                                scene.menu_open,
+                                scene.playing,
+                            );
+                            crate::layout::rect("frame", bx0, by0, bw0, bh0);
+                            let bar0 = (wh as f32 * 0.075).max(72.0);
+                            let strip0 = if (ww as f32) <= wh as f32 * 1.15 {
+                                (wh as f32 * 0.030).clamp(20.0, 30.0)
+                            } else {
+                                (wh as f32 * 0.048).clamp(26.0, 42.0)
+                            };
+                            let sy = if (ww as f32) <= wh as f32 * 1.15 {
+                                bar0 + 4.0
+                            } else {
+                                wh as f32
+                                    - strip0
+                                    - (ww as f32 * 0.014).clamp(16.0, 34.0) * 0.5
+                            };
+                            crate::layout::rect("strip", 8.0, sy, ww as f32 - 16.0, strip0);
+                        }
                         let (w, h) = (ww as f32, wh as f32);
                         {
                             use std::sync::atomic::{AtomicUsize, Ordering};
@@ -5443,15 +5470,22 @@ pub fn run(app: AndroidApp) {
                             };
                             // A word wider than the key it sits in runs into
                             // its neighbour and reads as one word: ADDCOLOR.
-                            // Refuse it and say so, once.
-                            if !b.label.is_empty()
-                                && crate::layout::too_wide(
-                                    b.label,
-                                    crate::font::width(b.label, lpx),
-                                    b.w - lpx * 6.0,
-                                )
-                            {
-                                continue;
+                            // It is shrunk to fit its own key first, because a
+                            // smaller word is still a word; only a word that
+                            // would have to be illegible to fit is refused, and
+                            // then it is named.
+                            let mut lpx = lpx;
+                            if !b.label.is_empty() {
+                                let room = b.w * 0.94;
+                                let full = crate::font::width(b.label, lpx);
+                                if full > room {
+                                    let fitted = lpx * room / full;
+                                    if fitted < 1.3 {
+                                        crate::layout::too_wide(b.label, full, room);
+                                        continue;
+                                    }
+                                    lpx = fitted;
+                                }
                             }
                             let cap = lpx * 5.5;
                             if b.icon[3] <= 0.0 {

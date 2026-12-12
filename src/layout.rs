@@ -78,6 +78,15 @@ pub fn report() {
     if !GUARD {
         return;
     }
+    {
+        // Proof the guard is alive, once, with the count it saw. Without this
+        // an empty trace is ambiguous: a clean frame, or a guard that never ran.
+        let n = FRAME.with(|f| f.borrow().len());
+        let first = SEEN.with(|s| s.borrow_mut().insert("alive".to_string()));
+        if first {
+            crate::trace::line(&format!("layout: guard on, {} rectangles this frame", n));
+        }
+    }
     FRAME.with(|f| {
         let f = f.borrow();
         for i in 0..f.len() {
@@ -91,6 +100,13 @@ pub fn report() {
                     && a.y < b.y + b.h
                     && b.y < a.y + a.h;
                 if !overlap {
+                    continue;
+                }
+                // A key and the caption inside it are meant to overlap: that
+                // is what a caption is.
+                if a.name.strip_prefix("key:") == Some(b.name.as_str())
+                    || b.name.strip_prefix("key:") == Some(a.name.as_str())
+                {
                     continue;
                 }
                 // Touching edges are not an overlap.
