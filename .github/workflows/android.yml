@@ -106,6 +106,8 @@ jobs:
           JAR="$ANDROID_HOME/platforms/android-34/android.jar"
           rm -rf javaout out && mkdir -p javaout out/dex
           javac -source 8 -target 8 -nowarn -classpath "$JAR" -d javaout \
+            android/EditorActivity.java android/Scene.java \
+            android/SceneView.java android/Meshes.java android/SceneLog.java \
             android/EditorSurface.java android/ExportService.java \
             android/RedSurface.java \
             android/HomeActivity.java android/NewProjectMarker.java \
