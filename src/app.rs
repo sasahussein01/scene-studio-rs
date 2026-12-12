@@ -5984,6 +5984,9 @@ pub fn run(app: AndroidApp) {
                         // the fault.
                         let mut px = [0u8; 4];
                         unsafe {
+                            // The read has to wait for the draw: a read straight
+                            // after a draw can return the previous contents.
+                            g.finish();
                             g.read_pixels(
                                 rw / 2,
                                 rh / 2,
@@ -6027,12 +6030,13 @@ pub fn run(app: AndroidApp) {
                                 // said about them.
                                 let (vw, vh) = e.surface_size(window_surface);
                                 crate::early::mark(&format!(
-                                    "frame {}: viewport {}x{}, draw calls {}, gl error after draws {:#06x}, swap ok",
+                                    "frame {}: viewport {}x{}, draw calls {}, gl error after draws {:#06x}, swap ok, generation {}",
                                     frame_no,
                                     vw,
                                     vh,
                                     crate::gfx::draws_taken(),
-                                    last_gl_error
+                                    last_gl_error,
+                                    crate::surfaceview::generation()
                                 ));
                             }
                         }
