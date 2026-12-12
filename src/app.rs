@@ -3189,6 +3189,7 @@ pub fn run(app: AndroidApp) {
     // living on that path for a day anyway.
     let mut want_fallback = false;
     let mut fell_back_scene = false;
+    let mut tried_safe = false;
     // The read-out is pushed to the Android view about four times a second.
     let mut next_readout = Instant::now();
     let mut device_line = String::new();
@@ -5116,12 +5117,26 @@ pub fn run(app: AndroidApp) {
                             if err != 0 {
                                 last_gl_error = err;
                                 trace::line(&format!("scene pass raised GL error {:#x}", err));
-                                if matches!(r, Backend::Full(_)) && !fell_back_scene {
-                                    fell_back_scene = true;
-                                    want_fallback = true;
-                                    trace::line(
-                                        "asking for the simple renderer: the full one cannot draw",
-                                    );
+                                if matches!(r, Backend::Full(_)) {
+                                    if !tried_safe {
+                                        // One rung down first: the same
+                                        // renderer with the shadow pass off.
+                                        // That splits "the shadow path is
+                                        // broken" from "the scene pass is
+                                        // broken", from the record, without a
+                                        // second build.
+                                        tried_safe = true;
+                                        r.set_safe(true);
+                                        trace::line(
+                                            "scene pass failed: retrying with the shadow pass off",
+                                        );
+                                    } else if !fell_back_scene {
+                                        fell_back_scene = true;
+                                        want_fallback = true;
+                                        trace::line(
+                                            "the full renderer cannot draw even without shadows: the simple one takes over",
+                                        );
+                                    }
                                 } else {
                                     scene_error = err;
                                 }
