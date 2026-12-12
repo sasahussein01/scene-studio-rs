@@ -4862,6 +4862,34 @@ pub fn run(app: AndroidApp) {
                             scene.file.sun_warm,
                             &scene.file.lights,
                         );
+                        // What the scene pass actually put in its box, read back
+                        // after a finish and before the UI is drawn over it. The
+                        // box is small, so this is the only way to tell "the
+                        // scene is there and the keys are missing" from "neither
+                        // reached the screen".
+                        if frame_no < 3 {
+                            if let Some(g) = &gl {
+                                unsafe {
+                                    g.finish();
+                                    let mut px = [0u8; 4];
+                                    let rx = (bx as i32) + (dw / 2);
+                                    let ry = (dh as i32) - (by as i32) - (dh / 2);
+                                    g.read_pixels(
+                                        rx,
+                                        ry,
+                                        1,
+                                        1,
+                                        glow::RGBA,
+                                        glow::UNSIGNED_BYTE,
+                                        glow::PixelPackData::Slice(Some(&mut px)),
+                                    );
+                                    crate::early::mark(&format!(
+                                        "scene box {}x{} at {},{}: centre pixel at {},{} reads R{} G{} B{} A{}",
+                                        dw, dh, bx as i32, by as i32, rx, ry, px[0], px[1], px[2], px[3]
+                                    ));
+                                }
+                            }
+                        }
                         if !playing_now && scene.playing {
                             scene.playing = false;
                             trace::line("preview finished");
@@ -4873,38 +4901,6 @@ pub fn run(app: AndroidApp) {
                                 scene_error = err;
                                 last_gl_error = err;
                                 trace::line(&format!("scene pass raised GL error {:#x}", err));
-                            }
-                            // What the scene pass actually put in its box, read
-                            // back before the UI is drawn over it: the box is
-                            // small, so this is the only way to tell "the scene
-                            // is there and the keys are missing" from "neither
-                            // of them reached the screen".
-                            if frame_no < 3 {
-                                unsafe {
-                                    g.finish();
-                                    let mut px = [0u8; 4];
-                                    g.read_pixels(
-                                        (bx as i32) + (dw / 2),
-                                        (dh as i32 - by as i32 - dh / 2),
-                                        1,
-                                        1,
-                                        glow::RGBA,
-                                        glow::UNSIGNED_BYTE,
-                                        glow::PixelPackData::Slice(Some(&mut px)),
-                                    );
-                                    crate::early::mark(&format!(
-                                        "scene box {}x{} at {},{}: centre pixel R{} G{} B{} A{}, ui vertices {}",
-                                        dw,
-                                        dh,
-                                        bx as i32,
-                                        by as i32,
-                                        px[0],
-                                        px[1],
-                                        px[2],
-                                        px[3],
-                                        verts.len() / 11
-                                    ));
-                                }
                             }
                         }
                         if still_wanted {
