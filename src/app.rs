@@ -1707,9 +1707,17 @@ fn hit(buttons: &[Button], x: f32, y: f32) -> Option<Action> {
             continue;
         }
         if x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h {
+            // Named in the record, because a key that is drawn and never hit is
+            // invisible in a screenshot: the picture shows a key, the log shows
+            // a tap that found nothing.
+            crate::trace::line(&format!(
+                "tap {:.0},{:.0} -> key \"{}\" at {:.0},{:.0} {:.0}x{:.0}",
+                x, y, b.label, b.x, b.y, b.w, b.h
+            ));
             return Some(b.action);
         }
     }
+    crate::trace::line(&format!("tap {:.0},{:.0} -> nothing", x, y));
     None
 }
 

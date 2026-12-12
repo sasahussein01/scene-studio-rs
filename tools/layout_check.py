@@ -7,7 +7,10 @@ is a failed run, so nobody has to spot it in a picture twenty minutes later.
 """
 import sys
 
-BAD = ("layout: ",)
+# Only the guard's complaints. Its liveness line ("layout: guard on, N
+# rectangles") starts with the same word and is not a fault, so the patterns
+# are explicit rather than a prefix.
+BAD = ("layout: text too wide:", "layout: \"", " is not inside \"")
 
 
 def main(path: str) -> int:
