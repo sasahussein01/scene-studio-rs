@@ -2900,6 +2900,8 @@ pub fn run(app: AndroidApp) {
     // The window's buffer geometry is set once per window, before a surface
     // exists on it, and never again while one does.
     let mut surface_format_set = false;
+    // The raw triangle: the smallest test of the window itself, built once.
+    let mut raw: Option<crate::rawprobe::RawTriangle> = None;
     let mut camera = Camera::new();
     // A file, a folder or a saved scene can only be trusted so far: if reading
     // the startup state panics, the app opens on an empty scene instead of
@@ -5851,6 +5853,31 @@ pub fn run(app: AndroidApp) {
                                 held_frame = true;
                             }
                         }
+                    }
+                }
+                // The last thing drawn, so nothing can cover it: one triangle,
+                // one shader, no uniforms. Bright green means raw GL output
+                // reaches this window; anything else means the window is the
+                // suspect and the drawing is not.
+                if raw.is_none() {
+                    if let Some(g) = &gl {
+                        let r = crate::rawprobe::RawTriangle::new(g);
+                        crate::early::mark(if r.built() {
+                            "raw triangle: program built"
+                        } else {
+                            "raw triangle: program FAILED to build"
+                        });
+                        raw = Some(r);
+                    }
+                }
+                if let (Some(r), Some(g)) = (raw.as_ref(), gl.as_ref()) {
+                    let (rw, rh) = e.surface_size(window_surface);
+                    let err = r.draw(g, rw, rh);
+                    if frame_no < 3 {
+                        crate::early::mark(&format!(
+                            "raw triangle drawn {}x{} in {}, gl error {:#06x}",
+                            rw, rh, crate::rawprobe::COLOUR, err
+                        ));
                     }
                 }
                 if !held_frame {

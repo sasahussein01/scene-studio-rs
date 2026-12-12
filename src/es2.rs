@@ -333,6 +333,7 @@ impl SimpleRenderer {
             gl.vertex_attrib_pointer_f32(1, 3, glow::FLOAT, false, stride, 3 * 4);
             gl.enable_vertex_attrib_array(2);
             gl.vertex_attrib_pointer_f32(2, 3, glow::FLOAT, false, stride, 6 * 4);
+            crate::gfx::note_draw();
             gl.draw_elements(glow::TRIANGLES, mesh.2, glow::UNSIGNED_SHORT, 0);
         }
     }
@@ -368,9 +369,16 @@ impl SimpleRenderer {
                 camera.view_proj(1.0).determinant(),
             ));
         }
-        self.width = w.max(1);
-        self.height = h.max(1);
-        let aspect = self.width as f32 / self.height as f32;
+        // The size the app passes in is the rectangle this frame draws into,
+        // which for the editor is the preview box, not the window. It is used
+        // here and nowhere else: this used to be written into self.width and
+        // self.height, and since the app reads those back as the window size to
+        // compute the next frame's box, the box shrank by a fixed margin every
+        // frame (520x925, 412x732, 304x540) until there was nothing left to
+        // draw in. self.width and self.height belong to resize().
+        let vw = w.max(1);
+        let vh = h.max(1);
+        let aspect = vw as f32 / vh as f32;
         let view_proj = camera.view_proj(aspect);
         // The same key colour the full path mixes, so the warmth slider moves
         // this screen too instead of being dead here.
@@ -386,7 +394,7 @@ impl SimpleRenderer {
         let eye = camera.eye();
         let gl = &self.gl;
         unsafe {
-            gl.viewport(0, 0, self.width, self.height);
+            gl.viewport(0, 0, vw, vh);
             gl.clear_color(0.055, 0.065, 0.085, 1.0);
             gl.clear(glow::COLOR_BUFFER_BIT | glow::DEPTH_BUFFER_BIT);
             gl.enable(glow::DEPTH_TEST);
@@ -484,6 +492,7 @@ impl SimpleRenderer {
             gl.vertex_attrib_pointer_f32(1, 4, glow::FLOAT, false, stride, 2 * 4);
             gl.disable_vertex_attrib_array(2);
             gl.disable_vertex_attrib_array(3);
+            crate::gfx::note_draw();
             gl.draw_arrays(glow::TRIANGLES, 0, (verts.len() / 9) as i32);
             gl.disable(glow::BLEND);
             gl.enable(glow::DEPTH_TEST);

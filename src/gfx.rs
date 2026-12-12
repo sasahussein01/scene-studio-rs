@@ -21,6 +21,13 @@ pub fn draws_taken() -> u32 {
 }
 
 fn drew() {
+    note_draw();
+}
+
+/// One GL draw call, from any renderer. The fallback renderer counts through
+/// this too, so "draw calls 0" cannot be a measurement artefact of the full
+/// path being the only one that counts.
+pub fn note_draw() {
     DRAWS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
 }
 

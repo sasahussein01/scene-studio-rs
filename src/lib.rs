@@ -22,6 +22,7 @@ mod music_picker;
 mod obj;
 mod paint;
 mod readout;
+mod rawprobe;
 mod png;
 mod scenes;
 mod shapes;
