@@ -5437,7 +5437,9 @@ pub fn run(app: AndroidApp) {
                             // The resting state carries one thin line: what
                             // the app is doing, and the frame it will write.
                             // Not while a preview runs: that frame is the film.
-                            let rail = rail_width(w);
+                            // In landscape the keys are a row along the foot,
+                            // so the strip starts at the screen edge.
+                            let rail = if w > h * 1.15 { 8.0 } else { rail_width(w) };
                             let pad = (w * 0.014).clamp(16.0, 34.0);
                             let bh = (h * 0.048).clamp(26.0, 42.0);
                             let bx = rail + pad * 0.4;
@@ -5467,6 +5469,24 @@ pub fn run(app: AndroidApp) {
                                 ty,
                                 tpx,
                                 [0.80, 0.84, 0.92, 0.92],
+                            );
+                            // How many objects the scene holds: the one number
+                            // that changes the moment a key adds something, so
+                            // a tap has something on screen to show for it.
+                            let count = scene.cubes.len();
+                            let objects = if count == 1 {
+                                "1 OBJECT".to_string()
+                            } else {
+                                format!("{} OBJECTS", count)
+                            };
+                            let ow = crate::font::width(&objects, tpx);
+                            push_text(
+                                &mut verts,
+                                &objects,
+                                bx + (bw - ow) * 0.5,
+                                ty,
+                                tpx,
+                                [0.62, 0.68, 0.80, 0.85],
                             );
                             let frame = format!("{} x {}", dw, dh);
                             let fw = crate::font::width(&frame, tpx);
