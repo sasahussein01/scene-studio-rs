@@ -278,9 +278,11 @@ jobs:
             adb shell am start -n com.mostafa.scenestudiorust/.HomeActivity
             sleep 12
             adb exec-out screencap -p > home.png
-            adb shell uiautomator dump /sdcard/ui.xml || true
-            adb pull /sdcard/ui.xml ui.xml || true
-            TAP=$(python3 tools/emulator_check.py tap ui.xml)
+            adb shell uiautomator dump /data/local/tmp/ui.xml || true
+            adb pull /data/local/tmp/ui.xml ui.xml || true
+            # If the dump is not there, tap where the button sits on a 1080x2400
+            # home screen: it fills the lower half of the page.
+            TAP=$(python3 tools/emulator_check.py tap ui.xml || echo "540 1600")
             echo "tapping $TAP"
             adb shell input tap $TAP
             # One second in, the Canvas red frame should be up; twelve seconds
