@@ -88,6 +88,14 @@ jobs:
           ls -l target/aarch64-linux-android/release/libscenestudio.so
           ls -l target/armv7-linux-androideabi/release/libscenestudio.so
 
+      # Run 171 died at the dex step on a missing `import
+      # android.content.pm.PackageManager;`. javac reports that in one line,
+      # but only after two minutes of CI, so check the imports first.
+      - name: Java imports check
+        run: |
+          SCENE_ANDROID_JAR="$ANDROID_HOME/platforms/android-34/android.jar" \
+            python3 tools/java_imports_check.py
+
       - name: Compile the export service to dex
         run: |
           set -euo pipefail
