@@ -46,12 +46,13 @@
             <meta-data android:name="android.app.lib_name" android:value="scenestudio" />
         </activity>
 
-        <!-- The design proposal: one screen, no renderer. -->
+        <!-- The editor, landscape: panels need width, and a paneled editor is
+             what he asked for. -->
         <activity
             android:name=".DesignActivity"
             android:exported="false"
             android:configChanges="orientation|keyboardHidden|screenSize|screenLayout|uiMode|density"
-            android:screenOrientation="sensorPortrait"
+            android:screenOrientation="sensorLandscape"
             android:theme="@android:style/Theme.Material.NoActionBar" />
 
         <!-- The editor in Java: real Android views over a SurfaceView, the

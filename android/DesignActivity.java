@@ -55,6 +55,8 @@ public class DesignActivity extends Activity
     private SceneView view;
     private View root;
     private TextView sizeLabel;
+    private ImageButton addKey;
+    private ImageButton overflowKey;
 
     private String shotName = "main";
     private boolean wantShot = true;
@@ -124,7 +126,8 @@ public class DesignActivity extends Activity
 
         bar.addView(squareKey(android.R.drawable.ic_menu_revert, TAG_UNDO), keyCell(dp(38)));
         bar.addView(squareKey(android.R.drawable.ic_menu_rotate, TAG_REDO), keyCell(dp(38)));
-        bar.addView(squareKey(android.R.drawable.ic_menu_more, TAG_OVERFLOW), keyCell(dp(38)));
+        overflowKey = squareKey(android.R.drawable.ic_menu_more, TAG_OVERFLOW);
+        bar.addView(overflowKey, keyCell(dp(38)));
         return bar;
     }
 
@@ -138,7 +141,8 @@ public class DesignActivity extends Activity
         rail.setBackgroundColor(SURFACE);
         rail.setPadding(dp(6), dp(8), dp(6), dp(8));
         rail.addView(toolKey(android.R.drawable.ic_menu_view, true, "select"), keyCell(dp(40)));
-        rail.addView(toolKey(android.R.drawable.ic_menu_add, false, TAG_ADD), keyCell(dp(40)));
+        addKey = toolKey(android.R.drawable.ic_menu_add, false, TAG_ADD);
+        rail.addView(addKey, keyCell(dp(40)));
         rail.addView(toolKey(android.R.drawable.ic_menu_edit, false, TAG_COLOR), keyCell(dp(40)));
         rail.addView(toolKey(android.R.drawable.ic_menu_delete, false, TAG_DELETE), keyCell(dp(40)));
         row.addView(rail, new LinearLayout.LayoutParams(dp(52),
@@ -346,7 +350,19 @@ public class DesignActivity extends Activity
         if (sizeLabel != null && view.getWidth() > 0) {
             sizeLabel.setText(view.getWidth() + " x " + view.getHeight());
             SceneLog.line("studio: viewport " + view.getWidth() + "x" + view.getHeight()
-                    + " window " + root.getWidth() + "x" + root.getHeight());
+                    + " window " + root.getWidth() + "x" + root.getHeight()
+                    + " density " + getResources().getDisplayMetrics().density);
+            int[] at = new int[2];
+            if (addKey != null) {
+                addKey.getLocationOnScreen(at);
+                SceneLog.line("studio: add key at " + at[0] + "," + at[1] + " "
+                        + addKey.getWidth() + "x" + addKey.getHeight());
+            }
+            if (overflowKey != null) {
+                overflowKey.getLocationOnScreen(at);
+                SceneLog.line("studio: overflow key at " + at[0] + "," + at[1] + " "
+                        + overflowKey.getWidth() + "x" + overflowKey.getHeight());
+            }
         }
     }
 
