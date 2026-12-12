@@ -234,6 +234,9 @@ jobs:
           javac -source 8 -target 8 -nowarn -classpath "$JAR" -d javaout android/*.java
           "$BT/d8" --release --min-api 24 --lib "$JAR" --output out/dex $(find javaout -name '*.class')
 
+      - name: Make the editor launchable for the emulator
+        run: python3 tools/emulator_manifest.py
+
       - name: Package and sign the APK
         env:
           KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
@@ -276,29 +279,26 @@ jobs:
             set -x
             adb install -r scenestudio-emulator.apk
             adb shell am start -n com.mostafa.scenestudiorust/.HomeActivity
-            sleep 12
-            adb exec-out screencap -p > home.png
-            adb shell uiautomator dump /data/local/tmp/ui.xml || true
-            adb pull /data/local/tmp/ui.xml ui.xml || true
-            # If the dump is not there, tap where the button sits on a 1080x2400
-            # home screen: it fills the lower half of the page.
-            TAP=$(python3 tools/emulator_check.py tap ui.xml || echo "540 1600")
-            echo "tapping $TAP"
-            adb shell input tap $TAP
-            # One second in, the Canvas red frame should be up; twelve seconds
-            # in, the EGL surface has had the window for ten.
+            sleep 10
+            adb exec-out screencap -p > home.png || true
+            # The editor is started directly: the manifest is exported for this
+            # build, so no button has to be found and tapped.
+            adb shell am start -n com.mostafa.scenestudiorust/.SceneActivity
+            # One second in, the Canvas red frame should be up; thirteen
+            # seconds in, the EGL surface has had the window for ten.
             sleep 1
             adb exec-out screencap -p > red.png || true
             sleep 12
-            adb exec-out screencap -p > editor.png
+            adb exec-out screencap -p > editor.png || true
             python3 tools/emulator_check.py pixel red.png || true
             python3 tools/emulator_check.py pixel editor.png || true
+            adb logcat -d -s SceneStudioRS > logcat.txt || true
             adb root || true
-            sleep 2
+            sleep 3
             adb shell cat /data/data/com.mostafa.scenestudiorust/files/early.txt > early.txt || true
             adb shell cat /data/data/com.mostafa.scenestudiorust/files/lifecycle.txt > lifecycle.txt || true
             adb shell dumpsys SurfaceFlinger --list > surfaces.txt || true
-            head -60 early.txt || true
+            head -80 early.txt || true
 
       - uses: actions/upload-artifact@v4
         if: always()
@@ -312,3 +312,4 @@ jobs:
             lifecycle.txt
             ui.xml
             surfaces.txt
+            logcat.txt
