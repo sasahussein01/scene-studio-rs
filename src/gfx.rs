@@ -19,7 +19,7 @@ pub fn prim_model(pos: Vec3, yaw: f32, scale: f32) -> Mat4 {
         * Mat4::from_scale(Vec3::splat(1.2 * scale))
 }
 
-const SCENE_VS: &str = r#"#version 300 es
+pub(crate) const SCENE_VS: &str = r#"#version 300 es
 layout(location=0) in vec3 a_pos;
 layout(location=1) in vec3 a_nrm;
 layout(location=2) in vec3 a_col;
@@ -43,7 +43,7 @@ void main() {
 }
 "#;
 
-const SCENE_FS: &str = r#"#version 300 es
+pub(crate) const SCENE_FS: &str = r#"#version 300 es
 precision highp float;
 precision lowp sampler2DShadow;
 in vec3 v_world;
@@ -338,7 +338,7 @@ void main() {
 }
 "#;
 
-const SHADOW_VS: &str = r#"#version 300 es
+pub(crate) const SHADOW_VS: &str = r#"#version 300 es
 layout(location=0) in vec3 a_pos;
 uniform mat4 u_light_vp;
 uniform mat4 u_model;
@@ -347,13 +347,13 @@ void main() {
 }
 "#;
 
-const SHADOW_FS: &str = r#"#version 300 es
+pub(crate) const SHADOW_FS: &str = r#"#version 300 es
 precision mediump float;
 void main() {
 }
 "#;
 
-const POST_VS: &str = r#"#version 300 es
+pub(crate) const POST_VS: &str = r#"#version 300 es
 out vec2 v_uv;
 void main() {
     vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));
@@ -365,7 +365,7 @@ void main() {
 // AgX (Troy Sobotka) with the punchy grade in front of the curve, using the
 // constants the shipped Unity build measured. Input is linear HDR, output is
 // gamma-encoded display values.
-const POST_FS: &str = r#"#version 300 es
+pub(crate) const POST_FS: &str = r#"#version 300 es
 precision highp float;
 in vec2 v_uv;
 uniform sampler2D u_scene;
@@ -514,7 +514,7 @@ void main() {
 }
 "#;
 
-const UI_VS: &str = r#"#version 300 es
+pub(crate) const UI_VS: &str = r#"#version 300 es
 layout(location=0) in vec2 a_pos;
 layout(location=1) in vec4 a_color;
 layout(location=2) in vec2 a_local;
@@ -535,7 +535,7 @@ void main() {
 }
 "#;
 
-const UI_FS: &str = r#"#version 300 es
+pub(crate) const UI_FS: &str = r#"#version 300 es
 precision highp float;
 in vec4 v_color;
 in vec2 v_local;

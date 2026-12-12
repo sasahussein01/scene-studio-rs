@@ -8,6 +8,7 @@
 
 mod app;
 mod demo;
+mod diag;
 mod egl;
 mod es2;
 mod font;

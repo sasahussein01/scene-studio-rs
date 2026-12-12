@@ -2,11 +2,16 @@ package com.mostafa.scenestudiorust;
 
 import android.app.Activity;
 import com.mostafa.scenestudiorust.SceneActivity;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Context;
 import android.content.Intent;
+import android.content.pm.PackageInfo;
 import android.content.res.ColorStateList;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
+import android.os.Build;
 import android.os.Bundle;
 import android.util.Log;
 import android.util.TypedValue;
@@ -58,6 +63,16 @@ public class HomeActivity extends Activity implements View.OnClickListener {
     private static final String SCENE_FILE = "scene.txt";
 
     private LinearLayout column;
+    // The diagnostics screen: plain views, no GL, no surface. It exists because
+    // the editor's window surface is what our GL output swaps into, so anything
+    // the editor paints as a view is overwritten sixty times a second. This
+    // screen is drawn by the same system that draws this page, which is the one
+    // thing on the phone that has never been black.
+    private View diagnosticsButton;
+    private View copyButton;
+    private View backButton;
+    private String diagnosticsText = "";
+    private boolean showingDiagnostics;
     private View open;
     private View newProject;
     private float dp;
@@ -154,6 +169,10 @@ public class HomeActivity extends Activity implements View.OnClickListener {
 
         TextView foot = label("Scene Studio RS   " + version(), 12, FOOT, false);
         add(foot, band, ViewGroup.LayoutParams.WRAP_CONTENT, shortScreen ? 14 : 36);
+
+        diagnosticsButton = pill("Diagnostics", false, false);
+        diagnosticsButton.setOnClickListener(this);
+        add(diagnosticsButton, band, px(48), 10);
         return scroll;
     }
 
@@ -164,8 +183,157 @@ public class HomeActivity extends Activity implements View.OnClickListener {
      */
     @Override
     public void onClick(View v) {
+        if (v == diagnosticsButton) {
+            showDiagnostics();
+            return;
+        }
+        if (v == copyButton) {
+            copyDiagnostics();
+            return;
+        }
+        if (v == backButton) {
+            showingDiagnostics = false;
+            setContentView(build());
+            return;
+        }
         openEditor(v == newProject);
     }
+
+    /**
+     * What this build is, what this phone says about GL, whether the editor's
+     * own shaders compile here, and the last lines of the native log - all of
+     * it as text he can copy and paste.
+     */
+    private void showDiagnostics() {
+        showingDiagnostics = true;
+        StringBuilder text = new StringBuilder();
+        text.append("Scene Studio RS ").append(version()).append("\n");
+        text.append("versionCode ").append(versionCode()).append("\n");
+        text.append("Android ").append(Build.VERSION.RELEASE)
+                .append(" (SDK ").append(Build.VERSION.SDK_INT).append(")\n");
+        text.append("ABIs ").append(join(Build.SUPPORTED_ABIS)).append("\n");
+        text.append("device ").append(Build.MANUFACTURER).append(" ").append(Build.MODEL).append("\n");
+        text.append("\n-- from the native library --\n");
+        if (loadError != null) {
+            text.append("library did not load: ").append(loadError).append("\n");
+            diagnosticsText = text.toString();
+        }
+        try {
+            if (loadError != null) {
+                throw new UnsatisfiedLinkError(loadError);
+            }
+            String native_ = nativeDiagnostics();
+            if (native_ == null) {
+                text.append("native report returned nothing\n");
+            } else {
+                text.append(native_);
+            }
+        } catch (Throwable t) {
+            // The loader's own words, which is the whole reason this screen
+            // exists when the library will not load.
+            text.append("library did not load: ").append(t.toString()).append("\n");
+            text.append("message: ").append(String.valueOf(t.getMessage())).append("\n");
+        }
+        diagnosticsText = text.toString();
+
+        ScrollView scroll = new ScrollView(this);
+        scroll.setBackgroundColor(BLACK);
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        int pad = px(16);
+        col.setPadding(pad, pad, pad, pad);
+        scroll.addView(col);
+
+        TextView head = label("DIAGNOSTICS", 18, ON_SURFACE, true);
+        col.addView(head, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        TextView body = label(diagnosticsText, 11, ON_VARIANT, false);
+        body.setTypeface(Typeface.MONOSPACE);
+        body.setTextIsSelectable(true);
+        LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        bp.topMargin = px(12);
+        col.addView(body, bp);
+
+        copyButton = pill("Copy all of this", true, true);
+        copyButton.setOnClickListener(this);
+        LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, px(56));
+        cp.topMargin = px(16);
+        col.addView(copyButton, cp);
+
+        backButton = pill("Back", false, false);
+        backButton.setOnClickListener(this);
+        LinearLayout.LayoutParams bkp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, px(48));
+        bkp.topMargin = px(10);
+        col.addView(backButton, bkp);
+
+        TextView hint = label("Copy, then paste it in the chat.", 12, FOOT, false);
+        LinearLayout.LayoutParams hp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        hp.topMargin = px(12);
+        col.addView(hint, hp);
+
+        setContentView(scroll);
+    }
+
+    private void copyDiagnostics() {
+        ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+        if (cm != null) {
+            cm.setPrimaryClip(ClipData.newPlainText("Scene Studio diagnostics", diagnosticsText));
+            if (copyButton instanceof ViewGroup) {
+                ViewGroup group = (ViewGroup) copyButton;
+                for (int i = 0; i < group.getChildCount(); i++) {
+                    View child = group.getChildAt(i);
+                    if (child instanceof TextView) {
+                        ((TextView) child).setText("Copied");
+                    }
+                }
+            }
+        }
+    }
+
+    private static String join(String[] parts) {
+        StringBuilder b = new StringBuilder();
+        for (int i = 0; i < parts.length; i++) {
+            if (i > 0) {
+                b.append(", ");
+            }
+            b.append(parts[i]);
+        }
+        return b.toString();
+    }
+
+    /** Loaded here too: the home screen asks the library for its report, and a
+     * plain Activity does not load it the way NativeActivity does. The error is
+     * kept, because "the library would not load" is one of the things this
+     * screen exists to say. */
+    private static String loadError;
+
+    static {
+        try {
+            System.loadLibrary("scenestudio");
+        } catch (Throwable t) {
+            loadError = t.toString();
+            Log.e(TAG, "library did not load on the home screen", t);
+        }
+    }
+
+    private int versionCode() {
+        try {
+            PackageInfo info = getPackageManager().getPackageInfo(getPackageName(), 0);
+            if (Build.VERSION.SDK_INT >= 28) {
+                return (int) info.getLongVersionCode();
+            }
+            return info.versionCode;
+        } catch (Throwable t) {
+            return -1;
+        }
+    }
+
+    private native String nativeDiagnostics();
 
     private void add(View v, int width, int height, float topDp) {
         LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(width, height);

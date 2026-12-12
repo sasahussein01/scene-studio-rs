@@ -68,3 +68,28 @@ pub fn dump(header: &str) {
     let _ = std::fs::write(&path, text);
     log::error!("{}", header);
 }
+
+/// The last `n` entries of the session log, newest last, as one block. The ring
+/// keeps eighty; the file keeps everything.
+pub fn tail(n: usize) -> String {
+    let mut out = String::new();
+    if let Ok(ring) = RING.lock() {
+        let start = ring.len().saturating_sub(n);
+        for entry in ring[start..].iter() {
+            out.push_str(entry);
+            out.push('\n');
+        }
+        if ring.is_empty() {
+            out.push_str("(the native log is empty)\n");
+        }
+    }
+    out
+}
+
+/// Where the session log is, for the diagnostic screen to name.
+pub fn log_path_text() -> String {
+    match LOG_PATH.get() {
+        Some(p) => p.display().to_string(),
+        None => "(no log file: the library has not started a session)".to_string(),
+    }
+}
