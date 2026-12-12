@@ -1713,8 +1713,18 @@ fn menu_key(w: f32, h: f32) -> (f32, f32, f32, f32) {
 
 /// The sun dial: a small circle under the title bar. Dragging inside it sets
 /// the sun's azimuth (around) and elevation (out from the middle).
+/// Whether the sheet is up this frame. The light controls live on the canvas
+/// when it is down and inside the sheet when it is up, and they are read from
+/// the drawing code and the hit test, so the state is set once per frame rather
+/// than threaded through every geometry function.
+static SHEET_OPEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn sheet_up() -> bool {
+    SHEET_OPEN.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 fn dial_centre(w: f32, h: f32) -> (f32, f32, f32) {
-    if w > h * 1.15 {
+    if w > h * 1.15 || sheet_up() {
         // Landscape: the light lives in the panel, under its heading, so the
         // scene underneath it stays clear.
         let (px, _, pw, _) = panel_rect(w, h);
@@ -1733,7 +1743,7 @@ fn dial_centre(w: f32, h: f32) -> (f32, f32, f32) {
 /// right.
 fn warm_rect(w: f32, h: f32) -> (f32, f32, f32, f32) {
     let (cx, cy, rad) = dial_centre(w, h);
-    if w > h * 1.15 {
+    if w > h * 1.15 || sheet_up() {
         // Under the dial, the full width of the panel.
         let (px, _, pw, _) = panel_rect(w, h);
         let inner = panel_inner(w, h);
@@ -3605,6 +3615,7 @@ pub fn run(app: AndroidApp) {
                                     (false, false) => "MOVE",
                                 },
                             };
+                            SHEET_OPEN.store(scene.menu_open, std::sync::atomic::Ordering::Relaxed);
                             buttons = build_buttons(
                                 w as f32,
                                 h as f32,
@@ -5567,6 +5578,7 @@ pub fn run(app: AndroidApp) {
                         // Rebuilt here, from the state this frame draws: a
                         // list built only on input is a list that lags the
                         // state the rest of the frame uses.
+                        SHEET_OPEN.store(scene.menu_open, std::sync::atomic::Ordering::Relaxed);
                         buttons = live_buttons(&scene, selected, w, h);
                         if std::env::var_os("SCENE_UI_PROBE").is_some() {
                             eprintln!("PROBE loop reached with {} buttons", buttons.len());
