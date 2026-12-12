@@ -944,7 +944,9 @@ fn build_buttons(width: f32, height: f32, open: bool, scroll: f32, move_label: &
             w: chip_w,
             h: chip_h,
             action,
-            label,
+            // A narrow chip carries its value, not its name: "SIZE" and "9:16"
+            // in one 74-point chip is two words in one seat.
+            label: if portrait { "" } else { label },
             shape: 0.0,
             tint: [0.09, 0.11, 0.15, 0.92],
             icon: [0.0; 4],
@@ -981,13 +983,14 @@ fn build_buttons(width: f32, height: f32, open: bool, scroll: f32, move_label: &
     ];
     for (n, (action, label)) in rest.into_iter().enumerate() {
         let (cx, cy) = chip_xy(4 + n);
+        let has_value = matches!(action, Action::Backdrop | Action::Floor);
         out.push(Button {
             x: cx,
             y: cy,
             w: chip_w,
             h: chip_h,
             action,
-            label,
+            label: if portrait && has_value { "" } else { label },
             shape: 0.0,
             tint: [0.09, 0.11, 0.15, 0.92],
             icon: [0.0; 4],
@@ -5621,24 +5624,34 @@ pub fn run(app: AndroidApp) {
                                 format!("{} OBJECTS", count)
                             };
                             let ow = crate::font::width(&objects, tpx);
+                            let ox = if portrait {
+                                bx + bw - bh * 0.6 - ow
+                            } else {
+                                bx + (bw - ow) * 0.5
+                            };
                             push_text(
                                 &mut verts,
                                 &objects,
-                                bx + (bw - ow) * 0.5,
+                                ox,
                                 ty,
                                 tpx,
                                 [0.62, 0.68, 0.80, 0.85],
                             );
-                            let frame = format!("{} x {}", dw, dh);
-                            let fw = crate::font::width(&frame, tpx);
-                            push_text(
-                                &mut verts,
-                                &frame,
-                                bx + bw - bh * 0.6 - fw,
-                                ty,
-                                tpx,
-                                [0.62, 0.68, 0.80, 0.85],
-                            );
+                            // The frame's pixel size belongs to the export,
+                            // and in portrait the strip has no room for three
+                            // readings: the SIZE chip already says the shape.
+                            if !portrait {
+                                let frame = format!("{} x {}", dw, dh);
+                                let fw = crate::font::width(&frame, tpx);
+                                push_text(
+                                    &mut verts,
+                                    &frame,
+                                    bx + bw - bh * 0.6 - fw,
+                                    ty,
+                                    tpx,
+                                    [0.62, 0.68, 0.80, 0.85],
+                                );
+                            }
                         }
                         {
                             // Three dots, so the key reads as a menu and not
