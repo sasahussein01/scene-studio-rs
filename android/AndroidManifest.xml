@@ -46,6 +46,17 @@
             <meta-data android:name="android.app.lib_name" android:value="scenestudio" />
         </activity>
 
+        <!-- The editor in Java: real Android views over a SurfaceView, the
+             scene drawn by GLSurfaceView. This is the shipping editor from
+             0.167.0 on; SceneActivity is the Rust one and stays only until the
+             port has its parity build. -->
+        <activity
+            android:name=".EditorActivity"
+            android:exported="false"
+            android:configChanges="orientation|keyboardHidden|screenSize|screenLayout|uiMode|density"
+            android:screenOrientation="sensorPortrait"
+            android:theme="@android:style/Theme.Black.NoTitleBar" />
+
         <service
             android:name=".ExportService"
             android:exported="false"

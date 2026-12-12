@@ -15,6 +15,13 @@ use std::ffi::c_void;
 use std::sync::atomic::{AtomicPtr, AtomicU32, Ordering};
 
 static SURFACE_WINDOW: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
+/// What the system bars take, in surface pixels, and the display density.
+/// Zero until Java says otherwise, which is what the emulator reports.
+static INSET_L: AtomicU32 = AtomicU32::new(0);
+static INSET_T: AtomicU32 = AtomicU32::new(0);
+static INSET_R: AtomicU32 = AtomicU32::new(0);
+static INSET_B: AtomicU32 = AtomicU32::new(0);
+static DENSITY: AtomicU32 = AtomicU32::new(0);
 static SURFACE_GEN: AtomicU32 = AtomicU32::new(0);
 
 extern "C" {
@@ -44,6 +51,43 @@ pub extern "system" fn Java_com_mostafa_scenestudiorust_SceneActivity_nativeSurf
         "surfaceview: window {:#x}, generation {}",
         window as usize, gen
     ));
+}
+
+/// Called from the Java side with the system bars' sizes and the density.
+#[no_mangle]
+pub extern "system" fn Java_com_mostafa_scenestudiorust_SceneActivity_nativeInsets(
+    _env: *mut c_void,
+    _class: *mut c_void,
+    left: i32,
+    top: i32,
+    right: i32,
+    bottom: i32,
+    density: f32,
+) {
+    INSET_L.store(left.max(0) as u32, Ordering::Relaxed);
+    INSET_T.store(top.max(0) as u32, Ordering::Relaxed);
+    INSET_R.store(right.max(0) as u32, Ordering::Relaxed);
+    INSET_B.store(bottom.max(0) as u32, Ordering::Relaxed);
+    DENSITY.store((density * 100.0) as u32, Ordering::Relaxed);
+    crate::early::mark(&format!(
+        "insets: {} {} {} {} at density {}",
+        left, top, right, bottom, density
+    ));
+}
+
+/// The system bars' sizes in surface pixels.
+pub fn insets() -> (i32, i32, i32, i32) {
+    (
+        INSET_L.load(Ordering::Relaxed) as i32,
+        INSET_T.load(Ordering::Relaxed) as i32,
+        INSET_R.load(Ordering::Relaxed) as i32,
+        INSET_B.load(Ordering::Relaxed) as i32,
+    )
+}
+
+/// The display density, or zero when Java has not said.
+pub fn density() -> f32 {
+    DENSITY.load(Ordering::Relaxed) as f32 / 100.0
 }
 
 /// The window to draw into: the SurfaceView's, and nothing else. The activity's

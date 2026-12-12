@@ -296,7 +296,11 @@ jobs:
             adb exec-out screencap -p > home.png || true
             # The editor is started directly: the manifest is exported for this
             # build, so no button has to be found and tapped.
-            adb shell am start -n com.mostafa.scenestudiorust/.SceneActivity
+            # The Java editor, with the system bars a phone has: the emulator
+            # image has no SystemUI, so the insets are forced to the values a
+            # Samsung SM-A725F reports, in pixels at density 450.
+            adb shell setprop debug.scenestudio.insets 0,72,0,140
+            adb shell am start -n com.mostafa.scenestudiorust/.EditorActivity
             # One second in, the Canvas red frame should be up; thirteen
             # seconds in, the EGL surface has had the window for ten.
             sleep 1

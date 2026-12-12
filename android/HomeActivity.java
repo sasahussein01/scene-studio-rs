@@ -1,6 +1,7 @@
 package com.mostafa.scenestudiorust;
 
 import android.app.Activity;
+import com.mostafa.scenestudiorust.EditorActivity;
 import com.mostafa.scenestudiorust.SceneActivity;
 import android.content.ClipData;
 import android.content.ClipboardManager;
@@ -628,7 +629,8 @@ public class HomeActivity extends Activity implements View.OnClickListener {
         // The launch itself, logged before and after: the last trace said the
         // editor activity was never created, so what the button does is now the
         // thing under test, not anything inside the editor.
-        Intent intent = new Intent(this, SceneActivity.class);
+        // The Java editor is the shipping one now: real views, real insets.
+        Intent intent = new Intent(this, EditorActivity.class);
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
         life("HOME pressing " + (newProject ? "New Project" : "Open last scene"));
         life("HOME intent component=" + intent.getComponent()

@@ -89,6 +89,9 @@ public class SceneActivity extends NativeActivity implements Runnable,
     /** The SurfaceView's surface: a Surface when it exists, null when it is gone. */
     static native void nativeSurface(android.view.Surface surface);
 
+    /** What the system bars take, and the display's density. */
+    static native void nativeInsets(int left, int top, int right, int bottom, float density);
+
     /** Called from the surface callback when the Canvas frame cannot be drawn. */
     void noteSurfaceProblem(String what) {
         android.util.Log.e("SceneStudioRS", what);
@@ -267,6 +270,7 @@ public class SceneActivity extends NativeActivity implements Runnable,
             }
             setContentView(root);
             life("editor: SurfaceView attached with the read-out above it");
+            reportInsets(root);
         } catch (Throwable t) {
             lifeThrowable("SurfaceView", t);
         }
@@ -638,5 +642,55 @@ public class SceneActivity extends NativeActivity implements Runnable,
         String detail = t == null ? "" : (t.getClass().getSimpleName() + ": " + t.getMessage());
         note.setTextColor(RED);
         note.setText(what + "\n" + detail + "\nPhotograph this screen.");
+    }
+
+    /**
+     * What the system bars take, handed to the native side so the editor's
+     * layout can stay out from under them.
+     *
+     * The layout is computed in the surface's pixels and has never asked the
+     * platform what the status bar and the gesture bar cover, so on a real
+     * phone the action row sits under the gesture bar: the buttons are drawn
+     * there, the system takes the touches, and the screen looks like part of
+     * the editor is missing. The emulator has no bars, which is why it never
+     * showed.
+     *
+     * debug.scenestudio.insets ("left,top,right,bottom") overrides the real
+     * values, so the emulator can be made to reproduce a phone with bars.
+     */
+    private void reportInsets(View root) {
+        try {
+            int l = 0, t = 0, r = 0, b = 0;
+            if (root != null && root.getRootWindowInsets() != null) {
+                android.view.WindowInsets wi = root.getRootWindowInsets();
+                l = wi.getSystemWindowInsetLeft();
+                t = wi.getSystemWindowInsetTop();
+                r = wi.getSystemWindowInsetRight();
+                b = wi.getSystemWindowInsetBottom();
+            }
+            String forced = null;
+            try {
+                Class<?> sp = Class.forName("android.os.SystemProperties");
+                java.lang.reflect.Method get = sp.getMethod("get", String.class);
+                forced = (String) get.invoke(null, "debug.scenestudio.insets");
+            } catch (Throwable ignored) {
+                forced = null;
+            }
+            if (forced != null && forced.length() > 0) {
+                String[] parts = forced.split(",");
+                if (parts.length == 4) {
+                    l = Integer.parseInt(parts[0].trim());
+                    t = Integer.parseInt(parts[1].trim());
+                    r = Integer.parseInt(parts[2].trim());
+                    b = Integer.parseInt(parts[3].trim());
+                }
+            }
+            float density = getResources().getDisplayMetrics().density;
+            nativeInsets(l, t, r, b, density);
+            life("insets: left " + l + " top " + t + " right " + r + " bottom " + b
+                    + " density " + density + (forced != null && forced.length() > 0 ? " (forced)" : ""));
+        } catch (Throwable e) {
+            lifeThrowable("insets", e);
+        }
     }
 }
