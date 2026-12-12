@@ -727,6 +727,162 @@ fn portrait_chip_band(w: f32, h: f32) -> f32 {
     portrait_chip_h(w, h) * 2.0 + 8.0
 }
 
+/// The three-dot key and the sheet behind it.
+///
+/// Both arrangements have the same controls, so both ask for them here. The
+/// portrait builder did not have this at all: it drew the dots and the sheet's
+/// dial and slider from the drawing code, but no key was ever built, so the
+/// dots could be drawn and never hit, and the sheet had no rows. That is the
+/// fault that kept the release shut.
+fn push_menu_and_sheet(
+    out: &mut Vec<Button>,
+    width: f32,
+    height: f32,
+    open: bool,
+    scroll: f32,
+    shot_label: &'static str,
+    move_label: &'static str,
+    ease_label: &'static str,
+    play_label: &'static str,
+) {
+    // The three-dot control, in the title bar's right end. The panel lives
+    // behind it: closed is the resting state, and the scene keeps the frame.
+    let (mx, my, mw, mh) = menu_key(width, height);
+    out.push(Button {
+        x: mx,
+        y: my,
+        w: mw,
+        h: mh,
+        action: Action::Menu,
+        label: "",
+        shape: 1.0,
+        tint: [0.115, 0.121, 0.140, if open { 0.95 } else { 0.0 }],
+        icon: [0.0; 4],
+        bg: 6.0,
+        lpx: 0.0,
+        mid: false,
+    });
+    if !open {
+        return;
+    }
+
+    let (px, py, pw, ph) = panel_rect(width, height);
+    let inner = panel_inner(width, height);
+    let head = panel_head_h(width, height);
+    let sect = panel_sect_h(width, height);
+    let row_h = panel_row_h(width, height);
+    let row_gap = 3.0;
+    let full = pw - inner * 2.0;
+    let mut y = py + inner;
+
+    // The header: what the sheet is, and the way out of it.
+    out.push(Button {
+        x: px + inner,
+        y,
+        w: full - head * 1.4,
+        h: head,
+        action: Action::None,
+        label: "CONTROLS",
+        shape: 0.0,
+        tint: [0.0; 4],
+        icon: [0.0; 4],
+        bg: -1.0,
+        lpx: (head * 0.26).clamp(1.8, 3.2),
+        mid: false,
+    });
+    out.push(Button {
+        x: px + pw - inner - head * 1.2,
+        y,
+        w: head * 1.2,
+        h: head,
+        action: Action::Menu,
+        label: "X",
+        shape: 7.0,
+        tint: [0.135, 0.142, 0.163, 0.98],
+        icon: [0.0; 4],
+        bg: 6.0,
+        lpx: (head * 0.24).clamp(1.4, 2.6),
+        mid: true,
+    });
+    y += head + inner * 0.5;
+
+    push_section(out, px + inner, y, full, sect, "LIGHT");
+    y += sect + panel_light_h(width, height);
+
+    let scene_rows = [
+        (Action::Shape, "SHAPE"),
+        (Action::Material, "MATERIAL"),
+        (Action::Dup, "DUPLICATE"),
+        (Action::Undo, "UNDO"),
+        (Action::Redo, "REDO"),
+        (Action::Still, "STILL"),
+    ];
+    let frame_rows = [
+        (Action::KeyA, "CAMERA A"),
+        (Action::KeyB, "ADD SHOT"),
+        (Action::Move, move_label),
+        (Action::ShotDel, "DEL SHOT"),
+        (Action::EaseNext, ease_label),
+        (Action::Play, play_label),
+        (Action::Aspect, "FRAME"),
+        (Action::Length, "LENGTH"),
+        (Action::Title, "TITLE"),
+        (Action::TitlePlace, "PLACE"),
+        (Action::LightAdd, "LIGHT +"),
+        (Action::LightDel, "LIGHT -"),
+        (Action::MusicPick, "MUSIC"),
+        (Action::Volume, "VOLUME"),
+        (Action::Mute, "SOUND"),
+    ];
+    let file_rows = [(Action::Scenes, "SCENES"), (Action::Objects, "MODELS")];
+    // The scroll distance is computed from PANEL_ROWS, so a row that is not
+    // counted there can never be reached on screen. This is that count, taken
+    // from the lists themselves.
+    assert!(
+        scene_rows.len() + frame_rows.len() + file_rows.len() == PANEL_ROWS as usize,
+        "the sheet builds {} rows but the scroll is sized for {}",
+        scene_rows.len() + frame_rows.len() + file_rows.len(),
+        PANEL_ROWS as usize
+    );
+
+    // The rows run at their own height and scroll inside the window. Only what
+    // is wholly inside the window is built at all, so nothing outside it is
+    // drawn and nothing outside it can be tapped.
+    let (view_top, view_bottom) = panel_view(width, height);
+    let scroll = scroll.clamp(0.0, panel_max_scroll(width, height));
+    let mut ry = view_top - scroll;
+    let emit = |out: &mut Vec<Button>,
+                heading: Option<&'static str>,
+                row: Option<(Action, &'static str)>,
+                ry: &mut f32| {
+        let h = if heading.is_some() { sect } else { row_h };
+        let inside = *ry >= view_top - 0.01 && *ry + h <= view_bottom + 0.01;
+        if let Some(name) = heading {
+            if inside {
+                push_section(out, px + inner, *ry, full, sect, name);
+            }
+        } else if let Some((action, label)) = row {
+            if inside {
+                push_row(out, px + inner, *ry, full, row_h, action, label);
+            }
+        }
+        *ry += h + row_gap;
+    };
+    emit(out, Some("OBJECT"), None, &mut ry);
+    for r in scene_rows {
+        emit(out, None, Some(r), &mut ry);
+    }
+    emit(out, Some("FRAME"), None, &mut ry);
+    for r in frame_rows {
+        emit(out, None, Some(r), &mut ry);
+    }
+    emit(out, Some("FILES"), None, &mut ry);
+    for r in file_rows {
+        emit(out, None, Some(r), &mut ry);
+    }
+
+}
+
 fn build_buttons(width: f32, height: f32, open: bool, scroll: f32, move_label: &'static str, shot_label: &'static str, ease_label: &'static str, play_label: &'static str, playing: bool) -> Vec<Button> {
     // A running preview is the one mode with no chrome: no rail, no keys, no
     // sheet, and the whole screen is the stop key, so the tools come back with
@@ -999,6 +1155,19 @@ fn build_buttons(width: f32, height: f32, open: bool, scroll: f32, move_label: &
             mid: false,
         });
     }
+    // The same dots and the same sheet as landscape: without this the portrait
+    // editor drew the three dots and nothing happened when they were tapped.
+    push_menu_and_sheet(
+        &mut out,
+        width,
+        height,
+        open,
+        scroll,
+        shot_label,
+        move_label,
+        ease_label,
+        play_label,
+    );
     out
 }
 
@@ -1124,142 +1293,17 @@ fn build_buttons_landscape(width: f32, height: f32, open: bool, scene_scroll: f3
         mid: false,
     });
 
-    // The three-dot control, in the title bar's right end. The panel lives
-    // behind it: closed is the resting state, and the scene keeps the frame.
-    let (mx, my, mw, mh) = menu_key(width, height);
-    out.push(Button {
-        x: mx,
-        y: my,
-        w: mw,
-        h: mh,
-        action: Action::Menu,
-        label: "",
-        shape: 1.0,
-        tint: [0.115, 0.121, 0.140, if open { 0.95 } else { 0.0 }],
-        icon: [0.0; 4],
-        bg: 6.0,
-        lpx: 0.0,
-        mid: false,
-    });
-    if !open {
-        return out;
-    }
-
-    let (px, py, pw, ph) = panel_rect(width, height);
-    let inner = panel_inner(width, height);
-    let head = panel_head_h(width, height);
-    let sect = panel_sect_h(width, height);
-    let row_h = panel_row_h(width, height);
-    let row_gap = 3.0;
-    let full = pw - inner * 2.0;
-    let mut y = py + inner;
-
-    // The header: what the sheet is, and the way out of it.
-    out.push(Button {
-        x: px + inner,
-        y,
-        w: full - head * 1.4,
-        h: head,
-        action: Action::None,
-        label: "CONTROLS",
-        shape: 0.0,
-        tint: [0.0; 4],
-        icon: [0.0; 4],
-        bg: -1.0,
-        lpx: (head * 0.26).clamp(1.8, 3.2),
-        mid: false,
-    });
-    out.push(Button {
-        x: px + pw - inner - head * 1.2,
-        y,
-        w: head * 1.2,
-        h: head,
-        action: Action::Menu,
-        label: "X",
-        shape: 7.0,
-        tint: [0.135, 0.142, 0.163, 0.98],
-        icon: [0.0; 4],
-        bg: 6.0,
-        lpx: (head * 0.24).clamp(1.4, 2.6),
-        mid: true,
-    });
-    y += head + inner * 0.5;
-
-    push_section(&mut out, px + inner, y, full, sect, "LIGHT");
-    y += sect + panel_light_h(width, height);
-
-    let scene_rows = [
-        (Action::Shape, "SHAPE"),
-        (Action::Material, "MATERIAL"),
-        (Action::Dup, "DUPLICATE"),
-        (Action::Undo, "UNDO"),
-        (Action::Redo, "REDO"),
-        (Action::Still, "STILL"),
-    ];
-    let frame_rows = [
-        (Action::KeyA, "CAMERA A"),
-        (Action::KeyB, "ADD SHOT"),
-        (Action::Move, move_label),
-        (Action::ShotDel, "DEL SHOT"),
-        (Action::EaseNext, ease_label),
-        (Action::Play, play_label),
-        (Action::Aspect, "FRAME"),
-        (Action::Length, "LENGTH"),
-        (Action::Title, "TITLE"),
-        (Action::TitlePlace, "PLACE"),
-        (Action::LightAdd, "LIGHT +"),
-        (Action::LightDel, "LIGHT -"),
-        (Action::MusicPick, "MUSIC"),
-        (Action::Volume, "VOLUME"),
-        (Action::Mute, "SOUND"),
-    ];
-    let file_rows = [(Action::Scenes, "SCENES"), (Action::Objects, "MODELS")];
-    // The scroll distance is computed from PANEL_ROWS, so a row that is not
-    // counted there can never be reached on screen. This is that count, taken
-    // from the lists themselves.
-    assert!(
-        scene_rows.len() + frame_rows.len() + file_rows.len() == PANEL_ROWS as usize,
-        "the sheet builds {} rows but the scroll is sized for {}",
-        scene_rows.len() + frame_rows.len() + file_rows.len(),
-        PANEL_ROWS as usize
+    push_menu_and_sheet(
+        &mut out,
+        width,
+        height,
+        open,
+        scene_scroll,
+        _shot_label,
+        move_label,
+        ease_label,
+        play_label,
     );
-
-    // The rows run at their own height and scroll inside the window. Only what
-    // is wholly inside the window is built at all, so nothing outside it is
-    // drawn and nothing outside it can be tapped.
-    let (view_top, view_bottom) = panel_view(width, height);
-    let scroll = scene_scroll.clamp(0.0, panel_max_scroll(width, height));
-    let mut ry = view_top - scroll;
-    let emit = |out: &mut Vec<Button>,
-                heading: Option<&'static str>,
-                row: Option<(Action, &'static str)>,
-                ry: &mut f32| {
-        let h = if heading.is_some() { sect } else { row_h };
-        let inside = *ry >= view_top - 0.01 && *ry + h <= view_bottom + 0.01;
-        if let Some(name) = heading {
-            if inside {
-                push_section(out, px + inner, *ry, full, sect, name);
-            }
-        } else if let Some((action, label)) = row {
-            if inside {
-                push_row(out, px + inner, *ry, full, row_h, action, label);
-            }
-        }
-        *ry += h + row_gap;
-    };
-    emit(&mut out, Some("OBJECT"), None, &mut ry);
-    for r in scene_rows {
-        emit(&mut out, None, Some(r), &mut ry);
-    }
-    emit(&mut out, Some("FRAME"), None, &mut ry);
-    for r in frame_rows {
-        emit(&mut out, None, Some(r), &mut ry);
-    }
-    emit(&mut out, Some("FILES"), None, &mut ry);
-    for r in file_rows {
-        emit(&mut out, None, Some(r), &mut ry);
-    }
-
     out
 }
 
