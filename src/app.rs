@@ -751,9 +751,20 @@ fn build_buttons(width: f32, height: f32, open: bool, scroll: f32, move_label: &
     let total = g.total;
     let x0 = g.x0;
     let y = g.row_y;
-    // One caption size for the whole action row, so a five-letter word does
-    // not come out smaller than a three-letter one beside it.
-    let bar_lpx = ((size * 0.80) / 29.0).clamp(2.6, 8.0);
+    // One caption size for the whole action row, chosen so the tightest word
+    // fits inside its own key: a row of captions that run into each other
+    // reads as one word, and ADDCOLOR is not a word.
+    let bar_lpx = [
+        ("ADD", size),
+        ("COLOR", size),
+        ("DEL", size),
+        ("RESET", size),
+        ("EXPORT", wide),
+    ]
+    .iter()
+    .map(|(label, key)| key * 0.86 / crate::font::width(label, 1.0).max(1.0))
+    .fold(f32::MAX, f32::min)
+    .clamp(1.5, 8.0);
     let mut out = Vec::new();
     let squares = [
         (Action::AddCube, "ADD", 2.0, [0.13, 0.15, 0.19, 0.94], [0.92, 0.94, 0.98, 1.0]),
