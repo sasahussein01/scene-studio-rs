@@ -10,7 +10,10 @@ permissions:
 
 concurrency:
   group: apk-${{ github.ref }}
-  cancel-in-progress: true
+  # A push to main supersedes an older build of main. A manual dispatch does
+  # not: it may be carrying the emulator check, which takes ten minutes and
+  # must not be cancelled by the next dispatch.
+  cancel-in-progress: ${{ github.event_name == 'push' }}
 
 jobs:
   apk:
