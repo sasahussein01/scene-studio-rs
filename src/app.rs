@@ -4776,6 +4776,11 @@ pub fn run(app: AndroidApp) {
                             models.len(),
                         ));
                     }
+                    if frame_no < 3 {
+                        if let Some(g) = &gl {
+                            crate::early::mark(&gl_state_line(g));
+                        }
+                    }
                     match &mut renderer {
                     Some(r) => {
                         let (dw, dh) = r.dims();
@@ -6126,6 +6131,51 @@ pub fn run(app: AndroidApp) {
     trace::line("activity destroyed, leaving the loop");
     if let Some(e) = &egl {
         e.teardown();
+    }
+}
+
+/// The GL state every draw depends on, in one line.
+///
+/// glClear ignores all of it: the colour mask, the depth test, blending, the
+/// scissor and culling do not apply to a clear. So a screen that shows the clear
+/// and none of the draws points at exactly this state, and a draw with a zero
+/// vertex count produces the same picture with no error at all.
+fn gl_state_line(gl: &glow::Context) -> String {
+    unsafe {
+        let mask = gl.get_parameter_bool_array::<4>(0x0C23);
+        let mut viewport = [0i32; 4];
+        gl.get_parameter_i32_slice(0x0BA2, &mut viewport);
+        let mut scissor = [0i32; 4];
+        gl.get_parameter_i32_slice(0x0C10, &mut scissor);
+        let mut blend_colour = [0f32; 4];
+        gl.get_parameter_f32_slice(0x8005, &mut blend_colour);
+        let mut depth_range = [0f32; 2];
+        gl.get_parameter_f32_slice(0x0B70, &mut depth_range);
+        format!(
+            "state: colour mask {:?}, viewport {:?}, scissor {} {:?}, blend {} src_rgb {:#06x} dst_rgb {:#06x} src_a {:#06x} dst_a {:#06x} colour {:?}, depth test {} func {:#06x} write {} range {:?} clear {}, cull {} mode {:#06x} front {:#06x}, bound framebuffer {}",
+            mask,
+            viewport,
+            gl.get_parameter_bool(0x0C11),
+            scissor,
+            gl.get_parameter_bool(0x0BE2),
+            gl.get_parameter_i32(0x80C9),
+            gl.get_parameter_i32(0x80C8),
+            gl.get_parameter_i32(0x80CB),
+            gl.get_parameter_i32(0x80CA),
+            blend_colour,
+            gl.get_parameter_bool(0x0B71),
+            gl.get_parameter_i32(0x0B74),
+            gl.get_parameter_bool(0x0B72),
+            depth_range,
+            gl.get_parameter_f32(0x0B73),
+            gl.get_parameter_bool(0x0B44),
+            gl.get_parameter_i32(0x0B45),
+            gl.get_parameter_i32(0x0B46),
+            match gl.get_parameter_framebuffer(0x8CA6) {
+                Some(f) => format!("{:?}", f),
+                None => "none (the window)".to_string(),
+            },
+        )
     }
 }
 
