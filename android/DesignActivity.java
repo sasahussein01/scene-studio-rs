@@ -98,6 +98,18 @@ public class DesignActivity extends Activity implements Runnable {
                         .append("..").append(child.getBottom());
             }
             SceneLog.line("design: bands " + bands.toString().trim());
+            View controls = stack.getChildAt(2);
+            if (controls instanceof ViewGroup) {
+                ViewGroup column = (ViewGroup) controls;
+                StringBuilder inner = new StringBuilder();
+                for (int i = 0; i < column.getChildCount(); i++) {
+                    View child = column.getChildAt(i);
+                    inner.append(" ").append(i).append(":").append(child.getTop())
+                            .append("..").append(child.getBottom())
+                            .append(" w").append(child.getWidth());
+                }
+                SceneLog.line("design: controls " + inner.toString().trim());
+            }
             root.draw(new android.graphics.Canvas(bmp));
             java.io.File out = new java.io.File(getFilesDir(), "frame.png");
             java.io.FileOutputStream fos = new java.io.FileOutputStream(out);
@@ -153,20 +165,6 @@ public class DesignActivity extends Activity implements Runnable {
         label.setGravity(Gravity.CENTER);
         frame.addView(label, match());
 
-        TextView ratio = new TextView(this);
-        ratio.setText("9:16");
-        ratio.setTextColor(INK);
-        ratio.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-        GradientDrawable pill = new GradientDrawable();
-        pill.setColor(0xFF23262F);
-        pill.setCornerRadius(dp(14));
-        ratio.setBackground(pill);
-        ratio.setPadding(dp(12), dp(6), dp(12), dp(6));
-        FrameLayout.LayoutParams rp = new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        rp.gravity = Gravity.BOTTOM | Gravity.END;
-        rp.setMargins(0, 0, dp(14), dp(14));
-        frame.addView(ratio, rp);
         return holder;
     }
 
@@ -187,8 +185,10 @@ public class DesignActivity extends Activity implements Runnable {
         sun.setProgress(62);
         sun.setProgressTintList(ColorStateList.valueOf(ACCENT));
         sun.setThumbTintList(ColorStateList.valueOf(ACCENT));
+        // A seek bar asked for wrap-content height reserves room for a thumb
+        // far bigger than its own: 40dp holds the thumb and the track.
         LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(40));
         sp.topMargin = dp(4);
         column.addView(sun, sp);
 
@@ -203,7 +203,10 @@ public class DesignActivity extends Activity implements Runnable {
         Switch grid = new Switch(this);
         grid.setChecked(true);
         grid.setThumbTintList(ColorStateList.valueOf(ACCENT));
-        row.addView(grid, wrap());
+        // wrap() is match-parent width, which in a row took the whole row and
+        // left the label zero wide.
+        row.addView(grid, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         column.addView(row, wrap());
         return column;
     }
