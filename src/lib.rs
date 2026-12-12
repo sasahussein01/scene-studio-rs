@@ -39,8 +39,9 @@ pub fn android_main(app: android_activity::AndroidApp) {
             .with_tag("SceneStudioRS"),
     );
     log::info!("Scene Studio RS starting");
+    let external = app.external_data_path();
     if let Some(dir) = app.internal_data_path() {
-        trace::start(&dir);
+        trace::start(&dir, external.as_deref());
     }
     trace::line("android_main entered, library loaded");
     stage::set(stage::LIBRARY);

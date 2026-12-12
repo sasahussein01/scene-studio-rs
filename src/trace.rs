@@ -21,12 +21,34 @@ fn stamp() -> u128 {
         .unwrap_or(0)
 }
 
+/// The second copy, on shared storage where the Java side can always read it.
+static MIRROR_PATH: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
 /// Opens a fresh session log, keeping the previous one for comparison.
-pub fn start(dir: &std::path::Path) {
+///
+/// Two files, in two places: the app's internal directory, which is always
+/// writable, and the external one, which the diagnostic screen can read without
+/// any permission. An empty log and a log that was never written look identical
+/// from the outside, and that ambiguity has already cost a round.
+pub fn start(dir: &std::path::Path, mirror: Option<&std::path::Path>) {
     let path = dir.join("startup.txt");
     let _ = std::fs::rename(&path, dir.join("startup-prev.txt"));
     let _ = LOG_PATH.set(path);
+    if let Some(m) = mirror {
+        let _ = std::fs::create_dir_all(m);
+        let p = m.join("startup.txt");
+        let _ = std::fs::remove_file(&p);
+        let _ = MIRROR_PATH.set(p);
+    }
     line("---- session start ----");
+}
+
+/// Where the second copy lives, for the diagnostic screen to name.
+pub fn mirror_path_text() -> String {
+    match MIRROR_PATH.get() {
+        Some(p) => p.display().to_string(),
+        None => "(no external log path: the app could not name one)".to_string(),
+    }
 }
 
 /// One step. Goes to logcat (tag SceneStudioRS) and to the session file.
@@ -40,6 +62,15 @@ pub fn line(msg: &str) {
         }
     }
     if let Some(path) = LOG_PATH.get() {
+        if let Ok(mut f) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+        {
+            let _ = writeln!(f, "{}", entry);
+        }
+    }
+    if let Some(path) = MIRROR_PATH.get() {
         if let Ok(mut f) = std::fs::OpenOptions::new()
             .create(true)
             .append(true)

@@ -3,10 +3,19 @@ package com.mostafa.scenestudiorust;
 import android.app.Activity;
 import android.app.NativeActivity;
 import android.content.Intent;
+import android.content.pm.ActivityInfo;
+import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.os.Bundle;
+import java.io.File;
+import java.io.FileWriter;
+import java.io.PrintWriter;
+import java.io.StringWriter;
+import java.text.SimpleDateFormat;
+import java.util.Date;
+import java.util.Locale;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.TypedValue;
@@ -40,6 +49,7 @@ import android.widget.Toast;
  */
 public class SceneActivity extends NativeActivity implements Runnable,
         android.text.TextWatcher, TextView.OnEditorActionListener {
+    private static final String TAG = "SceneStudioRS";
     private static final String[] STEPS = {
         "activity up",
         "library loaded",
@@ -74,8 +84,124 @@ public class SceneActivity extends NativeActivity implements Runnable,
 
     private native int nativeStage();
 
+    // ---------------------------------------------------------------- trace
+    // A Java-side record of the editor's life. Java cannot be broken by
+    // anything the native side does, so this says exactly how far the framework
+    // got even when the native library writes nothing at all.
+    private void life(String what) {
+        String line = new SimpleDateFormat("HH:mm:ss.SSS", Locale.US).format(new Date())
+                + " " + what;
+        Log.i(TAG, "life: " + line);
+        try {
+            File f = new File(getFilesDir(), "lifecycle.txt");
+            FileWriter w = new FileWriter(f, true);
+            w.write(line + "\n");
+            w.close();
+        } catch (Throwable t) {
+            Log.e(TAG, "lifecycle log write failed", t);
+        }
+    }
+
+    private void lifeThrowable(String what, Throwable t) {
+        StringWriter sw = new StringWriter();
+        PrintWriter pw = new PrintWriter(sw);
+        t.printStackTrace(pw);
+        pw.flush();
+        life(what + " threw: " + t + "\n" + sw.toString());
+    }
+
+    /** Leaves the editor and puts the reason on the home screen: a black screen
+     * with nothing to tap is the one thing he must never be left on. */
+    private void goHome(String reason) {
+        life("leaving the editor: " + reason);
+        try {
+            Intent intent = new Intent(this, HomeActivity.class);
+            intent.putExtra("failure_reason", reason);
+            intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+            startActivity(intent);
+        } catch (Throwable t) {
+            lifeThrowable("could not start the home screen", t);
+        }
+        finish();
+    }
+
+    @Override
+    protected void onStart() {
+        life("onStart");
+        super.onStart();
+    }
+
+    @Override
+    protected void onResume() {
+        life("onResume");
+        super.onResume();
+    }
+
+    @Override
+    protected void onPostResume() {
+        life("onPostResume");
+        super.onPostResume();
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean has) {
+        life("onWindowFocusChanged " + has);
+        super.onWindowFocusChanged(has);
+    }
+
+    @Override
+    protected void onPause() {
+        life("onPause");
+        super.onPause();
+    }
+
+    @Override
+    protected void onStop() {
+        life("onStop");
+        super.onStop();
+    }
+
+    @Override
+    protected void onDestroy() {
+        life("onDestroy");
+        super.onDestroy();
+    }
+
+    @Override
+    public void surfaceCreated(android.view.SurfaceHolder holder) {
+        life("surfaceCreated");
+        try {
+            super.surfaceCreated(holder);
+        } catch (Throwable t) {
+            lifeThrowable("surfaceCreated", t);
+            goHome("the editor surface could not be created: " + t);
+        }
+    }
+
+    @Override
+    public void surfaceChanged(android.view.SurfaceHolder holder, int format, int w, int h) {
+        life("surfaceChanged " + w + "x" + h + " format " + format);
+        super.surfaceChanged(holder, format, w, h);
+    }
+
+    @Override
+    public void surfaceDestroyed(android.view.SurfaceHolder holder) {
+        life("surfaceDestroyed");
+        super.surfaceDestroyed(holder);
+    }
+
     @Override
     protected void onCreate(Bundle state) {
+        life("onCreate entered");
+        try {
+            ActivityInfo info = getPackageManager().getActivityInfo(
+                    getComponentName(), PackageManager.GET_META_DATA);
+            String lib = info.metaData == null
+                    ? null : info.metaData.getString("android.app.lib_name");
+            life("meta-data android.app.lib_name = " + lib);
+        } catch (Throwable t) {
+            lifeThrowable("meta-data lookup", t);
+        }
         panel = buildPanel();
         setContentView(panel);
         startedAt = System.currentTimeMillis();
@@ -89,6 +215,8 @@ public class SceneActivity extends NativeActivity implements Runnable,
                 addContentView(readout, readoutParams());
             }
             fail("native startup failed", t);
+            lifeThrowable("native startup failed", t);
+            goHome("the editor could not start: " + t);
             return;
         }
         addContentView(panel, new ViewGroup.LayoutParams(
@@ -98,6 +226,7 @@ public class SceneActivity extends NativeActivity implements Runnable,
         // native view. It is never removed and never hidden.
         readout = buildReadout();
         addContentView(readout, readoutParams());
+        life("onCreate returned: the native entry point ran without throwing");
         handler.postDelayed(this, 80);
     }
 

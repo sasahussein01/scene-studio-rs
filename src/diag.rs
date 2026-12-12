@@ -147,7 +147,8 @@ pub fn report() -> String {
         "build profile: {}\n",
         if cfg!(debug_assertions) { "debug" } else { "release" }
     ));
-    out.push_str(&format!("log: {}\n", trace::log_path_text()));
+    out.push_str(&format!("log (internal): {}\n", trace::log_path_text()));
+    out.push_str(&format!("log (external): {}\n", trace::mirror_path_text()));
     out.push_str(&format!("stage reached: {}\n", crate::stage::get()));
     match crate::stage::last_panic() {
         Some(p) => out.push_str(&format!("last panic at: {}\n", p)),

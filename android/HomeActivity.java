@@ -102,6 +102,16 @@ public class HomeActivity extends Activity implements View.OnClickListener {
     }
 
     @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        // Coming back from a failed editor: the reason arrives on a new intent
+        // and the page has to be rebuilt to show it.
+        setIntent(intent);
+        showingDiagnostics = false;
+        setContentView(build());
+    }
+
+    @Override
     protected void onPause() {
         super.onPause();
         // The editor may be starting: from here a marker this screen left can
@@ -154,6 +164,16 @@ public class HomeActivity extends Activity implements View.OnClickListener {
         TextView wordmark = label("SCENE STUDIO", 30, ON_SURFACE, true);
         wordmark.setLetterSpacing(0.12f);
         add(wordmark, band, ViewGroup.LayoutParams.WRAP_CONTENT, 0);
+
+        String reason = getIntent() == null ? null
+                : getIntent().getStringExtra("failure_reason");
+        if (reason != null && reason.length() > 0) {
+            // The editor failed and sent him here. This is the only screen that
+            // cannot be black, so the reason goes on it in plain words.
+            TextView failed = label("The editor did not open.\n" + reason, 13, 0xFFFF8A80, false);
+            failed.setTextIsSelectable(true);
+            add(failed, band, ViewGroup.LayoutParams.WRAP_CONTENT, 12);
+        }
 
         TextView subtitle = label("Build a room. Light it. Export it.", 15, ON_VARIANT, false);
         add(subtitle, band, ViewGroup.LayoutParams.WRAP_CONTENT, 8);
@@ -213,6 +233,8 @@ public class HomeActivity extends Activity implements View.OnClickListener {
                 .append(" (SDK ").append(Build.VERSION.SDK_INT).append(")\n");
         text.append("ABIs ").append(join(Build.SUPPORTED_ABIS)).append("\n");
         text.append("device ").append(Build.MANUFACTURER).append(" ").append(Build.MODEL).append("\n");
+        text.append("\n-- Java lifecycle of the editor --\n");
+        text.append(readLifecycle());
         text.append("\n-- from the native library --\n");
         if (loadError != null) {
             text.append("library did not load: ").append(loadError).append("\n");
@@ -292,6 +314,29 @@ public class HomeActivity extends Activity implements View.OnClickListener {
                     }
                 }
             }
+        }
+    }
+
+    /** The editor's Java-side trace, written by SceneActivity as it goes. */
+    private String readLifecycle() {
+        try {
+            File f = new File(getFilesDir(), "lifecycle.txt");
+            if (!f.exists()) {
+                return "(no lifecycle file: the editor activity was never created)\n";
+            }
+            java.io.BufferedReader r = new java.io.BufferedReader(new java.io.FileReader(f));
+            StringBuilder b = new StringBuilder();
+            String line;
+            while ((line = r.readLine()) != null) {
+                b.append(line).append('\n');
+            }
+            r.close();
+            if (b.length() == 0) {
+                return "(the lifecycle file is empty)\n";
+            }
+            return b.toString();
+        } catch (Throwable t) {
+            return "(could not read the lifecycle file: " + t + ")\n";
         }
     }
 
