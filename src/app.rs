@@ -2380,8 +2380,10 @@ fn push_startup(
     // Under the title bar, which already carries the build and the path: the
     // launch line adds what the bar cannot say, and it must not sit on top of
     // the words that are already there.
-    let mut y = (h * 0.082).max(px * 3.4);
+    // Under the title bar, not inside it: the bar already carries the build
+    // and the path, and the plate sat on top of those words.
     let px = px.min((h / 175.0).clamp(2.0, 3.4));
+    let mut y = (h * 0.075).max(72.0) + px * 2.0;
     // Clear of a camera cutout rather than centred in the safe area: the phone
     // is held either way up in landscape, so the hole is on one edge on one
     // rotation and the other edge on the other. An inset wide enough for the
