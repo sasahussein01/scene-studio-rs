@@ -149,7 +149,10 @@ public class SceneView extends GLSurfaceView {
             surfH = h;
             GLES20.glViewport(0, 0, w, h);
             float aspect = h > 0 ? (float) w / (float) h : 1f;
-            Matrix.perspectiveM(proj, 0, 45f, aspect, 0.1f, 200f);
+            // 32 degrees rather than 45: a narrow lens from further back keeps
+            // the near chair from swelling to twice the table's size, which is
+            // what a wide lens in a short wide viewport does.
+            Matrix.perspectiveM(proj, 0, 32f, aspect, 0.1f, 200f);
             SceneLog.line("renderer: surface " + w + "x" + h);
         }
 

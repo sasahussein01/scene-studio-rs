@@ -84,7 +84,7 @@ public class DesignActivity extends Activity
         // Orbited to the far side of the room: from the near side the lamp
         // stands between the eye and the table and fills a third of the frame.
         scene.camYaw = 2.5f;
-        scene.camDist = 2.8f;
+        scene.camDist = 4.1f;
         scene.camPitch = 0.28f;
         scene.lookX = 0.35f;
         scene.lookY = 1.15f;
