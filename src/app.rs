@@ -4968,6 +4968,16 @@ pub fn run(app: AndroidApp) {
                         // its size.
                         let (ww, wh) = r.dims();
                         let (w, h) = (ww as f32, wh as f32);
+                        {
+                            use std::sync::atomic::{AtomicUsize, Ordering};
+                            static N: AtomicUsize = AtomicUsize::new(0);
+                            if N.fetch_add(1, Ordering::Relaxed) < 2 {
+                                crate::early::mark(&format!(
+                                    "ui build: dims {}x{}",
+                                    ww, wh
+                                ));
+                            }
+                        }
                         let mut verts = Vec::new();
                         let bar_h = (h * 0.075).max(72.0);
                         push_rect(

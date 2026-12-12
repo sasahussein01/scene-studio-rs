@@ -98,20 +98,74 @@ void main() {
 const UI_VS: &str = r#"#version 100
 attribute vec2 a_pos;
 attribute vec4 a_color;
+attribute vec2 a_local;
+attribute float a_shape;
+attribute vec2 a_uv;
 uniform vec2 u_res;
 varying vec4 v_color;
+varying vec2 v_local;
+varying float v_shape;
+varying vec2 v_uv;
 void main() {
     vec2 ndc = (a_pos / u_res) * 2.0 - 1.0;
     gl_Position = vec4(ndc.x, -ndc.y, 0.0, 1.0);
     v_color = a_color;
+    v_local = a_local;
+    v_shape = a_shape;
+    v_uv = a_uv;
 }
 "#;
 
+// The chrome, the same shapes and the same glyph page as the full renderer's
+// UI shader. A key drawn as a plain square with no glyph page is not a key: it
+// is a coloured rectangle where a word should be, so this port keeps the shape
+// maths and samples the page for the letters.
 const UI_FS: &str = r#"#version 100
 precision mediump float;
 varying vec4 v_color;
+varying vec2 v_local;
+varying float v_shape;
+varying vec2 v_uv;
+uniform sampler2D u_atlas;
+uniform float u_progress;
+float sd_box(vec2 p, vec2 b, float r) {
+    vec2 q = abs(p) - b + r;
+    return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
+}
 void main() {
-    gl_FragColor = v_color;
+    vec2 p = v_local;
+    float d;
+    if (v_shape < 0.0) {
+        gl_FragColor = vec4(v_color.rgb, v_color.a * texture2D(u_atlas, v_uv).r);
+        return;
+    }
+    int shape = int(v_shape + 0.5);
+    if (shape == 1) {
+        d = length(p) - 0.86;
+    } else if (shape == 2) {
+        d = min(sd_box(p, vec2(0.78, 0.24), 0.06), sd_box(p, vec2(0.24, 0.78), 0.06));
+    } else if (shape == 3) {
+        d = max(abs(p.x) * 0.866 + p.y * 0.5, -p.y - 0.10) - 0.62;
+    } else if (shape == 4) {
+        float ang = atan(p.x, p.y);
+        float a = ang < 0.0 ? ang + 6.2831853 : ang;
+        float ring = abs(length(p) - 0.74) - 0.11;
+        float on = a < u_progress * 6.2831853 ? 1.0 : 0.0;
+        d = mix(1.0, ring, on);
+    } else if (shape == 7) {
+        d = sd_box(p, vec2(1.0), 0.10);
+    } else if (shape == 6) {
+        d = sd_box(p, vec2(0.88), 0.06);
+    } else if (shape == 5) {
+        d = max(length(p) - 0.86, -(length(p) - 0.44));
+    } else {
+        d = sd_box(p, vec2(0.88), 0.34);
+    }
+    // A fixed soft edge: the full path uses fwidth, which GLSL ES 1.00 only
+    // has behind an extension. A texel-wide edge is enough at these sizes.
+    float aa = 0.02;
+    float alpha = 1.0 - smoothstep(-aa, aa, d);
+    gl_FragColor = vec4(v_color.rgb, v_color.a * alpha);
 }
 "#;
 
@@ -237,6 +291,8 @@ pub struct SimpleRenderer {
     imported: Vec<Option<(glow::Buffer, glow::Buffer, i32)>>,
     ground: (glow::Buffer, glow::Buffer, i32),
     ui_vbo: glow::Buffer,
+    /// The chrome's typeface page: one byte a texel of coverage.
+    ui_atlas: glow::Texture,
     pub width: i32,
     pub height: i32,
     /// Bottom-left corner of the rectangle the scene pass must occupy, in
@@ -245,6 +301,8 @@ pub struct SimpleRenderer {
     /// window's corner instead of the preview box.
     dst_origin: (i32, i32),
 }
+
+static UI_CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 impl SimpleRenderer {
     pub fn new(gl: Rc<glow::Context>, width: i32, height: i32) -> Option<SimpleRenderer> {
@@ -265,6 +323,30 @@ impl SimpleRenderer {
                 library.push(upload(&gl, &v, &idx)?);
             }
             let ui_vbo = gl.create_buffer().ok()?;
+            let ui_atlas = {
+                let t = gl.create_texture().ok()?;
+                gl.bind_texture(glow::TEXTURE_2D, Some(t));
+                gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_MIN_FILTER, glow::LINEAR as i32);
+                gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_MAG_FILTER, glow::LINEAR as i32);
+                gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_WRAP_S, glow::CLAMP_TO_EDGE as i32);
+                gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_WRAP_T, glow::CLAMP_TO_EDGE as i32);
+                gl.pixel_store_i32(glow::UNPACK_ALIGNMENT, 1);
+                // LUMINANCE, not R8: single channel is not a sized format
+                // GLES2 has to accept, and .r reads the same value.
+                gl.tex_image_2d(
+                    glow::TEXTURE_2D,
+                    0,
+                    glow::LUMINANCE as i32,
+                    crate::ui_font::WIDTH as i32,
+                    crate::ui_font::HEIGHT as i32,
+                    0,
+                    glow::LUMINANCE,
+                    glow::UNSIGNED_BYTE,
+                    glow::PixelUnpackData::Slice(Some(crate::ui_font::PAGE)),
+                );
+                gl.bind_texture(glow::TEXTURE_2D, None);
+                t
+            };
             let dst_origin = (0, 0);
             gl.bind_buffer(glow::ARRAY_BUFFER, Some(ui_vbo));
             gl.buffer_data_u8_slice(glow::ARRAY_BUFFER, &[0u8; 4], glow::DYNAMIC_DRAW);
@@ -282,6 +364,7 @@ impl SimpleRenderer {
                 imported: Vec::new(),
                 ground,
                 ui_vbo,
+                ui_atlas,
                 width: width.max(1),
                 height: height.max(1),
                 dst_origin,
@@ -478,8 +561,8 @@ impl SimpleRenderer {
     /// Same nine-float vertex layout as the main renderer, so the button and
     /// text building code is shared. The shape and local coordinates are
     /// ignored here: flat rectangles only.
-    pub fn draw_ui(&mut self, verts: &[f32], _progress: f32) {
-        if verts.len() < 9 {
+    pub fn draw_ui(&mut self, verts: &[f32], progress: f32) {
+        if verts.len() < 11 {
             let n = SIMPLE_UI_EMPTY.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             if n < 3 {
                 crate::early::mark(&format!(
@@ -490,16 +573,38 @@ impl SimpleRenderer {
             return;
         }
         let gl = &self.gl;
+        {
+            let n = UI_CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            if n < 3 {
+                crate::early::mark(&format!(
+                    "ui draw {}: window {}x{}, {} floats, {} triangles, first {:?}",
+                    n,
+                    self.width,
+                    self.height,
+                    verts.len(),
+                    verts.len() / 33,
+                    &verts[0..11.min(verts.len())]
+                ));
+            }
+        }
         unsafe {
             gl.bind_framebuffer(glow::FRAMEBUFFER, None);
+            gl.viewport(0, 0, self.width, self.height);
             gl.disable(glow::DEPTH_TEST);
             gl.enable(glow::BLEND);
             gl.blend_func(glow::SRC_ALPHA, glow::ONE_MINUS_SRC_ALPHA);
             gl.use_program(Some(self.ui_prog));
+            gl.active_texture(glow::TEXTURE0);
+            gl.bind_texture(glow::TEXTURE_2D, Some(self.ui_atlas));
+            gl.uniform_1_i32(gl.get_uniform_location(self.ui_prog, "u_atlas").as_ref(), 0);
             gl.uniform_2_f32(
                 gl.get_uniform_location(self.ui_prog, "u_res").as_ref(),
                 self.width as f32,
                 self.height as f32,
+            );
+            gl.uniform_1_f32(
+                gl.get_uniform_location(self.ui_prog, "u_progress").as_ref(),
+                progress,
             );
             gl.bind_buffer(glow::ARRAY_BUFFER, Some(self.ui_vbo));
             gl.buffer_data_u8_slice(
@@ -507,15 +612,29 @@ impl SimpleRenderer {
                 bytemuck::cast_slice(verts),
                 glow::DYNAMIC_DRAW,
             );
-            let stride = 9 * 4;
-            gl.enable_vertex_attrib_array(0);
-            gl.vertex_attrib_pointer_f32(0, 2, glow::FLOAT, false, stride, 0);
-            gl.enable_vertex_attrib_array(1);
-            gl.vertex_attrib_pointer_f32(1, 4, glow::FLOAT, false, stride, 2 * 4);
-            gl.disable_vertex_attrib_array(2);
-            gl.disable_vertex_attrib_array(3);
+            // Eleven floats a vertex: position, colour, the shape's own local
+            // coordinates, which shape, and where it sits on the page. Reading
+            // this as nine, as it used to, took the positions from the middle
+            // of the previous vertex and drew the whole chrome as noise.
+            let stride = 11 * 4;
+            let attrib = |name: &str| {
+                gl.get_attrib_location(self.ui_prog, name).unwrap_or_else(|| {
+                    crate::early::mark(&format!("ui shader has no attribute {}", name));
+                    0
+                })
+            };
+            gl.enable_vertex_attrib_array(attrib("a_pos"));
+            gl.vertex_attrib_pointer_f32(attrib("a_pos"), 2, glow::FLOAT, false, stride, 0);
+            gl.enable_vertex_attrib_array(attrib("a_color"));
+            gl.vertex_attrib_pointer_f32(attrib("a_color"), 4, glow::FLOAT, false, stride, 2 * 4);
+            gl.enable_vertex_attrib_array(attrib("a_local"));
+            gl.vertex_attrib_pointer_f32(attrib("a_local"), 2, glow::FLOAT, false, stride, 6 * 4);
+            gl.enable_vertex_attrib_array(attrib("a_shape"));
+            gl.vertex_attrib_pointer_f32(attrib("a_shape"), 1, glow::FLOAT, false, stride, 8 * 4);
+            gl.enable_vertex_attrib_array(attrib("a_uv"));
+            gl.vertex_attrib_pointer_f32(attrib("a_uv"), 2, glow::FLOAT, false, stride, 9 * 4);
             crate::gfx::note_draw();
-            gl.draw_arrays(glow::TRIANGLES, 0, (verts.len() / 9) as i32);
+            gl.draw_arrays(glow::TRIANGLES, 0, (verts.len() / 11) as i32);
             gl.disable(glow::BLEND);
             gl.enable(glow::DEPTH_TEST);
         }
