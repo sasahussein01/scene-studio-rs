@@ -89,8 +89,9 @@ public class DesignActivity extends Activity implements Runnable {
             android.graphics.Bitmap bmp = android.graphics.Bitmap.createBitmap(
                     w, h, android.graphics.Bitmap.Config.ARGB_8888);
             StringBuilder bands = new StringBuilder();
-            for (int i = 0; i < root.getChildCount(); i++) {
-                View child = root.getChildAt(i);
+            ViewGroup stack = (ViewGroup) root;
+            for (int i = 0; i < stack.getChildCount(); i++) {
+                View child = stack.getChildAt(i);
                 bands.append(" ").append(i).append(":").append(child.getTop())
                         .append("..").append(child.getBottom());
             }
