@@ -2902,6 +2902,7 @@ pub fn run(app: AndroidApp) {
     let mut surface_format_set = false;
     // The raw triangle: the smallest test of the window itself, built once.
     let mut raw: Option<crate::rawprobe::RawTriangle> = None;
+    let mut raw_tried = false;
     let mut camera = Camera::new();
     // A file, a folder or a saved scene can only be trusted so far: if reading
     // the startup state panics, the app opens on an empty scene instead of
@@ -5859,15 +5860,15 @@ pub fn run(app: AndroidApp) {
                 // one shader, no uniforms. Bright green means raw GL output
                 // reaches this window; anything else means the window is the
                 // suspect and the drawing is not.
-                if raw.is_none() {
+                if !raw_tried {
+                    raw_tried = true;
                     if let Some(g) = &gl {
-                        let r = crate::rawprobe::RawTriangle::new(g);
-                        crate::early::mark(if r.built() {
+                        raw = crate::rawprobe::RawTriangle::new(g);
+                        crate::early::mark(if raw.is_some() {
                             "raw triangle: program built"
                         } else {
                             "raw triangle: program FAILED to build"
                         });
-                        raw = Some(r);
                     }
                 }
                 if let (Some(r), Some(g)) = (raw.as_ref(), gl.as_ref()) {
