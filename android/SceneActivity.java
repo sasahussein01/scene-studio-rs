@@ -244,9 +244,19 @@ public class SceneActivity extends NativeActivity implements Runnable,
         // activity window path never has.
         try {
             FrameLayout root = new FrameLayout(this);
+            // Two surfaces, not one. Canvas and EGL cannot both be producers on
+            // the same Surface: on the emulator the EGL surface was refused with
+            // EGL_BAD_ALLOC on every attempt once the red Canvas frame had been
+            // posted into it. So the red frame goes on its own view, behind, and
+            // the GL surface gets a Surface nothing else has touched.
             SurfaceView view = new SurfaceView(this);
             view.getHolder().addCallback(new EditorSurface(this));
             root.addView(view, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT));
+            SurfaceView red = new SurfaceView(this);
+            red.getHolder().addCallback(new RedSurface(this, red));
+            root.addView(red, new FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.MATCH_PARENT));
             // The read-out is a real view on top of the surface this time, and

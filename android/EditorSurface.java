@@ -40,13 +40,11 @@ public class EditorSurface implements SurfaceHolder.Callback {
         }
         owner.noteSurfaceFormat(holder.getSurfaceFrame().width(),
                 holder.getSurfaceFrame().height(), holder.getSurface().toString());
-        paintRed(holder);
         SceneActivity.nativeSurface(holder.getSurface());
     }
 
     @Override
     public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) {
-        paintRed(holder);
         SceneActivity.nativeSurface(holder.getSurface());
     }
 
