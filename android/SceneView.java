@@ -67,7 +67,7 @@ public class SceneView extends GLSurfaceView {
         boolean grab;
         private int surfW, surfH;
         private int prog;
-        private int aPos, aNrm, uMvp, uModel, uColor, uSun, uEye;
+        private int aPos, aNrm, uMvp, uModel, uColor, uSun, uEye, uBg, uFade;
         private final Map<Integer, Mesh> meshes = new HashMap<Integer, Mesh>();
         private Mesh grid;
         private final float[] proj = new float[16];
@@ -104,6 +104,8 @@ public class SceneView extends GLSurfaceView {
             + "uniform vec3 u_color;\n"
             + "uniform vec3 u_sun;\n"
             + "uniform vec3 u_eye;\n"
+            + "uniform vec3 u_bg;\n"
+            + "uniform float u_fade;\n"
             + "void main() {\n"
             + "  vec3 n = normalize(v_nrm);\n"
             + "  float d = max(dot(n, u_sun), 0.0);\n"
@@ -111,7 +113,11 @@ public class SceneView extends GLSurfaceView {
             + "  vec3 v = normalize(u_eye - v_pos);\n"
             + "  vec3 h = normalize(u_sun + v);\n"
             + "  float s = pow(max(dot(n, h), 0.0), 40.0) * 0.18;\n"
-            + "  gl_FragColor = vec4(lit + s, 1.0);\n"
+            // A thin line stops being a line once it is under a pixel, so the
+            // floor fades into the background before it gets that far away.
+            + "  float dist = length(u_eye - v_pos);\n"
+            + "  float fade = u_fade * clamp((dist - 2.5) / 5.0, 0.0, 1.0);\n"
+            + "  gl_FragColor = vec4(mix(lit + s, u_bg, fade), 1.0);\n"
             + "}\n";
 
         @Override
@@ -130,6 +136,8 @@ public class SceneView extends GLSurfaceView {
             uColor = GLES20.glGetUniformLocation(prog, "u_color");
             uSun = GLES20.glGetUniformLocation(prog, "u_sun");
             uEye = GLES20.glGetUniformLocation(prog, "u_eye");
+            uBg = GLES20.glGetUniformLocation(prog, "u_bg");
+            uFade = GLES20.glGetUniformLocation(prog, "u_fade");
             meshes.clear();
             grid = new Mesh(gridVerts());
             SceneLog.line("renderer: program " + prog + " attributes " + aPos + "," + aNrm);
@@ -172,6 +180,7 @@ public class SceneView extends GLSurfaceView {
 
             GLES20.glUniform3f(uSun, 0.45f, 0.78f, 0.42f);
             GLES20.glUniform3f(uEye, cx, cy, cz);
+            GLES20.glUniform3f(uBg, 0.949f, 0.922f, 0.875f);
 
             // The floor: one quad with a grid drawn into its colour.
             Matrix.setIdentityM(model, 0);
@@ -179,7 +188,9 @@ public class SceneView extends GLSurfaceView {
             GLES20.glUniformMatrix4fv(uMvp, 1, false, mvp, 0);
             GLES20.glUniformMatrix4fv(uModel, 1, false, model, 0);
             GLES20.glUniform3f(uColor, 0.84f, 0.81f, 0.76f);
+            GLES20.glUniform1f(uFade, 1f);
             grid.draw(aPos, aNrm);
+            GLES20.glUniform1f(uFade, 0f);
 
             for (int i = 0; i < scene.objects.size(); i++) {
                 Scene.Obj o = scene.objects.get(i);

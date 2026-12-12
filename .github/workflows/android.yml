@@ -329,12 +329,13 @@ jobs:
             adb exec-out screencap -p > editor.png || true
             # A key that draws and does nothing is not a key: the rail's second
             # tool adds an object, and the frame after it should show one more.
-            adb shell input tap 29 127
+            adb shell input tap 25 98
             sleep 4
             adb exec-out screencap -p > editor-added.png || true
-            # The overflow, which should do nothing to the scene.
-            adb shell input tap 589 47
-            sleep 3
+            # The chevron on the properties card, which folds it to a strip
+            # and gives the width to the viewport.
+            adb shell input tap 590 69
+            sleep 4
             adb exec-out screencap -p > editor-menu.png || true
             python3 tools/emulator_check.py pixel editor.png || true
             # The whole log this time, not just our tag: a crash in the Java
@@ -349,6 +350,7 @@ jobs:
             sleep 3
             adb pull /data/data/com.mostafa.scenestudiorust/files/frame-main.png frame-main.png || true
             adb pull /data/data/com.mostafa.scenestudiorust/files/frame-after.png frame-after.png || true
+            adb pull /data/data/com.mostafa.scenestudiorust/files/frame-folded.png frame-folded.png || true
             adb shell cat /data/data/com.mostafa.scenestudiorust/files/early.txt > early.txt || true
             adb shell cat /data/data/com.mostafa.scenestudiorust/files/lifecycle.txt > lifecycle.txt || true
             adb shell dumpsys SurfaceFlinger --list > surfaces.txt || true
@@ -385,6 +387,7 @@ jobs:
             wm-size.txt
             frame-main.png
             frame-after.png
+            frame-folded.png
             boot.png
             sized.png
             display.txt

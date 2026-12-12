@@ -53,6 +53,7 @@ public class DesignActivity extends Activity
     private static final String TAG_UNDO = "undo";
     private static final String TAG_REDO = "redo";
     private static final String TAG_OVERFLOW = "overflow";
+    private static final String TAG_COLLAPSE = "collapse";
 
     private Scene scene;
     private SceneView view;
@@ -61,6 +62,10 @@ public class DesignActivity extends Activity
     private TextView sizeLabel;
     private ImageButton addKey;
     private ImageButton overflowKey;
+    private LinearLayout propsCard;
+    private LinearLayout propsBody;
+    private TextView collapseKey;
+    private boolean propsFolded;
 
     private String shotName = "main";
     private boolean wantShot = true;
@@ -76,8 +81,8 @@ public class DesignActivity extends Activity
         scene.addDefaultRoom();
         // A short, wide viewport: the camera looks down on the room from
         // close, or the room is a speck in a letterbox.
-        scene.camDist = 2.7f;
-        scene.camPitch = 0.22f;
+        scene.camDist = 2.6f;
+        scene.camPitch = 0.28f;
         scene.lookX = 0.35f;
         scene.lookY = 1.15f;
         scene.lookZ = -0.1f;
@@ -92,19 +97,21 @@ public class DesignActivity extends Activity
 
         FrameLayout page = new FrameLayout(this);
         page.setBackgroundColor(PAGE);
-        page.setPadding(left + dp(12), top + dp(10), right + dp(12), bottom + dp(10));
+        // Only the bars get space of their own: every point spent on page
+        // margin is a point the viewport does not have.
+        page.setPadding(left + dp(10), top, right + dp(10), bottom);
 
         LinearLayout column = new LinearLayout(this);
         column.setOrientation(LinearLayout.VERTICAL);
         column.addView(documentBar(), new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(40)));
-        column.addView(gap(8), new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(8)));
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(42)));
+        column.addView(gap(4), new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(4)));
         column.addView(middle(), weightHeight(1f));
-        column.addView(gap(8), new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(8)));
+        column.addView(gap(4), new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(4)));
         column.addView(timeline(), new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(56)));
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(34)));
         page.addView(column, match());
 
         root = page;
@@ -203,9 +210,31 @@ public class DesignActivity extends Activity
         card.setOrientation(LinearLayout.VERTICAL);
         card.setBackground(card(dp(18)));
         card.setElevation(dp(6));
-        card.setPadding(dp(14), dp(12), dp(14), dp(12));
+        card.setPadding(dp(14), dp(10), dp(14), dp(12));
+        propsCard = card;
 
-        card.addView(sectionLabel("LIGHT"));
+        LinearLayout head = new LinearLayout(this);
+        head.setOrientation(LinearLayout.HORIZONTAL);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        head.addView(sectionLabel("PROPERTIES"), weight(1f));
+        collapseKey = new TextView(this);
+        collapseKey.setText("\u00BB");
+        collapseKey.setTextColor(INK);
+        collapseKey.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+        collapseKey.setGravity(Gravity.CENTER);
+        collapseKey.setBackground(circle(WELL));
+        collapseKey.setTag(TAG_COLLAPSE);
+        collapseKey.setOnClickListener(this);
+        head.addView(collapseKey, new LinearLayout.LayoutParams(dp(24), dp(24)));
+        card.addView(head, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+        propsBody = body;
+        card.addView(body, topMargin(dp(8)));
+
+        body.addView(sectionLabel("LIGHT"));
         SeekBar sun = new SeekBar(this);
         sun.setMax(100);
         sun.setProgress(62);
@@ -214,7 +243,7 @@ public class DesignActivity extends Activity
         LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(24));
         sp.topMargin = dp(2);
-        card.addView(sun, sp);
+        body.addView(sun, sp);
 
         LinearLayout gridRow = new LinearLayout(this);
         gridRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -228,9 +257,9 @@ public class DesignActivity extends Activity
         LinearLayout.LayoutParams gp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         gp.topMargin = dp(8);
-        card.addView(gridRow, gp);
+        body.addView(gridRow, gp);
 
-        card.addView(sectionLabel("OBJECT COLOUR"), topMargin(dp(10)));
+        body.addView(sectionLabel("OBJECT COLOUR"), topMargin(dp(10)));
         LinearLayout swatches = new LinearLayout(this);
         swatches.setOrientation(LinearLayout.HORIZONTAL);
         int[] colours = {0xFF6B5340, 0xFF9E4C48, 0xFF4C6B94, 0xFF6B845C, 0xFFB39452};
@@ -241,7 +270,7 @@ public class DesignActivity extends Activity
             slp.topMargin = dp(6);
             swatches.addView(swatch, slp);
         }
-        card.addView(swatches);
+        body.addView(swatches);
 
         return card;
     }
@@ -252,7 +281,7 @@ public class DesignActivity extends Activity
         card.setGravity(Gravity.CENTER_VERTICAL);
         card.setBackground(card(dp(18)));
         card.setElevation(dp(6));
-        card.setPadding(dp(12), dp(10), dp(12), dp(10));
+        card.setPadding(dp(12), dp(5), dp(12), dp(5));
 
         HorizontalScrollView scroll = new HorizontalScrollView(this);
         scroll.setHorizontalScrollBarEnabled(false);
@@ -261,8 +290,8 @@ public class DesignActivity extends Activity
         track.setGravity(Gravity.CENTER_VERTICAL);
         for (int i = 0; i < 16; i++) {
             View marker = shotMarker(i == 2);
-            LinearLayout.LayoutParams mp = new LinearLayout.LayoutParams(dp(26), dp(26));
-            mp.rightMargin = dp(8);
+            LinearLayout.LayoutParams mp = new LinearLayout.LayoutParams(dp(24), dp(24));
+            mp.rightMargin = dp(7);
             track.addView(marker, mp);
         }
         View playhead = new View(this);
@@ -270,7 +299,7 @@ public class DesignActivity extends Activity
         bar.setColor(ACCENT);
         bar.setCornerRadius(dp(1));
         playhead.setBackground(bar);
-        LinearLayout.LayoutParams php = new LinearLayout.LayoutParams(dp(2), dp(30));
+        LinearLayout.LayoutParams php = new LinearLayout.LayoutParams(dp(2), dp(26));
         php.leftMargin = dp(2);
         track.addView(playhead, php);
         scroll.addView(track);
@@ -339,6 +368,19 @@ public class DesignActivity extends Activity
         Object tag = v.getTag();
         String what = tag == null ? "" : tag.toString();
         SceneLog.line("studio: key " + what);
+        if (TAG_COLLAPSE.equals(what)) {
+            propsFolded = !propsFolded;
+            ViewGroup.LayoutParams lp = propsCard.getLayoutParams();
+            lp.width = dp(propsFolded ? 46 : 190);
+            propsCard.setLayoutParams(lp);
+            propsBody.setVisibility(propsFolded ? View.GONE : View.VISIBLE);
+            collapseKey.setText(propsFolded ? "\u00AB" : "\u00BB");
+            SceneLog.line("studio: properties " + (propsFolded ? "folded" : "open"));
+            shotName = propsFolded ? "folded" : "main";
+            wantShot = true;
+            view.requestRender();
+            return;
+        }
         if (TAG_ADD.equals(what)) {
             scene.apply(Scene.ACTION_ADD);
         } else if (TAG_COLOR.equals(what)) {
