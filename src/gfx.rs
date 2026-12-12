@@ -7,6 +7,23 @@ use std::rc::Rc;
 
 use crate::shapes;
 
+/// How many draw calls the frame has issued. The record has to be able to say
+/// whether the scene pass drew anything at all, so a black screen is not
+/// mistaken for a drawing fault. Reset at the top of every frame.
+static DRAWS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+pub fn draws_reset() {
+    DRAWS.store(0, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn draws_taken() -> u32 {
+    DRAWS.swap(0, std::sync::atomic::Ordering::Relaxed)
+}
+
+fn drew() {
+    DRAWS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+}
+
 // The primitive and its animation live in the format crate, so the renderer
 // draws exactly the type the file holds and there is no conversion to get
 // wrong.
@@ -1243,6 +1260,7 @@ impl Renderer {
                     false,
                     &Mat4::IDENTITY.to_cols_array(),
                 );
+                drew();
                 gl.draw_elements(glow::TRIANGLES, self.ground.count, glow::UNSIGNED_SHORT, 0);
                 for _prim in cubes {
                     let (pos, _color, packed, yaw, scale) = (&_prim.pos, &_prim.color, &_prim.packed, &_prim.yaw, &_prim.scale);
@@ -1255,6 +1273,7 @@ impl Renderer {
                         false,
                         &model.to_cols_array(),
                     );
+                    drew();
                     gl.draw_elements(glow::TRIANGLES, m.count, glow::UNSIGNED_SHORT, 0);
                     }
                 }
@@ -1410,6 +1429,7 @@ impl Renderer {
                     power,
                 );
             }
+            drew();
             gl.draw_elements(glow::TRIANGLES, self.ground.count, glow::UNSIGNED_SHORT, 0);
 
             gl.uniform_1_f32(
@@ -1560,6 +1580,7 @@ impl Renderer {
                     gl.get_uniform_location(self.scene_prog, "u_alpha_cutoff").as_ref(),
                     alpha_cutoff,
                 );
+                drew();
                 gl.draw_elements(glow::TRIANGLES, m.count, glow::UNSIGNED_SHORT, 0);
                 if blended {
                     gl.depth_mask(true);
@@ -1596,6 +1617,7 @@ impl Renderer {
                         gl.get_uniform_location(self.scene_prog, "u_metal").as_ref(),
                         0.5,
                     );
+                    drew();
                     gl.draw_elements(glow::TRIANGLES, m.count, glow::UNSIGNED_SHORT, 0);
                     }
                 }
@@ -1654,6 +1676,7 @@ impl Renderer {
                                 0.95,
                                 1.20,
                             );
+                            drew();
                             gl.draw_elements(glow::TRIANGLES, m.count, glow::UNSIGNED_SHORT, 0);
                         }
                         // A thin line from where it stands to where it ends
@@ -1710,6 +1733,7 @@ impl Renderer {
                                     0.80,
                                     1.05,
                                 );
+                                drew();
                                 gl.draw_elements(
                                     glow::TRIANGLES,
                                     m.count,
@@ -1815,6 +1839,7 @@ impl Renderer {
                 vignette,
             );
             gl.bind_vertex_array(Some(self.empty_vao));
+            drew();
             gl.draw_arrays(glow::TRIANGLES, 0, 3);
             gl.bind_vertex_array(None);
             gl.enable(glow::DEPTH_TEST);
@@ -1847,6 +1872,7 @@ impl Renderer {
             gl.bind_vertex_array(Some(self.ui_vao));
             gl.bind_buffer(glow::ARRAY_BUFFER, Some(self.ui_vbo));
             gl.buffer_data_u8_slice(glow::ARRAY_BUFFER, bytemuck::cast_slice(verts), glow::DYNAMIC_DRAW);
+            drew();
             gl.draw_arrays(glow::TRIANGLES, 0, (verts.len() / 11) as i32);
             gl.bind_vertex_array(None);
             gl.disable(glow::BLEND);

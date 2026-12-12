@@ -65,6 +65,11 @@ const PAINT_HOLD: Duration = Duration::from_millis(700);
 /// Drawn in the top bar, so a screenshot names the build.
 /// The one background the app clears to, on every frame, on every buffer.
 const APP_BG: [f32; 4] = [0.055, 0.065, 0.085, 1.0];
+
+/// Whether the red probe takes the window over once the scene is reached.
+/// Off in a build that has the scene in it: the probe answers red or black,
+/// and a build that draws the scene answers the more useful question.
+const PROBE_RED: bool = false;
 /// Read from Cargo.toml, so the screen and the build cannot disagree.
 const VERSION_TEXT: &str = env!("CARGO_PKG_VERSION");
 /// Diagnostic build: no scene pass, no models, no camera, no scene shaders.
@@ -4430,10 +4435,12 @@ pub fn run(app: AndroidApp) {
                 // to a plain red clear for the rest of the session: red means
                 // drawing and presentation work, black means the fault is in
                 // how pixels reach the window.
-                if crate::stage::get() >= crate::stage::SCENE {
+                if PROBE_RED && crate::stage::get() >= crate::stage::SCENE {
                     crate::early::mark("PROBE taking over: drawing red only from here");
                     red_probe(e, window_surface, gl.as_ref());
                 }
+                // Count this frame's draw calls from zero.
+                crate::gfx::draws_reset();
                 // Set when the last failure frame is deliberately left on
                 // screen instead of being redrawn and swapped again.
                 let mut held_frame = false;
@@ -5817,6 +5824,21 @@ pub fn run(app: AndroidApp) {
                         Ok(()) => {
                             frame_no = frame_no.wrapping_add(1);
                             heartbeat(frame_no);
+                            if frame_no <= 3 {
+                                // A black screen has to be diagnosable from the
+                                // record alone: how big the viewport was, how
+                                // many draw calls the frame issued, and what GL
+                                // said about them.
+                                let (vw, vh) = e.surface_size(window_surface);
+                                crate::early::mark(&format!(
+                                    "frame {}: viewport {}x{}, draw calls {}, gl error after draws {:#06x}, swap ok",
+                                    frame_no,
+                                    vw,
+                                    vh,
+                                    crate::gfx::draws_taken(),
+                                    last_gl_error
+                                ));
+                            }
                         }
                         Err(code) => {
                             // The surface is dead: take it down and let the
