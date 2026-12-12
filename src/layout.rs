@@ -112,9 +112,16 @@ pub fn report() {
                         && outer.x + outer.w >= inner.x + inner.w - 0.5
                         && outer.y + outer.h >= inner.y + inner.h - 0.5
                 };
-                let is_container = |r: &Rect| {
-                    r.name.starts_with("key:") || r.name == "strip"
-                };
+                let is_key = |r: &Rect| r.name.starts_with("key:");
+                // A frame and a strip hold words by design: a hint card over
+                // the frame is not a fault, and neither is a caption in its
+                // key. A *key* over the frame is a fault, so the frame stays a
+                // container for text and a peer for keys.
+                let is_container = |r: &Rect| is_key(r) || r.name == "strip" || r.name == "frame";
+                let holds_text = |a: &Rect, b: &Rect| is_container(a) && !is_key(b);
+                if holds_text(a, b) || holds_text(b, a) {
+                    continue;
+                }
                 if (is_container(a) && contains(a, b)) || (is_container(b) && contains(b, a)) {
                     continue;
                 }

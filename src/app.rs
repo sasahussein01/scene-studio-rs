@@ -3175,6 +3175,12 @@ pub fn run(app: AndroidApp) {
     let mut egl_swap_error: i32 = 0;
     // A GL error raised by the scene pass itself, drawn in place of the scene.
     let mut scene_error: u32 = 0;
+    // The full renderer can build and still fail at the first draw. When it
+    // does, the simple one takes over instead of leaving a failure screen: a
+    // picture at lower fidelity beats no editor at all, and the phone has been
+    // living on that path for a day anyway.
+    let mut want_fallback = false;
+    let mut fell_back_scene = false;
     // The read-out is pushed to the Android view about four times a second.
     let mut next_readout = Instant::now();
     let mut device_line = String::new();
@@ -4963,6 +4969,26 @@ pub fn run(app: AndroidApp) {
                             crate::early::mark(&gl_state_line(g));
                         }
                     }
+                    if want_fallback {
+                        want_fallback = false;
+                        if let Some(gl) = &gl {
+                            let retry = std::panic::catch_unwind(
+                                std::panic::AssertUnwindSafe(|| {
+                                    let (fw, fh) = e.surface_size(window_surface);
+                                    build_backend(std::rc::Rc::clone(gl), fw, fh, false)
+                                }),
+                            );
+                            if let Ok((Some(simple), _)) = retry {
+                                renderer = Some(simple);
+                                models_uploaded = false;
+                                scene_error = 0;
+                                path_note = "SIMPLE";
+                                trace::line(
+                                    "the full renderer failed at the first draw: the simple one takes over",
+                                );
+                            }
+                        }
+                    }
                     match &mut renderer {
                     Some(r) => {
                         let (dw, dh) = r.dims();
@@ -5080,9 +5106,17 @@ pub fn run(app: AndroidApp) {
                         if let Some(g) = &gl {
                             let err = unsafe { g.get_error() };
                             if err != 0 {
-                                scene_error = err;
                                 last_gl_error = err;
                                 trace::line(&format!("scene pass raised GL error {:#x}", err));
+                                if matches!(r, Backend::Full(_)) && !fell_back_scene {
+                                    fell_back_scene = true;
+                                    want_fallback = true;
+                                    trace::line(
+                                        "asking for the simple renderer: the full one cannot draw",
+                                    );
+                                } else {
+                                    scene_error = err;
+                                }
                             }
                         }
                         if still_wanted {
