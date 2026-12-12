@@ -4410,6 +4410,15 @@ pub fn run(app: AndroidApp) {
             std::thread::sleep(Duration::from_millis(16));
         } else if let Some(e) = &egl {
             if e.make_current(window_surface) {
+                // One bit, one question. Once the scene has reached the screen
+                // (stage 7), the scene is thrown away and the window is handed
+                // to a plain red clear for the rest of the session: red means
+                // drawing and presentation work, black means the fault is in
+                // how pixels reach the window.
+                if crate::stage::get() >= crate::stage::SCENE {
+                    crate::early::mark("PROBE taking over: drawing red only from here");
+                    red_probe(e, window_surface, gl.as_ref());
+                }
                 // Set when the last failure frame is deliberately left on
                 // screen instead of being redrawn and swapped again.
                 let mut held_frame = false;
@@ -5790,7 +5799,10 @@ pub fn run(app: AndroidApp) {
                 }
                 if !held_frame {
                     match e.swap(window_surface) {
-                        Ok(()) => frame_no = frame_no.wrapping_add(1),
+                        Ok(()) => {
+                            frame_no = frame_no.wrapping_add(1);
+                            heartbeat(frame_no);
+                        }
                         Err(code) => {
                             // The surface is dead: take it down and let the
                             // loop attach a fresh one rather than drawing
@@ -5845,5 +5857,62 @@ pub fn run(app: AndroidApp) {
     trace::line("activity destroyed, leaving the loop");
     if let Some(e) = &egl {
         e.teardown();
+    }
+}
+
+/// A line for the first three frames and every sixtieth after that: whether the
+/// loop is turning at all, and how far it has got.
+fn heartbeat(n: u64) {
+    if n <= 3 || n % 60 == 0 {
+        crate::early::mark(&format!("frame {} presented", n));
+    }
+}
+
+/// One bit, one question: does a plain clear of the window reach the screen?
+///
+/// Everything the scene does is skipped here: no scene shaders, no camera, no
+/// depth, no post pass. Set the viewport, clear to red, present, and write what
+/// the driver said about each of those calls. Red on the phone means drawing
+/// and presentation work and the fault is in the scene or the camera; black
+/// means the fault is in how pixels get to the window. It never returns, so
+/// this build asks that question and nothing else.
+fn red_probe(e: &Egl, surface: EGLSurface, gl: Option<&std::rc::Rc<glow::Context>>) -> ! {
+    let current = e.make_current(surface);
+    let gl: std::rc::Rc<glow::Context> = match gl {
+        Some(g) => std::rc::Rc::clone(g),
+        None => std::rc::Rc::new(egl::load_gl()),
+    };
+    let (sw, sh) = e.surface_size(surface);
+    crate::early::mark(&format!(
+        "PROBE start: make_current={} surface={}x{}",
+        current, sw, sh
+    ));
+    let mut frame: u64 = 0;
+    loop {
+        frame = frame.wrapping_add(1);
+        let (w, h) = e.surface_size(surface);
+        let (e_view, e_colour, e_clear) = unsafe {
+            gl.viewport(0, 0, w, h);
+            let e_view = gl.get_error();
+            gl.clear_color(1.0, 0.0, 0.0, 1.0);
+            let e_colour = gl.get_error();
+            gl.clear(glow::COLOR_BUFFER_BIT);
+            let e_clear = gl.get_error();
+            (e_view, e_colour, e_clear)
+        };
+        let swap = e.swap(surface);
+        let swap_error = egl::last_error();
+        if frame <= 3 {
+            crate::early::mark(&format!(
+                "PROBE frame {}: viewport set {}x{}, gl error after viewport {:#06x}, after clear_color {:#06x}, after clear {:#06x}, swap {:?}, egl error {:#06x}",
+                frame, w, h, e_view, e_colour, e_clear, swap, swap_error
+            ));
+        } else if frame % 60 == 0 {
+            crate::early::mark(&format!(
+                "PROBE frame {}: swap {:?}, egl error {:#06x}",
+                frame, swap, swap_error
+            ));
+        }
+        std::thread::sleep(Duration::from_millis(16));
     }
 }
