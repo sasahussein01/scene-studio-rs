@@ -2555,7 +2555,7 @@ impl Backend {
     fn set_origin(&mut self, x: i32, y: i32, sw: i32, sh: i32) {
         match self {
             Backend::Full(r) => r.set_origin(x, y, sw, sh),
-            Backend::Simple(_) => {}
+            Backend::Simple(r) => r.set_origin(x, y, sw, sh),
         }
     }
 
@@ -4962,7 +4962,16 @@ pub fn run(app: AndroidApp) {
                                 }
                             }
                         }
-                        let (w, h) = (dw as f32, dh as f32);
+                        // The keys are laid out on the whole window. dw/dh
+                        // here are the preview box (shadowed above), and using
+                        // them put every key inside the box at a fraction of
+                        // its size.
+                        // The keys are laid out on the whole window. dw/dh
+                        // are the preview box here (shadowed above), and using
+                        // them put every key inside the box at a fraction of
+                        // its size.
+                        let (ww, wh) = r.dims();
+                        let (w, h) = (ww as f32, wh as f32);
                         let mut verts = Vec::new();
                         let bar_h = (h * 0.075).max(72.0);
                         push_rect(

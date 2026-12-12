@@ -239,6 +239,11 @@ pub struct SimpleRenderer {
     ui_vbo: glow::Buffer,
     pub width: i32,
     pub height: i32,
+    /// Bottom-left corner of the rectangle the scene pass must occupy, in
+    /// GL window coordinates. The simple path draws straight into the window,
+    /// so this is its viewport origin; ignoring it put the scene in the
+    /// window's corner instead of the preview box.
+    dst_origin: (i32, i32),
 }
 
 impl SimpleRenderer {
@@ -260,6 +265,7 @@ impl SimpleRenderer {
                 library.push(upload(&gl, &v, &idx)?);
             }
             let ui_vbo = gl.create_buffer().ok()?;
+            let dst_origin = (0, 0);
             gl.bind_buffer(glow::ARRAY_BUFFER, Some(ui_vbo));
             gl.buffer_data_u8_slice(glow::ARRAY_BUFFER, &[0u8; 4], glow::DYNAMIC_DRAW);
             gl.enable(glow::DEPTH_TEST);
@@ -278,6 +284,7 @@ impl SimpleRenderer {
                 ui_vbo,
                 width: width.max(1),
                 height: height.max(1),
+                dst_origin,
             })
         }
     }
@@ -314,6 +321,12 @@ impl SimpleRenderer {
         } else {
             self.meshes.get(shape as usize)
         }
+    }
+
+    /// Where the scene pass must draw: the preview box in window coordinates,
+    /// already converted to GL's bottom-left origin by the caller.
+    pub fn set_origin(&mut self, x: i32, y: i32, _sw: i32, _sh: i32) {
+        self.dst_origin = (x, y);
     }
 
     pub fn resize(&mut self, width: i32, height: i32) {
@@ -399,7 +412,10 @@ impl SimpleRenderer {
             // this every draw here lands in a framebuffer nobody composites and
             // the screen keeps showing only the clear.
             gl.bind_framebuffer(glow::FRAMEBUFFER, None);
-            gl.viewport(0, 0, vw, vh);
+            // The preview box, not the window corner. glViewport takes a
+            // bottom-left origin; the caller already converted it.
+            let (ox, oy) = self.dst_origin;
+            gl.viewport(ox, oy, vw, vh);
             gl.clear_color(0.055, 0.065, 0.085, 1.0);
             gl.clear(glow::COLOR_BUFFER_BIT | glow::DEPTH_BUFFER_BIT);
             gl.enable(glow::DEPTH_TEST);
