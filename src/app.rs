@@ -5448,7 +5448,18 @@ pub fn run(app: AndroidApp) {
                             if b.bg >= 0.0 {
                                 push_quad(&mut verts, b, b.bg, tint, 0.0);
                             }
-                            if b.icon[3] <= 0.0 && b.label.is_empty() {
+                            // A chip in portrait carries its value and no
+                            // name, so it must not be skipped for having no
+                            // name: the value is the thing it has to say.
+                            let carries_value = matches!(
+                                b.action,
+                                Action::Aspect
+                                    | Action::Length
+                                    | Action::Quality
+                                    | Action::Backdrop
+                                    | Action::Floor
+                            );
+                            if b.icon[3] <= 0.0 && b.label.is_empty() && !carries_value {
                                 continue;
                             }
                             let mut icon = b.icon;
