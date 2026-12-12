@@ -102,6 +102,12 @@ public class HomeActivity extends Activity implements View.OnClickListener {
     }
 
     @Override
+    protected void onStop() {
+        life("HOME onStop");
+        super.onStop();
+    }
+
+    @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         // Coming back from a failed editor: the reason arrives on a new intent
@@ -112,7 +118,81 @@ public class HomeActivity extends Activity implements View.OnClickListener {
     }
 
     @Override
+    protected void onStart() {
+        super.onStart();
+        life("HOME onStart");
+        // What the installed APK actually declares, asked of the system rather
+        // than read off the manifest: if the editor is not in this list, the
+        // button is starting something that is not there.
+        try {
+            android.content.pm.PackageInfo info = getPackageManager()
+                    .getPackageInfo(getPackageName(), PackageManager.GET_ACTIVITIES);
+            if (info.activities == null) {
+                life("HOME package declares no activities at all");
+            } else {
+                for (android.content.pm.ActivityInfo a : info.activities) {
+                    life("HOME declared activity: " + a.name);
+                }
+            }
+        } catch (Throwable t) {
+            lifeThrowable("HOME activity list", t);
+        }
+        // The last session's trace, if it shows an editor launch that did not
+        // complete, goes on the page by itself: he should not have to press a
+        // button to report the thing he just saw.
+        String unfinished = unfinishedLaunch();
+        if (unfinished != null) {
+            showReason(unfinished);
+        }
+    }
+
+    /**
+     * Reads the trace from the last session and returns a sentence when it shows
+     * a New Project press whose editor never got as far as onCreate returning.
+     */
+    private String unfinishedLaunch() {
+        try {
+            File f = new File(getFilesDir(), "lifecycle.txt");
+            if (!f.exists()) {
+                return null;
+            }
+            java.io.BufferedReader r = new java.io.BufferedReader(new java.io.FileReader(f));
+            java.util.ArrayList<String> lines = new java.util.ArrayList<String>();
+            String line;
+            while ((line = r.readLine()) != null) {
+                lines.add(line);
+            }
+            r.close();
+            int press = -1;
+            int created = -1;
+            for (int i = 0; i < lines.size(); i++) {
+                if (lines.get(i).contains("HOME pressing")) {
+                    press = i;
+                    created = -1;
+                }
+                if (lines.get(i).contains("onCreate returned")) {
+                    created = i;
+                }
+            }
+            if (press < 0 || created > press) {
+                return null;
+            }
+            StringBuilder b = new StringBuilder();
+            b.append("The last New Project did not open the editor.\n\n");
+            for (int i = Math.max(0, press - 2); i < lines.size(); i++) {
+                b.append(lines.get(i)).append('\n');
+            }
+            b.append("\nFull record is on the Diagnostics screen.");
+            return b.toString();
+        } catch (Throwable t) {
+            Log.e(TAG, "could not read the previous trace", t);
+            return null;
+        }
+    }
+
+    @Override
     protected void onPause() {
+        life("HOME onPause");
         super.onPause();
         // The editor may be starting: from here a marker this screen left can
         // be one the editor never read.
@@ -123,6 +203,7 @@ public class HomeActivity extends Activity implements View.OnClickListener {
 
     @Override
     protected void onResume() {
+        life("HOME onResume");
         super.onResume();
         // Coming back from the editor: a scene may exist now that did not. A
         // marker still here after that round trip is one the editor never
@@ -452,11 +533,77 @@ public class HomeActivity extends Activity implements View.OnClickListener {
         } else {
             marker.discard();
         }
+        // The launch itself, logged before and after: the last trace said the
+        // editor activity was never created, so what the button does is now the
+        // thing under test, not anything inside the editor.
+        Intent intent = new Intent(this, SceneActivity.class);
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        life("HOME pressing " + (newProject ? "New Project" : "Open last scene"));
+        life("HOME intent component=" + intent.getComponent()
+                + " class=" + SceneActivity.class.getName()
+                + " flags=0x" + Integer.toHexString(intent.getFlags())
+                + " resolved=" + intent.resolveActivity(getPackageManager()));
         try {
-            startActivity(new Intent(this, SceneActivity.class));
+            startActivity(intent);
+            life("HOME startActivity returned normally");
         } catch (Throwable t) {
             marker.discard();
-            Log.e(TAG, "the editor would not start", t);
+            lifeThrowable("HOME startActivity threw", t);
+            showReason("the editor would not start: " + t);
+        }
+    }
+
+    /** A Java-side record of this screen's life too, in the same file the
+     * editor writes, so one paste carries both. */
+    private void life(String what) {
+        String line = new java.text.SimpleDateFormat("HH:mm:ss.SSS", java.util.Locale.US)
+                .format(new java.util.Date()) + " " + what;
+        Log.i(TAG, "life: " + line);
+        try {
+            java.io.FileWriter w = new java.io.FileWriter(new File(getFilesDir(), "lifecycle.txt"), true);
+            w.write(line + "\n");
+            w.close();
+        } catch (Throwable t) {
+            Log.e(TAG, "lifecycle write failed", t);
+        }
+    }
+
+    private void lifeThrowable(String what, Throwable t) {
+        java.io.StringWriter sw = new java.io.StringWriter();
+        java.io.PrintWriter pw = new java.io.PrintWriter(sw);
+        t.printStackTrace(pw);
+        pw.flush();
+        life(what + ": " + t + "\n" + sw.toString());
+    }
+
+    /** Puts a line of text at the top of the page, in red, selectable. */
+    private void showReason(String reason) {
+        try {
+            LinearLayout col = new LinearLayout(this);
+            col.setOrientation(LinearLayout.VERTICAL);
+            int pad = px(20);
+            col.setPadding(pad, pad, pad, pad);
+            TextView head = label("Something went wrong", 18, 0xFFFF8A80, true);
+            col.addView(head);
+            TextView body = label(reason, 13, ON_SURFACE, false);
+            body.setTextIsSelectable(true);
+            LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            bp.topMargin = px(12);
+            col.addView(body, bp);
+            View back = pill("Back", true, false);
+            back.setOnClickListener(this);
+            backButton = back;
+            LinearLayout.LayoutParams bkp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, px(56));
+            bkp.topMargin = px(16);
+            col.addView(back, bkp);
+            ScrollView scroll = new ScrollView(this);
+            scroll.setBackgroundColor(BLACK);
+            scroll.addView(col);
+            setContentView(scroll);
+        } catch (Throwable t) {
+            Log.e(TAG, "could not show the reason", t);
         }
     }
 

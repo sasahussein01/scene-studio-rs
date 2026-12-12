@@ -41,7 +41,11 @@ pub fn android_main(app: android_activity::AndroidApp) {
     log::info!("Scene Studio RS starting");
     let external = app.external_data_path();
     if let Some(dir) = app.internal_data_path() {
-        trace::start(&dir, external.as_deref());
+        // The second copy goes in the external directory when there is one, and
+        // next to the first when there is not: a log that was never written and
+        // a log with nothing in it must not look the same.
+        let mirror = external.clone().unwrap_or_else(|| dir.clone());
+        trace::start(&dir, Some(&mirror));
     }
     trace::line("android_main entered, library loaded");
     stage::set(stage::LIBRARY);

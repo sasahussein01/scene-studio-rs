@@ -43,11 +43,19 @@ pub fn start(dir: &std::path::Path, mirror: Option<&std::path::Path>) {
     line("---- session start ----");
 }
 
-/// Where the second copy lives, for the diagnostic screen to name.
+/// Where the second copy lives, for the diagnostic screen to name. When the
+/// phone will not give an external directory, the second copy goes next to the
+/// first and this says so: "no path" reads like a separate bug, and it is not.
 pub fn mirror_path_text() -> String {
     match MIRROR_PATH.get() {
         Some(p) => p.display().to_string(),
-        None => "(no external log path: the app could not name one)".to_string(),
+        None => match LOG_PATH.get() {
+            Some(p) => format!(
+                "{} (the external directory was not available, so the second copy is next to the first)",
+                p.display()
+            ),
+            None => "(no log file at all: the library has not started a session)".to_string(),
+        },
     }
 }
 
