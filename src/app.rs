@@ -2339,6 +2339,16 @@ fn startup_lines(
     ]
 }
 
+/// The one line a Toast carries: build, renderer path, and whether anything has
+/// failed. A Toast is drawn by Android in its own window, so it is the only
+/// thing on screen that a black or broken surface cannot hide.
+fn toast_summary(path: &str, note: Option<&str>) -> String {
+    match note {
+        Some(n) => format!("Scene Studio {} {} - {}", VERSION_TEXT, path, n),
+        None => format!("Scene Studio {} {} - no failure", VERSION_TEXT, path),
+    }
+}
+
 /// Draws the launch line at the place and size it is meant to occupy. The
 /// harness calls this same function, so a frame of it is the app's own drawing
 /// and not a second implementation of the same thing.
@@ -2908,6 +2918,8 @@ pub fn run(app: AndroidApp) {
     // Counts every frame and remembers the last GL error, so a flicker shows
     // as a jump in the number rather than a guess.
     let mut frame_no: u64 = 0;
+    // The failure is toasted once, not every frame.
+    let mut failure_toasted = false;
     // The launch line is drawn for the first seconds: version, renderer path,
     // whether the scene opened, and the first thing that failed. A screenshot
     // of it answers the questions that otherwise take a day of guessing, and
@@ -4371,6 +4383,18 @@ pub fn run(app: AndroidApp) {
             }
         }
 
+        // A failure goes to a Toast as well as to the screen: if the surface is
+        // black, the Toast is the only one of the two he can photograph.
+        if let Some(f) = &fail {
+            if !failure_toasted {
+                failure_toasted = true;
+                crate::readout::toast(&format!(
+                    "Scene Studio {} FAILED {} {}",
+                    VERSION_TEXT, f.code, f.note
+                ));
+            }
+        }
+
         // ---- draw the window frame
         if window_surface.is_null() {
             // Nothing to swap. The watchdog at the top of the loop keeps the
@@ -4496,6 +4520,10 @@ pub fn run(app: AndroidApp) {
                                         trace::line(n);
                                     }
                                     crate::stage::set(crate::stage::RENDERER);
+                                    crate::readout::toast(&toast_summary(
+                                        path_note,
+                                        backend_note,
+                                    ));
                                 }
                                 Ok((None, why)) => {
                                     backend_note = why;
@@ -4528,6 +4556,10 @@ pub fn run(app: AndroidApp) {
                                             fail = None;
                                             trace::line("fell back to the simple renderer");
                                             crate::stage::set(crate::stage::RENDERER);
+                                            crate::readout::toast(&toast_summary(
+                                                "SIMPLE",
+                                                Some("GLES3 RENDERER CRASHED"),
+                                            ));
                                         }
                                         _ => {
                                             fail =

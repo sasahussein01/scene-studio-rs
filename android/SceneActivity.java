@@ -21,6 +21,7 @@ import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+import android.widget.Toast;
 
 /**
  * The native activity, plus a plain view that exists before any of the Rust
@@ -61,6 +62,10 @@ public class SceneActivity extends NativeActivity implements Runnable,
     /** The read-out. A plain Android view, so it draws whatever GL is doing. */
     private TextView readout;
     private static volatile String pendingReadout;
+    // A Toast is drawn by the system in its own window: nothing this activity
+    // draws, and no broken GL state, can cover it. It is the one channel that
+    // survives the screen being black.
+    private static volatile String pendingToast;
     private TextView[] rows;
     private TextView note;
     private final Handler handler = new Handler(Looper.getMainLooper());
@@ -125,6 +130,13 @@ public class SceneActivity extends NativeActivity implements Runnable,
      * allowed to touch a view. */
     public void pushReadout(String text) {
         pendingReadout = text;
+        handler.post(this);
+    }
+
+    /** Shows a Toast. Called from the native thread; the UI thread shows it.
+     * The system owns the window, so a black surface cannot hide it. */
+    public void toast(String text) {
+        pendingToast = text;
         handler.post(this);
     }
 
@@ -385,6 +397,11 @@ public class SceneActivity extends NativeActivity implements Runnable,
                 doOpenMusicPicker();
             }
             return;
+        }
+        String toast = pendingToast;
+        if (toast != null) {
+            pendingToast = null;
+            Toast.makeText(this, toast, Toast.LENGTH_LONG).show();
         }
         String text = pendingReadout;
         if (text != null) {

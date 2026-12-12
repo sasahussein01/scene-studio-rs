@@ -41,3 +41,33 @@ pub fn push(text: &str) {
         let _ = env.exception_clear();
     }
 }
+
+/// Shows a Toast: text in the system's own window, above everything this
+/// activity draws. Used for the launch summary, because a Toast is the one
+/// channel a black or broken surface cannot cover.
+pub fn toast(text: &str) {
+    log::info!("toast: {}", text);
+    let context = ndk_context::android_context();
+    let vm = match unsafe { JavaVM::from_raw(context.vm().cast()) } {
+        Ok(vm) => vm,
+        Err(_) => return,
+    };
+    let mut env = match vm.attach_current_thread() {
+        Ok(env) => env,
+        Err(_) => return,
+    };
+    let activity = unsafe { JObject::from_raw(context.context().cast()) };
+    if let Ok(s) = env.new_string(text) {
+        let arg = JObject::from(s);
+        let _ = env.call_method(
+            &activity,
+            "toast",
+            "(Ljava/lang/String;)V",
+            &[JValue::Object(&arg)],
+        );
+    }
+    if let Ok(true) = env.exception_check() {
+        let _ = env.exception_describe();
+        let _ = env.exception_clear();
+    }
+}
