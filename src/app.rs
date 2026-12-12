@@ -4966,10 +4966,6 @@ pub fn run(app: AndroidApp) {
                         // here are the preview box (shadowed above), and using
                         // them put every key inside the box at a fraction of
                         // its size.
-                        // The keys are laid out on the whole window. dw/dh
-                        // are the preview box here (shadowed above), and using
-                        // them put every key inside the box at a fraction of
-                        // its size.
                         let (ww, wh) = r.dims();
                         let (w, h) = (ww as f32, wh as f32);
                         let mut verts = Vec::new();

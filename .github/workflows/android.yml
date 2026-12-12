@@ -298,6 +298,19 @@ jobs:
             adb exec-out screencap -p > editor.png || true
             sleep 10
             adb exec-out screencap -p > editor-35s.png || true
+            # Taps, because a key that draws and does nothing is not a key.
+            # The menu key is the three dots at the title bar's right end, and
+            # the first slot of the object panel is where the panel puts it for
+            # a 640x320 window. The app's trace names whatever was hit, so the
+            # picture and the trace line together are proof, not a guess.
+            adb shell input tap 570 36
+            sleep 3
+            adb exec-out screencap -p > editor-menu.png || true
+            adb shell input tap 181 98
+            sleep 3
+            adb exec-out screencap -p > editor-added.png || true
+            adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1 || true
+            adb pull /sdcard/ui.xml ui.xml || true
             python3 tools/emulator_check.py pixel red.png || true
             python3 tools/emulator_check.py pixel editor.png || true
             adb logcat -d -s SceneStudioRS > logcat.txt || true
@@ -318,6 +331,8 @@ jobs:
             editor.png
             editor-10s.png
             editor-35s.png
+            editor-menu.png
+            editor-added.png
             early.txt
             lifecycle.txt
             ui.xml
