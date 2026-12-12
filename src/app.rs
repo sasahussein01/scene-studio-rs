@@ -1336,6 +1336,16 @@ fn screen_ray(camera: &Camera, x: f32, y: f32, w: f32, h: f32) -> (Vec3, Vec3) {
 /// from the coverage there, so text is smooth at any size instead of snapping
 /// to a pixel grid.
 fn push_text(verts: &mut Vec<f32>, text: &str, x: f32, y: f32, px: f32, color: [f32; 4]) {
+    // Every run of text tells the layout guard the rectangle it fills, so two
+    // runs that collide are a line in the trace instead of something to spot
+    // in a picture.
+    crate::layout::rect(
+        text,
+        x,
+        y,
+        crate::font::width(text, px),
+        px * 7.0,
+    );
     let k = crate::ui_font::scale(px);
     let mut pen = x;
     for ch in text.chars() {
@@ -1471,6 +1481,14 @@ fn push_rect(
 }
 
 fn push_quad(verts: &mut Vec<f32>, b: &Button, shape: f32, color: [f32; 4], inset: f32) {
+    // A key's own rectangle, named by what it says.
+    crate::layout::rect(
+        if b.label.is_empty() { "key" } else { b.label },
+        b.x,
+        b.y,
+        b.w,
+        b.h,
+    );
     push_rect(
         verts,
         b.x + b.w * inset * 0.5,
@@ -5107,6 +5125,7 @@ pub fn run(app: AndroidApp) {
                         // here are the preview box (shadowed above), and using
                         // them put every key inside the box at a fraction of
                         // its size.
+                        crate::layout::begin();
                         let (ww, wh) = r.dims();
                         let (w, h) = (ww as f32, wh as f32);
                         {
@@ -5422,6 +5441,18 @@ pub fn run(app: AndroidApp) {
                             } else {
                                 (b.h * 0.024).clamp(2.2, 6.0)
                             };
+                            // A word wider than the key it sits in runs into
+                            // its neighbour and reads as one word: ADDCOLOR.
+                            // Refuse it and say so, once.
+                            if !b.label.is_empty()
+                                && crate::layout::too_wide(
+                                    b.label,
+                                    crate::font::width(b.label, lpx),
+                                    b.w - lpx * 6.0,
+                                )
+                            {
+                                continue;
+                            }
                             let cap = lpx * 5.5;
                             if b.icon[3] <= 0.0 {
                                 // A row: the word at the left, its value at
@@ -6166,6 +6197,9 @@ pub fn run(app: AndroidApp) {
                                 r.draw_ui(&card, 0.0);
                             }
                         }
+                        // Every rectangle this frame filled has been
+                        // registered; two that intersect are named here, once.
+                        crate::layout::report();
                         r.draw_ui(&verts, progress);
                     }
                         None => {

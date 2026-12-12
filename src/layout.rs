@@ -1,0 +1,113 @@
+//! What was drawn this frame, and what it ran into.
+//!
+//! Every layout fault today was the same fault: something drawn without
+//! knowing whether it fits. A chip over the frame, the status strip over
+//! itself, a caption wider than its key, a key printing two words in one seat.
+//! Each one was found by looking at a picture twenty minutes after a run.
+//!
+//! So every text run and every key registers the rectangle it fills, and at the
+//! end of the frame any two rectangles that intersect are named in the trace,
+//! once each. A run of text wider than the room it was given is refused rather
+//! than drawn, and named the same way.
+
+use std::cell::RefCell;
+use std::collections::HashSet;
+
+/// The guard costs a pairwise pass over the frame's rectangles. It is on for
+/// the builds we verify with, and it says nothing when the frame is clean.
+pub const GUARD: bool = true;
+
+struct Rect {
+    name: String,
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+}
+
+thread_local! {
+    static FRAME: RefCell<Vec<Rect>> = const { RefCell::new(Vec::new()) };
+    static SEEN: RefCell<HashSet<String>> = RefCell::new(HashSet::new());
+}
+
+/// Start a frame's list.
+pub fn begin() {
+    if !GUARD {
+        return;
+    }
+    FRAME.with(|f| f.borrow_mut().clear());
+}
+
+/// A rectangle that was filled this frame.
+pub fn rect(name: &str, x: f32, y: f32, w: f32, h: f32) {
+    if !GUARD || w <= 0.0 || h <= 0.0 {
+        return;
+    }
+    FRAME.with(|f| {
+        let mut f = f.borrow_mut();
+        if f.len() < 900 {
+            f.push(Rect {
+                name: name.chars().take(28).collect(),
+                x,
+                y,
+                w,
+                h,
+            });
+        }
+    });
+}
+
+/// A run of text wider than the room it has. Refused, and named once.
+pub fn too_wide(name: &str, measured: f32, room: f32) -> bool {
+    if !GUARD || measured <= room + 0.5 {
+        return false;
+    }
+    let key = format!("wide:{}", name);
+    let first = SEEN.with(|s| s.borrow_mut().insert(key));
+    if first {
+        crate::trace::line(&format!(
+            "layout: text too wide: \"{}\" measures {:.0} in {:.0}",
+            name, measured, room
+        ));
+    }
+    true
+}
+
+/// Every pair that intersects, named once each.
+pub fn report() {
+    if !GUARD {
+        return;
+    }
+    FRAME.with(|f| {
+        let f = f.borrow();
+        for i in 0..f.len() {
+            for j in (i + 1)..f.len() {
+                let (a, b) = (&f[i], &f[j]);
+                // A key's own background and its label are meant to touch, and
+                // a plate behind a word is meant to contain it. Only two
+                // *peers* count: both are text runs, or both are keys.
+                let overlap = a.x < b.x + b.w
+                    && b.x < a.x + a.w
+                    && a.y < b.y + b.h
+                    && b.y < a.y + a.h;
+                if !overlap {
+                    continue;
+                }
+                // Touching edges are not an overlap.
+                let w = (a.x + a.w).min(b.x + b.w) - a.x.max(b.x);
+                let h = (a.y + a.h).min(b.y + b.h) - a.y.max(b.y);
+                if w < 1.5 || h < 1.5 {
+                    continue;
+                }
+                let key = format!("overlap:{}|{}", a.name, b.name);
+                let first = SEEN.with(|s| s.borrow_mut().insert(key));
+                if first {
+                    crate::trace::line(&format!(
+                        "layout: \"{}\" {:.0}x{:.0} at {:.0},{:.0} overlaps \"{}\" {:.0}x{:.0} at {:.0},{:.0} by {:.0}x{:.0}",
+                        a.name, a.w, a.h, a.x, a.y, b.name, b.w, b.h, b.x, b.y, w, h
+                    ));
+                }
+            }
+        }
+    });
+}

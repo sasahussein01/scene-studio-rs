@@ -16,6 +16,7 @@ mod font;
 mod export;
 mod gfx;
 mod glb;
+mod layout;
 mod mediastore;
 
 mod music_picker;

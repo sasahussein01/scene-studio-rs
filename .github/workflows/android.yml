@@ -329,6 +329,9 @@ jobs:
             adb shell cat /data/data/com.mostafa.scenestudiorust/files/lifecycle.txt > lifecycle.txt || true
             adb shell dumpsys SurfaceFlinger --list > surfaces.txt || true
             head -80 early.txt || true
+            # A run whose layout guard found an overlap or a caption that does
+            # not fit is a failed run.
+            python3 tools/layout_check.py early.txt
 
       - uses: actions/upload-artifact@v4
         if: always()
