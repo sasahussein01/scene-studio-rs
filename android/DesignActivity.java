@@ -44,7 +44,9 @@ public class DesignActivity extends Activity implements Runnable {
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(BG);
 
-        root.addView(appBar(), match());
+        // wrap, not match: a match-parent height in a vertical LinearLayout
+        // takes the whole window and pushes every other band off the screen.
+        root.addView(appBar(), wrap());
         root.addView(canvas(), weight(1f));
         root.addView(controls(), wrap());
         root.addView(actionBar(), wrap());
@@ -86,6 +88,13 @@ public class DesignActivity extends Activity implements Runnable {
             root.layout(0, 0, w, h);
             android.graphics.Bitmap bmp = android.graphics.Bitmap.createBitmap(
                     w, h, android.graphics.Bitmap.Config.ARGB_8888);
+            StringBuilder bands = new StringBuilder();
+            for (int i = 0; i < root.getChildCount(); i++) {
+                View child = root.getChildAt(i);
+                bands.append(" ").append(i).append(":").append(child.getTop())
+                        .append("..").append(child.getBottom());
+            }
+            SceneLog.line("design: bands " + bands.toString().trim());
             root.draw(new android.graphics.Canvas(bmp));
             java.io.File out = new java.io.File(getFilesDir(), "frame.png");
             java.io.FileOutputStream fos = new java.io.FileOutputStream(out);
