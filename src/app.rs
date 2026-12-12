@@ -193,7 +193,9 @@ fn system_prop(name: &str) -> String {
     unsafe {
         let key = std::ffi::CString::new(name).unwrap_or_default();
         let mut buf = [0u8; 128];
-        let n = libc::__system_property_get(key.as_ptr(), buf.as_mut_ptr());
+        // c_char is signed on x86_64 and unsigned on the phone's targets, so
+        // the buffer is cast rather than typed: the same call, both places.
+        let n = libc::__system_property_get(key.as_ptr(), buf.as_mut_ptr() as *mut libc::c_char);
         if n > 0 {
             return String::from_utf8_lossy(&buf[..n as usize]).trim().to_string();
         }
