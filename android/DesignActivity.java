@@ -25,24 +25,27 @@ import java.io.File;
 import java.io.FileOutputStream;
 
 /**
- * The editor, landscape, in panels.
+ * The editor, landscape, in cards.
  *
- * A top bar with the project and the document actions, a tool rail down the
- * left, a properties panel down the right, a timeline along the bottom, and
- * the scene's viewport in everything that is left. Every panel is a real view
- * with a 1dp divider, and the viewport is the real renderer: the scene, the
- * grid floor and the objects, lit by the sun.
+ * A warm off-white page with white cards floating on it: the document bar at
+ * the top, the tools down the left, the properties on the right, the timeline
+ * along the foot, and the scene in the middle. Nothing is separated by a line;
+ * space and the card edges do that work.
+ *
+ * The viewport is the real renderer - Scene holds the room, SceneView draws it
+ * with the sun - so this screen is exactly as good as the scene is.
  */
 public class DesignActivity extends Activity
         implements View.OnClickListener, SceneView.FrameSink, Runnable {
 
-    private static final int SURFACE = 0xFF171A21;
-    private static final int PANEL = 0xFF141821;
-    private static final int LINE = 0xFF272B36;
-    private static final int INK = 0xFFF2F4F8;
-    private static final int INK_DIM = 0xFF9AA3B2;
-    private static final int ACCENT = 0xFFE8A33D;
-    private static final int KEY_BG = 0xFF23262F;
+    /** Warm off-white page, white cards, dark grey text, one warm accent. */
+    private static final int PAGE = 0xFFF7F4EF;
+    private static final int CARD = 0xFFFFFFFF;
+    private static final int INK = 0xFF2E2C2A;
+    private static final int INK_DIM = 0xFF8C8781;
+    private static final int ACCENT = 0xFFD9803A;
+    private static final int CHIP = 0xE6FFFFFF;
+    private static final int WELL = 0xFFF1EDE7;
 
     private static final String TAG_ADD = "add";
     private static final String TAG_COLOR = "color";
@@ -54,6 +57,7 @@ public class DesignActivity extends Activity
     private Scene scene;
     private SceneView view;
     private View root;
+    private View viewportCard;
     private TextView sizeLabel;
     private ImageButton addKey;
     private ImageButton overflowKey;
@@ -64,40 +68,44 @@ public class DesignActivity extends Activity
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
-        setTheme(android.R.style.Theme_Material_NoActionBar);
-        getWindow().setStatusBarColor(Color.TRANSPARENT);
-        getWindow().setNavigationBarColor(Color.TRANSPARENT);
+        setTheme(android.R.style.Theme_Material_Light_NoActionBar);
+        getWindow().setStatusBarColor(PAGE);
+        getWindow().setNavigationBarColor(PAGE);
 
         scene = new Scene();
         scene.addDefaultRoom();
-        // A short, wide viewport: the camera sits close or the room is a speck.
-        scene.camDist = 3.2f;
-        scene.camPitch = 0.34f;
+        // A short, wide viewport: the camera looks down on the room from
+        // close, or the room is a speck in a letterbox.
+        scene.camDist = 3.4f;
+        scene.camPitch = 0.45f;
 
         view = new SceneView(this, scene);
+        view.setBackgroundColor(PAGE);
 
         int top = inset(1);
         int bottom = inset(3);
         int left = inset(0);
         int right = inset(2);
 
+        FrameLayout page = new FrameLayout(this);
+        page.setBackgroundColor(PAGE);
+        page.setPadding(left + dp(12), top + dp(10), right + dp(12), bottom + dp(10));
+
         LinearLayout column = new LinearLayout(this);
         column.setOrientation(LinearLayout.VERTICAL);
-        column.setBackgroundColor(SURFACE);
-        column.setPadding(left, top, right, bottom);
-
-        column.addView(topBar(), new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(48)));
-        column.addView(divider(), bar());
-        // weightHeight, not weight: inside a column, a weight on the width is
-        // a zero-width row and nothing in it draws.
+        column.addView(documentBar(), new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(46)));
+        column.addView(gap(10), new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(10)));
         column.addView(middle(), weightHeight(1f));
-        column.addView(divider(), bar());
+        column.addView(gap(10), new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(10)));
         column.addView(timeline(), new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(72)));
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(64)));
+        page.addView(column, match());
 
-        root = column;
-        setContentView(column);
+        root = page;
+        setContentView(page);
 
         SceneLog.line("studio: built landscape " + scene.objects.size() + " objects, insets "
                 + left + "," + top + "," + right + "," + bottom);
@@ -108,198 +116,193 @@ public class DesignActivity extends Activity
         column.post(this);
     }
 
-    // ---- the panels -------------------------------------------------------
+    // ---- the cards --------------------------------------------------------
 
-    private View topBar() {
+    private View documentBar() {
         LinearLayout bar = new LinearLayout(this);
         bar.setOrientation(LinearLayout.HORIZONTAL);
         bar.setGravity(Gravity.CENTER_VERTICAL);
-        bar.setBackgroundColor(SURFACE);
-        bar.setPadding(dp(14), 0, dp(8), 0);
+        bar.setBackground(card(dp(14)));
+        bar.setElevation(dp(6));
+        bar.setPadding(dp(16), 0, dp(8), 0);
 
         TextView name = new TextView(this);
         name.setText("Untitled scene");
         name.setTextColor(INK);
-        name.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+        name.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17);
         name.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         bar.addView(name, weight(1f));
 
-        bar.addView(squareKey(android.R.drawable.ic_menu_revert, TAG_UNDO), keyCell(dp(38)));
-        bar.addView(squareKey(android.R.drawable.ic_menu_rotate, TAG_REDO), keyCell(dp(38)));
-        overflowKey = squareKey(android.R.drawable.ic_menu_more, TAG_OVERFLOW);
-        bar.addView(overflowKey, keyCell(dp(38)));
+        bar.addView(circleKey(android.R.drawable.ic_menu_revert, TAG_UNDO), circleCell(dp(34)));
+        bar.addView(circleKey(android.R.drawable.ic_menu_rotate, TAG_REDO), circleCell(dp(34)));
+        overflowKey = circleKey(android.R.drawable.ic_menu_more, TAG_OVERFLOW);
+        bar.addView(overflowKey, circleCell(dp(34)));
         return bar;
     }
 
-    /** Rail, viewport, properties: the row between the two bars. */
     private View middle() {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
 
         LinearLayout rail = new LinearLayout(this);
         rail.setOrientation(LinearLayout.VERTICAL);
-        rail.setBackgroundColor(SURFACE);
-        rail.setPadding(dp(6), dp(8), dp(6), dp(8));
-        rail.addView(toolKey(android.R.drawable.ic_menu_view, true, "select"), keyCell(dp(40)));
+        rail.setGravity(Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+        rail.setBackground(card(dp(18)));
+        rail.setElevation(dp(6));
+        rail.setPadding(dp(8), dp(10), dp(8), dp(10));
+        rail.addView(toolKey(android.R.drawable.ic_menu_view, true, "select"), circleCell(dp(38)));
         addKey = toolKey(android.R.drawable.ic_menu_add, false, TAG_ADD);
-        rail.addView(addKey, keyCell(dp(40)));
-        rail.addView(toolKey(android.R.drawable.ic_menu_edit, false, TAG_COLOR), keyCell(dp(40)));
-        rail.addView(toolKey(android.R.drawable.ic_menu_delete, false, TAG_DELETE), keyCell(dp(40)));
-        row.addView(rail, new LinearLayout.LayoutParams(dp(52),
-                ViewGroup.LayoutParams.MATCH_PARENT));
-        row.addView(dividerVertical(), new LinearLayout.LayoutParams(dp(1),
-                ViewGroup.LayoutParams.MATCH_PARENT));
+        rail.addView(addKey, circleCell(dp(38)));
+        rail.addView(toolKey(android.R.drawable.ic_menu_edit, false, TAG_COLOR), circleCell(dp(38)));
+        rail.addView(toolKey(android.R.drawable.ic_menu_delete, false, TAG_DELETE),
+                circleCell(dp(38)));
+        LinearLayout.LayoutParams railLp = new LinearLayout.LayoutParams(dp(54),
+                ViewGroup.LayoutParams.MATCH_PARENT);
+        railLp.rightMargin = dp(10);
+        row.addView(rail, railLp);
 
-        row.addView(viewport(), weight(1f));
-        row.addView(dividerVertical(), new LinearLayout.LayoutParams(dp(1),
-                ViewGroup.LayoutParams.MATCH_PARENT));
-        row.addView(properties(), new LinearLayout.LayoutParams(dp(206),
+        LinearLayout.LayoutParams vp = new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.MATCH_PARENT, 1f);
+        vp.rightMargin = dp(10);
+        row.addView(viewport(), vp);
+        row.addView(properties(), new LinearLayout.LayoutParams(dp(196),
                 ViewGroup.LayoutParams.MATCH_PARENT));
         return row;
     }
 
-    /** The scene, in a 1dp frame, with the size it is being drawn at. */
+    /** The scene in a white card, inset so the card reads as its frame. */
     private View viewport() {
-        FrameLayout holder = new FrameLayout(this);
-        holder.setPadding(dp(6), dp(6), dp(6), dp(6));
-
-        FrameLayout box = new FrameLayout(this);
-        GradientDrawable border = new GradientDrawable();
-        border.setColor(PANEL);
-        border.setStroke(dp(1), LINE);
-        box.setBackground(border);
-        holder.addView(box, match());
-
-        FrameLayout inner = new FrameLayout(this);
-        inner.setPadding(dp(1), dp(1), dp(1), dp(1));
-        box.addView(inner, match());
-        inner.addView(view, match());
+        viewportCard = new FrameLayout(this);
+        viewportCard.setBackground(card(dp(18)));
+        viewportCard.setElevation(dp(6));
+        ((ViewGroup) viewportCard).setPadding(dp(8), dp(8), dp(8), dp(8));
+        ((ViewGroup) viewportCard).addView(view, match());
 
         sizeLabel = new TextView(this);
         sizeLabel.setText("viewport");
-        sizeLabel.setTextColor(INK_DIM);
+        sizeLabel.setTextColor(INK);
         sizeLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10);
-        sizeLabel.setPadding(dp(6), dp(3), dp(6), dp(3));
+        sizeLabel.setPadding(dp(7), dp(3), dp(7), dp(3));
         GradientDrawable chip = new GradientDrawable();
-        chip.setColor(0xCC0E1014);
-        chip.setCornerRadius(dp(4));
+        chip.setColor(CHIP);
+        chip.setCornerRadius(dp(6));
         sizeLabel.setBackground(chip);
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lp.gravity = Gravity.BOTTOM | Gravity.END;
-        lp.setMargins(0, 0, dp(8), dp(8));
-        box.addView(sizeLabel, lp);
-        return holder;
+        lp.setMargins(0, 0, dp(16), dp(16));
+        ((ViewGroup) viewportCard).addView(sizeLabel, lp);
+        return viewportCard;
     }
 
     private View properties() {
-        LinearLayout panel = new LinearLayout(this);
-        panel.setOrientation(LinearLayout.VERTICAL);
-        panel.setBackgroundColor(SURFACE);
-        panel.setPadding(dp(14), dp(10), dp(14), dp(10));
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackground(card(dp(18)));
+        card.setElevation(dp(6));
+        card.setPadding(dp(16), dp(14), dp(16), dp(14));
 
-        panel.addView(sectionLabel("LIGHT"));
+        card.addView(sectionLabel("LIGHT"));
         SeekBar sun = new SeekBar(this);
         sun.setMax(100);
         sun.setProgress(62);
         sun.setProgressTintList(ColorStateList.valueOf(ACCENT));
         sun.setThumbTintList(ColorStateList.valueOf(ACCENT));
         LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(36));
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(32));
         sp.topMargin = dp(2);
-        panel.addView(sun, sp);
-
-        panel.addView(divider(), spaced(8));
+        card.addView(sun, sp);
 
         LinearLayout gridRow = new LinearLayout(this);
         gridRow.setOrientation(LinearLayout.HORIZONTAL);
         gridRow.setGravity(Gravity.CENTER_VERTICAL);
-        gridRow.addView(label("Floor grid", INK, 14, false), weight(1f));
+        gridRow.addView(label("Floor grid", INK, 13, false), weight(1f));
         Switch grid = new Switch(this);
         grid.setChecked(true);
         grid.setThumbTintList(ColorStateList.valueOf(ACCENT));
-        grid.setTrackTintList(ColorStateList.valueOf(0x33E8A33D));
-        gridRow.addView(grid, new LinearLayout.LayoutParams(dp(52), dp(26)));
-        panel.addView(gridRow, spaced(8));
+        grid.setTrackTintList(ColorStateList.valueOf(0x4DD9803A));
+        gridRow.addView(grid, new LinearLayout.LayoutParams(dp(48), dp(24)));
+        LinearLayout.LayoutParams gp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        gp.topMargin = dp(12);
+        card.addView(gridRow, gp);
 
-        panel.addView(divider(), spaced(8));
-
-        panel.addView(sectionLabel("OBJECT COLOUR"));
+        card.addView(sectionLabel("OBJECT COLOUR"), topMargin(dp(16)));
         LinearLayout swatches = new LinearLayout(this);
         swatches.setOrientation(LinearLayout.HORIZONTAL);
         int[] colours = {0xFF6B5340, 0xFF9E4C48, 0xFF4C6B94, 0xFF6B845C, 0xFFB39452};
         for (int i = 0; i < colours.length; i++) {
             View swatch = swatch(colours[i], i == 0);
-            LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(dp(28), dp(28));
-            slp.rightMargin = dp(8);
-            slp.topMargin = dp(6);
+            LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(dp(26), dp(26));
+            slp.rightMargin = dp(7);
+            slp.topMargin = dp(7);
             swatches.addView(swatch, slp);
         }
-        panel.addView(swatches);
+        card.addView(swatches);
 
-        panel.addView(divider(), spaced(10));
-        panel.addView(label("Sun 62%  ·  1 object selected", INK_DIM, 12, false));
-        return panel;
+        card.addView(label("1 object selected", INK_DIM, 11, false), topMargin(dp(12)));
+        return card;
     }
 
     private View timeline() {
-        FrameLayout strip = new FrameLayout(this);
-        strip.setBackgroundColor(SURFACE);
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.HORIZONTAL);
+        card.setGravity(Gravity.CENTER_VERTICAL);
+        card.setBackground(card(dp(18)));
+        card.setElevation(dp(6));
+        card.setPadding(dp(12), dp(10), dp(12), dp(10));
 
         HorizontalScrollView scroll = new HorizontalScrollView(this);
         scroll.setHorizontalScrollBarEnabled(false);
         LinearLayout track = new LinearLayout(this);
         track.setOrientation(LinearLayout.HORIZONTAL);
         track.setGravity(Gravity.CENTER_VERTICAL);
-        track.setPadding(dp(10), 0, dp(10), 0);
-
-        for (int i = 0; i < 14; i++) {
+        for (int i = 0; i < 16; i++) {
             View marker = shotMarker(i == 2);
-            LinearLayout.LayoutParams mp = new LinearLayout.LayoutParams(dp(30), dp(30));
-            mp.rightMargin = dp(10);
+            LinearLayout.LayoutParams mp = new LinearLayout.LayoutParams(dp(26), dp(26));
+            mp.rightMargin = dp(8);
             track.addView(marker, mp);
         }
-        // The playhead: a line through the track, where the shot sits.
         View playhead = new View(this);
-        playhead.setBackgroundColor(ACCENT);
-        LinearLayout.LayoutParams php = new LinearLayout.LayoutParams(dp(2), dp(46));
-        php.leftMargin = dp(4);
+        GradientDrawable bar = new GradientDrawable();
+        bar.setColor(ACCENT);
+        bar.setCornerRadius(dp(1));
+        playhead.setBackground(bar);
+        LinearLayout.LayoutParams php = new LinearLayout.LayoutParams(dp(2), dp(30));
+        php.leftMargin = dp(2);
         track.addView(playhead, php);
-
         scroll.addView(track);
-        strip.addView(scroll, match());
-        return strip;
+        card.addView(scroll, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        return card;
     }
 
     // ---- the keys ---------------------------------------------------------
 
-    private ImageButton squareKey(int icon, String tag) {
+    private ImageButton circleKey(int icon, String tag) {
         ImageButton b = new ImageButton(this);
         b.setImageResource(icon);
         b.setColorFilter(INK);
         b.setScaleType(android.widget.ImageView.ScaleType.CENTER_INSIDE);
-        b.setPadding(dp(8), dp(8), dp(8), dp(8));
-        GradientDrawable shape = new GradientDrawable();
-        shape.setColor(KEY_BG);
-        shape.setCornerRadius(dp(6));
-        b.setBackground(shape);
+        b.setPadding(dp(7), dp(7), dp(7), dp(7));
+        b.setBackground(circle(WELL));
         b.setTag(tag);
         b.setOnClickListener(this);
         b.setContentDescription(tag);
         return b;
     }
 
-    /** A rail tool: a square key, the active one filled with the accent. */
+    /** A rail tool: a circle, the active one filled with the accent. */
     private ImageButton toolKey(int icon, boolean active, String tag) {
         ImageButton b = new ImageButton(this);
         b.setImageResource(icon);
-        b.setColorFilter(active ? 0xFF201603 : INK);
+        b.setColorFilter(active ? 0xFFFFFFFF : INK);
         b.setScaleType(android.widget.ImageView.ScaleType.CENTER_INSIDE);
-        b.setPadding(dp(9), dp(9), dp(9), dp(9));
-        GradientDrawable shape = new GradientDrawable();
-        shape.setColor(active ? ACCENT : KEY_BG);
-        shape.setCornerRadius(dp(6));
-        b.setBackground(shape);
+        b.setPadding(dp(8), dp(8), dp(8), dp(8));
+        b.setBackground(circle(active ? ACCENT : WELL));
+        if (active) {
+            b.setElevation(dp(4));
+        }
         b.setTag(tag);
         b.setOnClickListener(this);
         b.setContentDescription(tag);
@@ -310,8 +313,10 @@ public class DesignActivity extends Activity
         View v = new View(this);
         GradientDrawable shape = new GradientDrawable();
         shape.setColor(colour);
-        shape.setCornerRadius(dp(5));
-        shape.setStroke(dp(2), chosen ? ACCENT : LINE);
+        shape.setCornerRadius(dp(6));
+        if (chosen) {
+            shape.setStroke(dp(2), ACCENT);
+        }
         v.setBackground(shape);
         return v;
     }
@@ -319,9 +324,8 @@ public class DesignActivity extends Activity
     private View shotMarker(boolean current) {
         View v = new View(this);
         GradientDrawable shape = new GradientDrawable();
-        shape.setColor(current ? ACCENT : KEY_BG);
-        shape.setCornerRadius(dp(4));
-        shape.setStroke(dp(1), current ? ACCENT : LINE);
+        shape.setColor(current ? ACCENT : WELL);
+        shape.setCornerRadius(dp(7));
         v.setBackground(shape);
         return v;
     }
@@ -347,33 +351,35 @@ public class DesignActivity extends Activity
 
     /** Names the viewport with the size it is actually drawn at. */
     public void run() {
-        if (sizeLabel != null && view.getWidth() > 0) {
-            sizeLabel.setText(view.getWidth() + " x " + view.getHeight());
-            SceneLog.line("studio: viewport " + view.getWidth() + "x" + view.getHeight()
-                    + " window " + root.getWidth() + "x" + root.getHeight()
-                    + " density " + getResources().getDisplayMetrics().density);
-            int[] at = new int[2];
-            if (addKey != null) {
-                addKey.getLocationOnScreen(at);
-                SceneLog.line("studio: add key at " + at[0] + "," + at[1] + " "
-                        + addKey.getWidth() + "x" + addKey.getHeight());
-            }
-            if (overflowKey != null) {
-                overflowKey.getLocationOnScreen(at);
-                SceneLog.line("studio: overflow key at " + at[0] + "," + at[1] + " "
-                        + overflowKey.getWidth() + "x" + overflowKey.getHeight());
-            }
+        if (sizeLabel == null || view.getWidth() <= 0) {
+            return;
+        }
+        sizeLabel.setText(view.getWidth() + " x " + view.getHeight());
+        SceneLog.line("studio: viewport " + view.getWidth() + "x" + view.getHeight()
+                + " window " + root.getWidth() + "x" + root.getHeight()
+                + " density " + getResources().getDisplayMetrics().density);
+        int[] at = new int[2];
+        if (addKey != null) {
+            addKey.getLocationOnScreen(at);
+            SceneLog.line("studio: add key at " + at[0] + "," + at[1] + " "
+                    + addKey.getWidth() + "x" + addKey.getHeight());
+        }
+        if (overflowKey != null) {
+            overflowKey.getLocationOnScreen(at);
+            SceneLog.line("studio: overflow key at " + at[0] + "," + at[1] + " "
+                    + overflowKey.getWidth() + "x" + overflowKey.getHeight());
         }
     }
 
     // ---- the frame the app writes itself ----------------------------------
 
     /**
-     * The viewport's own pixels from the renderer, with the panels on top.
+     * The viewport's own pixels from the renderer, with the cards on top.
      *
      * The emulator's screencap is black at this display size, so the app
-     * writes its own frame: the GL read-back placed where the viewport sits,
-     * then the real views drawn over it. Nothing here is a mock-up.
+     * writes its own frame: the page, the cards, then the scene placed where
+     * the viewport sits, then the one caption that lives over the scene. Both
+     * layers are the app's real pixels.
      */
     @Override
     public void onFrame(Bitmap gl) {
@@ -385,13 +391,19 @@ public class DesignActivity extends Activity
             Bitmap out = Bitmap.createBitmap(root.getWidth(), root.getHeight(),
                     Bitmap.Config.ARGB_8888);
             Canvas canvas = new Canvas(out);
-            canvas.drawColor(SURFACE);
+            root.draw(canvas);
             int[] loc = new int[2];
             view.getLocationInWindow(loc);
             Rect where = new Rect(loc[0], loc[1], loc[0] + view.getWidth(),
                     loc[1] + view.getHeight());
             canvas.drawBitmap(gl, null, where, null);
-            root.draw(canvas);
+            // The caption sits over the scene, so it goes on after it.
+            int[] chip = new int[2];
+            sizeLabel.getLocationInWindow(chip);
+            canvas.save();
+            canvas.translate(chip[0], chip[1]);
+            sizeLabel.draw(canvas);
+            canvas.restore();
             File file = new File(getFilesDir(), "frame-" + shotName + ".png");
             FileOutputStream fos = new FileOutputStream(file);
             out.compress(Bitmap.CompressFormat.PNG, 100, fos);
@@ -405,12 +417,30 @@ public class DesignActivity extends Activity
 
     // ---- small pieces -----------------------------------------------------
 
+    private GradientDrawable card(int radius) {
+        GradientDrawable shape = new GradientDrawable();
+        shape.setColor(CARD);
+        shape.setCornerRadius(radius);
+        return shape;
+    }
+
+    private GradientDrawable circle(int colour) {
+        GradientDrawable shape = new GradientDrawable();
+        shape.setShape(GradientDrawable.OVAL);
+        shape.setColor(colour);
+        return shape;
+    }
+
+    private View gap(int size) {
+        return new View(this);
+    }
+
     private TextView sectionLabel(String text) {
         TextView t = new TextView(this);
         t.setText(text);
         t.setTextColor(INK_DIM);
-        t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
-        t.setLetterSpacing(0.12f);
+        t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10);
+        t.setLetterSpacing(0.14f);
         return t;
     }
 
@@ -425,36 +455,17 @@ public class DesignActivity extends Activity
         return t;
     }
 
-    private View divider() {
-        View v = new View(this);
-        v.setBackgroundColor(LINE);
-        return v;
-    }
-
-    private View dividerVertical() {
-        View v = new View(this);
-        v.setBackgroundColor(LINE);
-        return v;
-    }
-
-    private static LinearLayout.LayoutParams bar() {
-        return new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 1);
-    }
-
-    private static LinearLayout.LayoutParams spaced(int top) {
-        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 1);
-        p.topMargin = top;
-        p.bottomMargin = top;
+    private LinearLayout.LayoutParams circleCell(int size) {
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(size, size);
+        p.topMargin = dp(4);
+        p.bottomMargin = dp(4);
         return p;
     }
 
-    private LinearLayout.LayoutParams keyCell(int size) {
-        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(size, size);
-        p.leftMargin = dp(2);
-        p.rightMargin = dp(2);
-        p.topMargin = dp(6);
-        p.bottomMargin = dp(6);
+    private static LinearLayout.LayoutParams topMargin(int v) {
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        p.topMargin = v;
         return p;
     }
 
@@ -462,7 +473,6 @@ public class DesignActivity extends Activity
         return new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, w);
     }
 
-    /** Fills the rest of a column: full width, height from the weight. */
     private static LinearLayout.LayoutParams weightHeight(float w) {
         return new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, w);

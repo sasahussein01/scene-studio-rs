@@ -329,11 +329,11 @@ jobs:
             adb exec-out screencap -p > editor.png || true
             # A key that draws and does nothing is not a key: the rail's second
             # tool adds an object, and the frame after it should show one more.
-            adb shell input tap 21 118
+            adb shell input tap 29 127
             sleep 4
             adb exec-out screencap -p > editor-added.png || true
             # The overflow, which should do nothing to the scene.
-            adb shell input tap 597 36
+            adb shell input tap 589 47
             sleep 3
             adb exec-out screencap -p > editor-menu.png || true
             python3 tools/emulator_check.py pixel editor.png || true

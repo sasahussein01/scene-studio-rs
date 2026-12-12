@@ -116,7 +116,10 @@ public class SceneView extends GLSurfaceView {
 
         @Override
         public void onSurfaceCreated(GL10 unused, EGLConfig config) {
-            GLES20.glClearColor(0.055f, 0.065f, 0.085f, 1f);
+            // The viewport sits on a warm off-white page, so the scene's own
+            // background belongs to the same family rather than reading as a
+            // dark hole cut in a light card.
+            GLES20.glClearColor(0.965f, 0.945f, 0.906f, 1f);
             GLES20.glEnable(GLES20.GL_DEPTH_TEST);
             GLES20.glDisable(GLES20.GL_CULL_FACE);
             prog = build(VS, FS);
@@ -174,7 +177,7 @@ public class SceneView extends GLSurfaceView {
             Matrix.multiplyMM(mvp, 0, vp, 0, model, 0);
             GLES20.glUniformMatrix4fv(uMvp, 1, false, mvp, 0);
             GLES20.glUniformMatrix4fv(uModel, 1, false, model, 0);
-            GLES20.glUniform3f(uColor, 0.16f, 0.18f, 0.22f);
+            GLES20.glUniform3f(uColor, 0.82f, 0.79f, 0.74f);
             grid.draw(aPos, aNrm);
 
             for (int i = 0; i < scene.objects.size(); i++) {
