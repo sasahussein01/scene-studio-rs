@@ -308,8 +308,8 @@ jobs:
             adb shell input tap 320 200
             sleep 2
             adb exec-out screencap -p > editor-ready.png || true
-            # ADD, the first key of the rail: a 26-pixel square at 8,88.
-            adb shell input tap 21 101
+            # ADD, the first key of the foot row: 16..109 across, 258..312 down.
+            adb shell input tap 62 285
             sleep 3
             adb exec-out screencap -p > editor-added.png || true
             # The three dots at the title bar's right end.

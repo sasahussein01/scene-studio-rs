@@ -92,7 +92,12 @@ const NOTE_FOR: Duration = Duration::from_secs(5);
 /// about finding out what happens there. Flip it to false once A is good: the
 /// line then appears only when something failed, and a build with a problem
 /// still says so on its own screen. One line, on purpose.
-const STARTUP_ALWAYS: bool = true;
+const STARTUP_ALWAYS: bool = false;
+
+/// The one-line path banner at the top of the screen. Off: it is a note about
+/// which renderer drew the frame, and a person reading "GLES3 RENDERER
+/// CRASHED" on a build that works will take it for a broken app.
+const SHOW_PATH_BANNER: bool = false;
 
 /// A system property, read the way Android's own getprop does. Empty when the
 /// property is not there.
@@ -932,24 +937,18 @@ fn build_buttons_landscape(width: f32, height: f32, open: bool, scene_scroll: f3
         return stop_target(width, height);
     }
     let pad = (width * 0.014).clamp(16.0, 34.0);
-    let rail = rail_width(width);
+    let _rail = rail_width(width);
     let gap = 10.0;
     let mut out = Vec::new();
 
-    // The rail: four squares down the left, EXPORT at the foot. The squares
-    // are sized to the rail and to the height left between the title bar and
-    // the export key, so a short landscape screen cannot make them collide.
-    let top = (height * 0.075).max(72.0) + pad;
-    let size = (rail - 24.0)
-        .min((height * 0.24).clamp(96.0, 168.0))
-        .min(((height - top - pad - gap * 5.0) / 6.35).max(24.0));
-    let export_h = size * 1.35;
-    // Sized to the longest word in the rail, not to the key: a label that is
-    // wider than its key is the defect the frame showed, and the drawing uses
-    // this number, so this is where it has to fit.
-    let slpx = ((size * 0.92) / crate::font::width("EXPORT", 1.0).max(1.0))
-        .min((size * 0.80) / 29.0)
-        .clamp(1.2, 7.0);
+    // One row along the foot. In landscape the width is what the frame needs
+    // and the height is what a rail cannot spare, so the same six keys lie in
+    // a row, sized from the height there is: a 26-pixel square down the left
+    // edge is a key you cannot hit with a thumb.
+    let row_h = (height * 0.17).clamp(52.0, 110.0);
+    let key_w = ((width - pad * 2.0 - gap * 5.0) / 6.0).min(row_h * 1.75);
+    let row_y = height - row_h - pad * 0.5;
+    let slpx = (row_h * 0.10).clamp(1.5, 2.6);
     let squares = [
         (Action::AddCube, "ADD", 2.0, [0.105, 0.111, 0.128, 0.98], [0.86, 0.89, 0.94, 1.0]),
         (Action::SetColor, "COLOR", 2.0, [0.105, 0.111, 0.128, 0.98], [0.88, 0.72, 0.42, 1.0]),
@@ -957,13 +956,13 @@ fn build_buttons_landscape(width: f32, height: f32, open: bool, scene_scroll: f3
         (Action::ResetCamera, "RESET", 5.0, [0.105, 0.111, 0.128, 0.98], [0.86, 0.89, 0.94, 1.0]),
         (Action::Demo, "DEMO", 0.0, [0.105, 0.111, 0.128, 0.98], [0.88, 0.91, 0.99, 1.0]),
     ];
-    let mut y = top;
+    let mut x = pad;
     for (action, label, shape, tint, icon) in squares {
         out.push(Button {
-            x: 8.0,
-            y,
-            w: size,
-            h: size,
+            x,
+            y: row_y,
+            w: key_w,
+            h: row_h,
             action,
             label,
             shape,
@@ -973,13 +972,13 @@ fn build_buttons_landscape(width: f32, height: f32, open: bool, scene_scroll: f3
             lpx: slpx,
             mid: false,
         });
-        y += size + gap;
+        x += key_w + gap;
     }
     out.push(Button {
-        x: 8.0,
-        y: height - export_h - pad,
-        w: size,
-        h: export_h,
+        x,
+        y: row_y,
+        w: key_w,
+        h: row_h,
         action: Action::Export,
         label: "EXPORT",
         shape: 3.0,
@@ -2141,11 +2140,21 @@ fn preview_box(w: f32, h: f32, aspect: u8, sheet_open: bool, playing: bool) -> (
     let (top, bottom, left) = if playing {
         (6.0, 6.0, 6.0)
     } else {
-        (
-            (h * 0.075).max(72.0) + 8.0,
-            (h * 0.055).max(40.0) + 6.0,
-            rail_width(w) + 6.0,
-        )
+        if w > h * 1.15 {
+            // Landscape: the keys are a row along the foot, so the box gives up
+            // the foot and keeps the full width.
+            (
+                (h * 0.075).max(72.0) + 8.0,
+                (h * 0.17).clamp(52.0, 110.0) + 14.0,
+                8.0,
+            )
+        } else {
+            (
+                (h * 0.075).max(72.0) + 8.0,
+                (h * 0.055).max(40.0) + 6.0,
+                rail_width(w) + 6.0,
+            )
+        }
     };
     let avail_h = (h - top - bottom).max(40.0);
     let right = if sheet_open && !playing {
@@ -2344,8 +2353,11 @@ fn startup_lines(
     objects: usize,
     failure: &str,
 ) -> Vec<String> {
+    // No path line: which renderer drew the frame is a note for the trace, and
+    // a person reading it on a working build takes it for a fault.
+    let _ = path;
     vec![
-        format!("SCENE STUDIO {}  PATH {}", version, path),
+        format!("SCENE STUDIO {}", version),
         format!("SCENE {}  {} OBJECTS", scene_name, objects),
         format!("FIRST FAILURE {}", failure),
     ]
@@ -4998,8 +5010,7 @@ pub fn run(app: AndroidApp) {
                         // One string: the name, the build, and which renderer
                         // is drawing. Sized to the room the bar actually has,
                         // so it can never run under the menu key.
-                        let title =
-                            format!("SCENE STUDIO {} {}", VERSION_TEXT, path_note);
+                        let title = format!("SCENE STUDIO {}", VERSION_TEXT);
                         let room = w - edge * 2.0 - menu_key(w, h).2;
                         let mut px = (bar_h * 0.055).clamp(3.0, 7.0);
                         while px > 3.0 && crate::font::width(&title, px) > room {
@@ -5609,11 +5620,12 @@ pub fn run(app: AndroidApp) {
                                 [0.95, 0.72, 0.32, 0.95],
                             );
                         }
-                        if let Some(note) = backend_note {
-                            // One short line, top left, whenever the full
-                            // renderer is not the one drawing. A person who
-                            // sees a simpler picture than expected should be
-                            // able to read why.
+                        if let Some(note) = backend_note.filter(|_| SHOW_PATH_BANNER) {
+                            // A line for me, not for him: "GLES3 RENDERER
+                            // CRASHED - SIMPLE PATH" across the top of a build
+                            // a person runs reads as a broken app, and it is
+                            // an internal note about which path drew the frame.
+                            // The trace and the log still carry it.
                             let px = (h / 190.0).clamp(1.9, 3.2);
                             push_text(
                                 &mut verts,
@@ -5635,7 +5647,8 @@ pub fn run(app: AndroidApp) {
                             toast_until = Some(now + Duration::from_secs(30));
                             next_toast = now;
                         }
-                        if let Some(until) = toast_until {
+                        if let Some(until) = toast_until.filter(|_| fail.is_some() || panic_count > 0)
+                        {
                             let now = Instant::now();
                             if now < until && now >= next_toast {
                                 next_toast = now + Duration::from_secs(4);
@@ -5652,10 +5665,10 @@ pub fn run(app: AndroidApp) {
                                 ));
                             }
                         }
-                        let trouble = fail.is_some()
-                            || panic_count > 0
-                            || backend_note.is_some()
-                            || scene_error != 0;
+                        // A real failure, not a note about which renderer is
+                        // drawing: the path belongs in the trace, not on his
+                        // screen.
+                        let trouble = fail.is_some() || panic_count > 0 || scene_error != 0;
                         let young = editor_first_frame
                             .map(|t| t.elapsed() < startup_for)
                             .unwrap_or(true);
