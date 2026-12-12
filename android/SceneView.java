@@ -166,7 +166,8 @@ public class SceneView extends GLSurfaceView {
             float cx = (float) (Math.cos(scene.camYaw) * Math.cos(scene.camPitch)) * scene.camDist;
             float cy = (float) Math.sin(scene.camPitch) * scene.camDist;
             float cz = (float) (Math.sin(scene.camYaw) * Math.cos(scene.camPitch)) * scene.camDist;
-            Matrix.setLookAtM(viewM, 0, cx, cy + 0.8f, cz, 0f, 0.8f, 0f, 0f, 1f, 0f);
+            Matrix.setLookAtM(viewM, 0, cx, cy + scene.lookY, cz,
+                    0f, scene.lookY, 0f, 0f, 1f, 0f);
             Matrix.multiplyMM(vp, 0, proj, 0, viewM, 0);
 
             GLES20.glUniform3f(uSun, 0.45f, 0.78f, 0.42f);
@@ -271,7 +272,9 @@ public class SceneView extends GLSurfaceView {
         }
 
         private static int line(float[] out, int k, float x0, float z0, float x1, float z1) {
-            float w = 0.012f;
+            // 0.012 of a unit was under a pixel at this camera and the grid
+            // came back as a field of dots. A line has to be a line.
+            float w = 0.035f;
             float[][] quad = {
                 {x0 - w, 0f, z0}, {x0 + w, 0f, z0},
                 {x1 + w, 0f, z1}, {x1 - w, 0f, z1},

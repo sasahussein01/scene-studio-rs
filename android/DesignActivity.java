@@ -76,8 +76,9 @@ public class DesignActivity extends Activity
         scene.addDefaultRoom();
         // A short, wide viewport: the camera looks down on the room from
         // close, or the room is a speck in a letterbox.
-        scene.camDist = 3.4f;
-        scene.camPitch = 0.45f;
+        scene.camDist = 3.0f;
+        scene.camPitch = 0.42f;
+        scene.lookY = 1.0f;
 
         view = new SceneView(this, scene);
         view.setBackgroundColor(PAGE);
@@ -94,14 +95,14 @@ public class DesignActivity extends Activity
         LinearLayout column = new LinearLayout(this);
         column.setOrientation(LinearLayout.VERTICAL);
         column.addView(documentBar(), new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(46)));
-        column.addView(gap(10), new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(10)));
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(40)));
+        column.addView(gap(8), new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(8)));
         column.addView(middle(), weightHeight(1f));
-        column.addView(gap(10), new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(10)));
+        column.addView(gap(8), new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(8)));
         column.addView(timeline(), new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(64)));
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(56)));
         page.addView(column, match());
 
         root = page;
@@ -124,7 +125,7 @@ public class DesignActivity extends Activity
         bar.setGravity(Gravity.CENTER_VERTICAL);
         bar.setBackground(card(dp(14)));
         bar.setElevation(dp(6));
-        bar.setPadding(dp(16), 0, dp(8), 0);
+        bar.setPadding(dp(16), 0, dp(10), 0);
 
         TextView name = new TextView(this);
         name.setText("Untitled scene");
@@ -133,10 +134,10 @@ public class DesignActivity extends Activity
         name.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         bar.addView(name, weight(1f));
 
-        bar.addView(circleKey(android.R.drawable.ic_menu_revert, TAG_UNDO), circleCell(dp(34)));
-        bar.addView(circleKey(android.R.drawable.ic_menu_rotate, TAG_REDO), circleCell(dp(34)));
+        bar.addView(circleKey(android.R.drawable.ic_menu_revert, TAG_UNDO), circleCell(dp(32)));
+        bar.addView(circleKey(android.R.drawable.ic_menu_rotate, TAG_REDO), circleCell(dp(32)));
         overflowKey = circleKey(android.R.drawable.ic_menu_more, TAG_OVERFLOW);
-        bar.addView(overflowKey, circleCell(dp(34)));
+        bar.addView(overflowKey, circleCell(dp(32)));
         return bar;
     }
 
@@ -149,13 +150,13 @@ public class DesignActivity extends Activity
         rail.setGravity(Gravity.TOP | Gravity.CENTER_HORIZONTAL);
         rail.setBackground(card(dp(18)));
         rail.setElevation(dp(6));
-        rail.setPadding(dp(8), dp(10), dp(8), dp(10));
-        rail.addView(toolKey(android.R.drawable.ic_menu_view, true, "select"), circleCell(dp(38)));
+        rail.setPadding(dp(6), dp(6), dp(6), dp(6));
+        rail.addView(toolKey(android.R.drawable.ic_menu_view, true, "select"), circleCell(dp(34)));
         addKey = toolKey(android.R.drawable.ic_menu_add, false, TAG_ADD);
-        rail.addView(addKey, circleCell(dp(38)));
-        rail.addView(toolKey(android.R.drawable.ic_menu_edit, false, TAG_COLOR), circleCell(dp(38)));
+        rail.addView(addKey, circleCell(dp(34)));
+        rail.addView(toolKey(android.R.drawable.ic_menu_edit, false, TAG_COLOR), circleCell(dp(34)));
         rail.addView(toolKey(android.R.drawable.ic_menu_delete, false, TAG_DELETE),
-                circleCell(dp(38)));
+                circleCell(dp(34)));
         LinearLayout.LayoutParams railLp = new LinearLayout.LayoutParams(dp(54),
                 ViewGroup.LayoutParams.MATCH_PARENT);
         railLp.rightMargin = dp(10);
@@ -165,7 +166,7 @@ public class DesignActivity extends Activity
                 ViewGroup.LayoutParams.MATCH_PARENT, 1f);
         vp.rightMargin = dp(10);
         row.addView(viewport(), vp);
-        row.addView(properties(), new LinearLayout.LayoutParams(dp(196),
+        row.addView(properties(), new LinearLayout.LayoutParams(dp(190),
                 ViewGroup.LayoutParams.MATCH_PARENT));
         return row;
     }
@@ -200,7 +201,7 @@ public class DesignActivity extends Activity
         card.setOrientation(LinearLayout.VERTICAL);
         card.setBackground(card(dp(18)));
         card.setElevation(dp(6));
-        card.setPadding(dp(16), dp(14), dp(16), dp(14));
+        card.setPadding(dp(14), dp(12), dp(14), dp(12));
 
         card.addView(sectionLabel("LIGHT"));
         SeekBar sun = new SeekBar(this);
@@ -209,7 +210,7 @@ public class DesignActivity extends Activity
         sun.setProgressTintList(ColorStateList.valueOf(ACCENT));
         sun.setThumbTintList(ColorStateList.valueOf(ACCENT));
         LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(32));
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(24));
         sp.topMargin = dp(2);
         card.addView(sun, sp);
 
@@ -224,23 +225,22 @@ public class DesignActivity extends Activity
         gridRow.addView(grid, new LinearLayout.LayoutParams(dp(48), dp(24)));
         LinearLayout.LayoutParams gp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        gp.topMargin = dp(12);
+        gp.topMargin = dp(8);
         card.addView(gridRow, gp);
 
-        card.addView(sectionLabel("OBJECT COLOUR"), topMargin(dp(16)));
+        card.addView(sectionLabel("OBJECT COLOUR"), topMargin(dp(10)));
         LinearLayout swatches = new LinearLayout(this);
         swatches.setOrientation(LinearLayout.HORIZONTAL);
         int[] colours = {0xFF6B5340, 0xFF9E4C48, 0xFF4C6B94, 0xFF6B845C, 0xFFB39452};
         for (int i = 0; i < colours.length; i++) {
             View swatch = swatch(colours[i], i == 0);
-            LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(dp(26), dp(26));
-            slp.rightMargin = dp(7);
-            slp.topMargin = dp(7);
+            LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(dp(22), dp(22));
+            slp.rightMargin = dp(6);
+            slp.topMargin = dp(6);
             swatches.addView(swatch, slp);
         }
         card.addView(swatches);
 
-        card.addView(label("1 object selected", INK_DIM, 11, false), topMargin(dp(12)));
         return card;
     }
 
@@ -457,8 +457,8 @@ public class DesignActivity extends Activity
 
     private LinearLayout.LayoutParams circleCell(int size) {
         LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(size, size);
-        p.topMargin = dp(4);
-        p.bottomMargin = dp(4);
+        p.topMargin = dp(2);
+        p.bottomMargin = dp(2);
         return p;
     }
 
