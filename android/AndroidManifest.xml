@@ -34,12 +34,14 @@
         </activity>
 
         <!-- The editor: still android.app.NativeActivity, still all Rust. Only
-             the home screen starts it, so it is not exported. -->
+             the home screen starts it, so it is not exported. Portrait,
+             because the frame he composes is vertical: a 9:16 box in a
+             landscape window is a strip of dead space with a keyhole in it. -->
         <activity
             android:name=".SceneActivity"
             android:exported="false"
             android:configChanges="orientation|keyboardHidden|screenSize|screenLayout|uiMode|density"
-            android:screenOrientation="sensorLandscape"
+            android:screenOrientation="sensorPortrait"
             android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen">
             <meta-data android:name="android.app.lib_name" android:value="scenestudio" />
         </activity>

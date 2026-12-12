@@ -673,6 +673,47 @@ fn live_buttons(
     )
 }
 
+/// Where the portrait keys live, computed once.
+///
+/// Five action keys along the foot and a three-column grid above them. The
+/// preview box has to end exactly where the grid begins, and two copies of
+/// these numbers would drift apart the first time either was touched, so both
+/// the builder and the box ask this.
+struct PortraitKeys {
+    pad: f32,
+    gap: f32,
+    size: f32,
+    wide: f32,
+    total: f32,
+    x0: f32,
+    row_y: f32,
+    krow: f32,
+    key_y: f32,
+    /// The top of the whole key block: the box stops here.
+    block_top: f32,
+}
+
+fn portrait_keys(w: f32, h: f32) -> PortraitKeys {
+    let pad = (w * 0.030).clamp(10.0, 40.0);
+    let gap = pad * 0.7;
+    // Five keys across the width he has, not five keys of a size chosen
+    // without looking: the row used to be 563 wide on a 393-wide phone.
+    let size = ((w - 2.0 * pad - 4.0 * gap) / 5.6)
+        .min(h * 0.115)
+        .clamp(40.0, 200.0);
+    let wide = size * 1.4;
+    let total = size * 4.0 + wide + gap * 4.0;
+    let x0 = (w - total) * 0.5;
+    let row_y = h - size - pad;
+    let kw = (total - gap * 2.0) / 3.0;
+    let key_lpx = ((kw * 0.74) / 29.0).clamp(2.4, 5.6);
+    let krow = 12.0 * key_lpx;
+    let key_y = row_y - krow - gap * 0.8;
+    let row_gap = gap * 0.42;
+    let block_top = key_y - 3.0 * (krow + row_gap);
+    PortraitKeys { pad, gap, size, wide, total, x0, row_y, krow, key_y, block_top }
+}
+
 fn build_buttons(width: f32, height: f32, open: bool, scroll: f32, move_label: &'static str, shot_label: &'static str, ease_label: &'static str, play_label: &'static str, playing: bool) -> Vec<Button> {
     // A running preview is the one mode with no chrome: no rail, no keys, no
     // sheet, and the whole screen is the stop key, so the tools come back with
@@ -687,16 +728,16 @@ fn build_buttons(width: f32, height: f32, open: bool, scroll: f32, move_label: &
         return build_buttons_landscape(width, height, open, scroll, move_label, shot_label, ease_label, play_label, playing);
     }
     // Big controls with real hit targets: the toolbar is the thing he
-    // complained was too small, so it is sized from the screen.
-    let pad = (width * 0.030).clamp(14.0, 40.0);
-    let size = (height * 0.115)
-        .min((width - 2.0 * pad) / 6.6)
-        .clamp(92.0, 200.0);
-    let wide = size * 1.7;
-    let gap = pad * 0.7;
-    let total = size * 4.0 + wide + gap * 4.0;
-    let x0 = (width - total) * 0.5;
-    let y = height - size - pad;
+    // complained was too small, so it is sized from the screen. The numbers
+    // come from portrait_keys so the preview box ends where these begin.
+    let g = portrait_keys(width, height);
+    let pad = g.pad;
+    let size = g.size;
+    let wide = g.wide;
+    let gap = g.gap;
+    let total = g.total;
+    let x0 = g.x0;
+    let y = g.row_y;
     // One caption size for the whole action row, so a five-letter word does
     // not come out smaller than a three-letter one beside it.
     let bar_lpx = ((size * 0.80) / 29.0).clamp(2.6, 8.0);
@@ -779,8 +820,8 @@ fn build_buttons(width: f32, height: f32, open: bool, scroll: f32, move_label: &
     let key_lpx = ((kw * 0.74) / 29.0).clamp(3.0, 5.6);
     // A card is drawn a little inside its rect, so the row has to be taller
     // than the caption by more than it looks.
-    let krow = 12.0 * key_lpx;
-    let key_y = y - krow - gap * 0.8;
+    let krow = g.krow;
+    let key_y = g.key_y;
     let row_gap = gap * 0.42;
     for row in 0..4usize {
         let row_y = key_y - (3.0 - row as f32) * (krow + row_gap);
@@ -832,8 +873,11 @@ fn build_buttons(width: f32, height: f32, open: bool, scroll: f32, move_label: &
     // how long the video runs.
     // Three chips now share the top right, so each is narrower than the two
     // it used to be, and the sun controls keep their room on the left.
-    let chip_w = (width * 0.155).clamp(120.0, 200.0);
-    let chip_y = (height * 0.075).max(72.0) + 24.0;
+    // Three chips share the width: on a 320dp phone the old fixed 120 each ran
+    // off the right edge.
+    let chip_w = (width * 0.28).clamp(70.0, 200.0);
+    // Below the status strip, which now sits under the title bar.
+    let chip_y = (height * 0.075).max(72.0) + 36.0;
     for (i, (action, label)) in [
         (Action::Aspect, "SIZE"),
         (Action::Length, "LEN"),
@@ -2200,10 +2244,15 @@ fn preview_box(w: f32, h: f32, aspect: u8, sheet_open: bool, playing: bool) -> (
                 8.0,
             )
         } else {
+            // Portrait: the frame fills the width, the status strip sits under
+            // the title bar, and the box stops where the keys begin. A 9:16
+            // frame is the shape of a phone, so there is no dead space.
+            let bar = (h * 0.075).max(72.0);
+            let strip = (h * 0.030).clamp(20.0, 30.0);
             (
-                (h * 0.075).max(72.0) + 8.0,
-                (h * 0.055).max(40.0) + 6.0,
-                rail_width(w) + 6.0,
+                bar + strip + 12.0,
+                h - portrait_keys(w, h).block_top + 8.0,
+                8.0,
             )
         }
     };
@@ -5494,17 +5543,28 @@ pub fn run(app: AndroidApp) {
                             // Not while a preview runs: that frame is the film.
                             // In landscape the keys are a row along the foot,
                             // so the strip starts at the screen edge.
-                            let rail = if w > h * 1.15 { 8.0 } else { rail_width(w) };
+                            let portrait = w <= h * 1.15;
                             let pad = (w * 0.014).clamp(16.0, 34.0);
-                            let bh = (h * 0.048).clamp(26.0, 42.0);
-                            let bx = rail + pad * 0.4;
-                            let bw = (w - bx - pad).max(60.0);
+                            let bh = if portrait {
+                                (h * 0.030).clamp(20.0, 30.0)
+                            } else {
+                                (h * 0.048).clamp(26.0, 42.0)
+                            };
+                            let bx = if portrait { 8.0 } else { 8.0 };
+                            let bw = if portrait {
+                                (w * 0.52).max(120.0)
+                            } else {
+                                (w - bx - pad).max(60.0)
+                            };
                             // Above the key row in landscape, or the strip
                             // lands on top of the keys it is reporting on.
+                            // Portrait: under the title bar, where it is out
+                            // of the frame's way. Landscape: above the key row,
+                            // which is the only place it is not on the keys.
                             let by = if w > h * 1.15 {
                                 h - (h * 0.17).clamp(52.0, 110.0) - pad * 0.5 - bh - 6.0
                             } else {
-                                h - bh - pad * 0.5
+                                (h * 0.075).max(72.0) + 4.0
                             };
                             push_rect(
                                 &mut verts,

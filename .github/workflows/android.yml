@@ -299,44 +299,27 @@ jobs:
             sleep 10
             adb exec-out screencap -p > editor-35s.png || true
             # Taps, because a key that draws and does nothing is not a key.
-            # The menu key is the three dots at the title bar's right end, and
-            # the first slot of the object panel is where the panel puts it for
-            # a 640x320 window. The app's trace names whatever was hit, so the
-            # picture and the trace line together are proof, not a guess.
-            # The first-run hint takes the first tap, so it is spent here and
-            # kept as a frame of its own.
-            adb shell input tap 320 200
+            # The editor is portrait now, so on this 640x320 display the window
+            # is 320x640: the hint takes the first tap, ADD is the first key of
+            # the foot row, and the three dots sit at the title bar's right.
+            adb shell input tap 160 320
             sleep 2
             adb exec-out screencap -p > editor-ready.png || true
-            # ADD, the first key of the foot row: 16..109 across, 258..312 down.
-            adb shell input tap 62 285
+            adb shell input tap 39 606
             sleep 3
             adb exec-out screencap -p > editor-added.png || true
-            # The three dots at the title bar's right end.
-            adb shell input tap 570 36
+            adb shell input tap 270 36
             sleep 3
             adb exec-out screencap -p > editor-menu.png || true
-            # The same editor at a phone's shape, because 640x320 is a 320dp
-            # window and no phone looks like that. mdpi here, so pixels are dp.
-            adb shell wm size 873x393
-            adb shell wm density 160
-            adb shell am force-stop com.mostafa.scenestudiorust
-            adb shell am start -n com.mostafa.scenestudiorust/.SceneActivity
-            sleep 14
-            adb exec-out screencap -p > phone-landscape.png || true
-            adb shell input tap 96 345
-            sleep 3
-            adb exec-out screencap -p > phone-landscape-added.png || true
+            # A modern phone's shape, without restarting the app: the activity
+            # takes the configuration change and the surface resizes.
             adb shell wm size 393x873
-            adb shell am force-stop com.mostafa.scenestudiorust
-            adb shell am start -n com.mostafa.scenestudiorust/.SceneActivity
-            sleep 14
+            adb shell wm density 160
+            sleep 10
             adb exec-out screencap -p > phone-portrait.png || true
-            adb shell input tap 120 250
-            sleep 2
-            adb exec-out screencap -p > phone-portrait-hint-off.png || true
-            adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1 || true
-            adb pull /sdcard/ui.xml ui.xml || true
+            adb shell input tap 48 831
+            sleep 3
+            adb exec-out screencap -p > phone-portrait-added.png || true
             python3 tools/emulator_check.py pixel red.png || true
             python3 tools/emulator_check.py pixel editor.png || true
             adb logcat -d -s SceneStudioRS > logcat.txt || true
@@ -360,10 +343,8 @@ jobs:
             editor-menu.png
             editor-added.png
             editor-ready.png
-            phone-landscape.png
-            phone-landscape-added.png
             phone-portrait.png
-            phone-portrait-hint-off.png
+            phone-portrait-added.png
             early.txt
             lifecycle.txt
             ui.xml
