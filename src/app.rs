@@ -714,6 +714,19 @@ fn portrait_keys(w: f32, h: f32) -> PortraitKeys {
     PortraitKeys { pad, gap, size, wide, total, x0, row_y, krow, key_y, block_top }
 }
 
+/// The band of chips under the status strip in portrait: the export shape, the
+/// length, the quality, the scene list, the models, the shot count and the two
+/// set controls. In portrait there is no room beside the frame, so they go in
+/// two rows above it instead of a column over it.
+fn portrait_chip_h(w: f32, h: f32) -> f32 {
+    (h * 0.030).clamp(20.0, 32.0)
+}
+
+fn portrait_chip_band(w: f32, h: f32) -> f32 {
+    let _ = w;
+    portrait_chip_h(w, h) * 2.0 + 8.0
+}
+
 fn build_buttons(width: f32, height: f32, open: bool, scroll: f32, move_label: &'static str, shot_label: &'static str, ease_label: &'static str, play_label: &'static str, playing: bool) -> Vec<Button> {
     // A running preview is the one mode with no chrome: no rail, no keys, no
     // sheet, and the whole screen is the stop key, so the tools come back with
@@ -875,9 +888,36 @@ fn build_buttons(width: f32, height: f32, open: bool, scroll: f32, move_label: &
     // it used to be, and the sun controls keep their room on the left.
     // Three chips share the width: on a 320dp phone the old fixed 120 each ran
     // off the right edge.
-    let chip_w = (width * 0.28).clamp(70.0, 200.0);
-    // Below the status strip, which now sits under the title bar.
-    let chip_y = (height * 0.075).max(72.0) + 36.0;
+    // Three chips share the width, and in portrait the whole set of them goes
+    // in two rows above the frame: a column down the right edge drew straight
+    // over the picture, which is the one thing that has to stay clear.
+    let portrait = width <= height * 1.15;
+    let chip_w = if portrait {
+        (width - 16.0 - 18.0) / 4.0
+    } else {
+        (width * 0.28).clamp(70.0, 200.0)
+    };
+    let chip_y = if portrait {
+        (height * 0.075).max(72.0) + (height * 0.030).clamp(20.0, 30.0) + 10.0
+    } else {
+        (height * 0.075).max(72.0) + 36.0
+    };
+    let chip_h = if portrait { portrait_chip_h(width, height) } else { key };
+    let chip_step = chip_h + 6.0;
+    // Where the nth chip sits: four across in portrait, three across the right
+    // in landscape.
+    let chip_xy = |i: usize| -> (f32, f32) {
+        if portrait {
+            let col = i % 4;
+            let row = i / 4;
+            (8.0 + col as f32 * (chip_w + 6.0), chip_y + row as f32 * chip_step)
+        } else {
+            (
+                width - pad - chip_w * (3 - i) as f32 - gap * (2 - i) as f32,
+                chip_y,
+            )
+        }
+    };
     for (i, (action, label)) in [
         (Action::Aspect, "SIZE"),
         (Action::Length, "LEN"),
@@ -886,92 +926,65 @@ fn build_buttons(width: f32, height: f32, open: bool, scroll: f32, move_label: &
     .into_iter()
     .enumerate()
     {
+        let (cx, cy) = chip_xy(i);
         out.push(Button {
-            x: width - pad - chip_w * (3 - i) as f32 - gap * (2 - i) as f32,
-            y: chip_y,
+            x: cx,
+            y: cy,
             w: chip_w,
-            h: key,
+            h: chip_h,
             action,
             label,
             shape: 0.0,
             tint: [0.09, 0.11, 0.15, 0.92],
             icon: [0.0; 4],
             bg: 0.0,
-            // A chip carries a value above its caption, so its caption stays
-            // under the value rather than growing into it.
-            lpx: (key * 0.030).clamp(2.4, 5.0),
+            lpx: (chip_h * 0.030).clamp(2.2, 5.0),
             mid: false,
         });
     }
-    // The scene list: one chip under the export options.
-    out.push(Button {
-        x: width - pad - chip_w,
-        y: chip_y + key + gap,
-        w: chip_w,
-        h: key * 0.82,
-        action: Action::Scenes,
-        label: "SCENES",
-        shape: 0.0,
-        tint: [0.09, 0.11, 0.15, 0.92],
-        icon: [0.0; 4],
-        bg: 0.0,
-        lpx: (key * 0.82 * 0.034).clamp(2.4, 6.0),
-        mid: false,
-    });
-    // The look of the set, under the list: the backdrop tone and whether the
-    // floor keeps its grid. Two chips, same size as the ones above them.
-    // The shot count, where the other state lives: a chip that reports and
-    // does nothing when tapped. He can count his shots without exporting, and
-    // no key has to carry two meanings to tell him.
-    out.push(Button {
-        x: width - pad - chip_w,
-        y: chip_y + key + gap + (key * 0.82 + gap) * 2.0,
-        w: chip_w,
-        h: key * 0.82,
-        action: Action::Status,
-        label: shot_label,
-        shape: 0.0,
-        tint: [0.09, 0.11, 0.15, 0.92],
-        icon: [0.0; 4],
-        bg: 0.0,
-        lpx: (key * 0.82 * 0.034).clamp(2.4, 6.0),
-        mid: false,
-    });
-    for (i, (action, label)) in [(Action::Backdrop, "BACK"), (Action::Floor, "FLOOR")]
-        .into_iter()
-        .enumerate()
     {
+        let (cx, cy) = chip_xy(3);
         out.push(Button {
-            x: width - pad - chip_w,
-            y: chip_y + key + gap + (key * 0.82 + gap) * (3 + i) as f32,
+            x: cx,
+            y: cy,
             w: chip_w,
-            h: key * 0.82,
+            h: chip_h,
+            action: Action::Scenes,
+            label: "SCENES",
+            shape: 0.0,
+            tint: [0.09, 0.11, 0.15, 0.92],
+            icon: [0.0; 4],
+            bg: 0.0,
+            lpx: (chip_h * 0.030).clamp(2.2, 5.0),
+            mid: false,
+        });
+    }
+    // The rest of the chips, in the same grid: the shot count (which reports
+    // and does nothing when tapped), the object library, and the two controls
+    // for the look of the set.
+    let rest: [(Action, &'static str); 4] = [
+        (Action::Status, shot_label),
+        (Action::Objects, "MODELS"),
+        (Action::Backdrop, "BACK"),
+        (Action::Floor, "FLOOR"),
+    ];
+    for (n, (action, label)) in rest.into_iter().enumerate() {
+        let (cx, cy) = chip_xy(4 + n);
+        out.push(Button {
+            x: cx,
+            y: cy,
+            w: chip_w,
+            h: chip_h,
             action,
             label,
             shape: 0.0,
             tint: [0.09, 0.11, 0.15, 0.92],
             icon: [0.0; 4],
             bg: 0.0,
-            lpx: (key * 0.82 * 0.034).clamp(2.4, 6.0),
+            lpx: (chip_h * 0.030).clamp(2.2, 5.0),
             mid: false,
         });
     }
-    // The object library, under the scene list: opens the picker, which holds
-    // the objects built into the app and the row for a model read from a file.
-    out.push(Button {
-        x: width - pad - chip_w,
-        y: chip_y + key + gap + key * 0.82 + gap,
-        w: chip_w,
-        h: key * 0.82,
-        action: Action::Objects,
-        label: "MODELS",
-        shape: 0.0,
-        tint: [0.09, 0.11, 0.15, 0.92],
-        icon: [0.0; 4],
-        bg: 0.0,
-        lpx: (key * 0.82 * 0.034).clamp(2.4, 6.0),
-        mid: false,
-    });
     out
 }
 
@@ -2250,7 +2263,7 @@ fn preview_box(w: f32, h: f32, aspect: u8, sheet_open: bool, playing: bool) -> (
             let bar = (h * 0.075).max(72.0);
             let strip = (h * 0.030).clamp(20.0, 30.0);
             (
-                bar + strip + 12.0,
+                bar + strip + portrait_chip_band(w, h) + 14.0,
                 h - portrait_keys(w, h).block_top + 8.0,
                 8.0,
             )
@@ -5551,11 +5564,7 @@ pub fn run(app: AndroidApp) {
                                 (h * 0.048).clamp(26.0, 42.0)
                             };
                             let bx = if portrait { 8.0 } else { 8.0 };
-                            let bw = if portrait {
-                                (w * 0.52).max(120.0)
-                            } else {
-                                (w - bx - pad).max(60.0)
-                            };
+                            let bw = (w - bx - 8.0).max(60.0);
                             // Above the key row in landscape, or the strip
                             // lands on top of the keys it is reporting on.
                             // Portrait: under the title bar, where it is out
