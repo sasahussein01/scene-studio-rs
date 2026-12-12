@@ -1000,6 +1000,23 @@ impl Renderer {
             t
         };
         let targets = vec![create_target(&gl, width.max(1), height.max(1))];
+        unsafe {
+            // Every framebuffer this renderer binds, checked once, with its
+            // name: an incomplete framebuffer makes every draw into it invalid
+            // and the error arrives far from the cause.
+            for (name, fbo) in [("scene target", targets[0].fbo)] {
+                gl.bind_framebuffer(glow::FRAMEBUFFER, Some(fbo));
+                let status = gl.check_framebuffer_status(glow::FRAMEBUFFER);
+                log::info!(
+                    "{} framebuffer {:#06x} at {}x{}",
+                    name,
+                    status,
+                    width.max(1),
+                    height.max(1)
+                );
+            }
+            gl.bind_framebuffer(glow::FRAMEBUFFER, None);
+        }
         let white = unsafe {
             let t = gl.create_texture().expect("white tex");
             gl.bind_texture(glow::TEXTURE_2D, Some(t));
@@ -1266,6 +1283,14 @@ impl Renderer {
             let mut shadow_on = 0.0f32;
             if let Some(sh) = &self.shadow {
                 if !self.safe {
+                // The scene pass leaves the shadow map bound to unit 1, and its
+                // depth texture is the attachment of this framebuffer. Drawing
+                // into a framebuffer while a texture attached to it is bound to
+                // a sampler is a feedback loop, and GL says so with
+                // INVALID_OPERATION (0x502) on the draw. Unbind it first.
+                gl.active_texture(glow::TEXTURE1);
+                gl.bind_texture(glow::TEXTURE_2D, None);
+                gl.active_texture(glow::TEXTURE0);
                 gl.bind_framebuffer(glow::FRAMEBUFFER, Some(sh.fbo));
                 gl.viewport(0, 0, sh.size, sh.size);
                 gl.clear(glow::DEPTH_BUFFER_BIT);
