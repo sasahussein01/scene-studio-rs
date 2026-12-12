@@ -16,7 +16,11 @@ s = s.replace(
     'android:name=".SceneActivity"\n            android:exported="false"',
     'android:name=".SceneActivity"\n            android:exported="true"',
 )
+s = s.replace(
+    'android:name=".EditorActivity"\n            android:exported="false"',
+    'android:name=".EditorActivity"\n            android:exported="true"',
+)
 if s == before:
-    sys.exit('SceneActivity block not found in ' + PATH)
+    sys.exit('neither editor block found in ' + PATH)
 open(PATH, 'w', encoding='utf-8').write(s)
-print('SceneActivity is exported for the emulator build')
+print('the editors are exported for the emulator build')
