@@ -710,6 +710,10 @@ pub struct Renderer {
     post_prog: glow::Program,
     ui_prog: glow::Program,
     shadow_prog: glow::Program,
+    /// The last GL error this frame, and which pass raised it. The app's
+    /// fallback reads it, so checking here does not hide the error from the
+    /// thing that decides whether this renderer can draw at all.
+    stage_error: u32,
     shadow: Option<Shadow>,
     meshes: Vec<Mesh>,
     /// The built-in objects, by slot.
@@ -1051,6 +1055,7 @@ impl Renderer {
             post_prog,
             ui_prog,
             shadow_prog,
+            stage_error: 0,
             shadow,
             meshes,
             library,
@@ -1234,6 +1239,13 @@ impl Renderer {
     }
 
     /// The end-pose markers on or off. The export draws with them off.
+    /// The GL error the passes saw this frame, and zero after it is read.
+    pub fn take_stage_error(&mut self) -> u32 {
+        let e = self.stage_error;
+        self.stage_error = 0;
+        e
+    }
+
     pub fn set_markers(&mut self, on: bool) {
         self.markers = on;
     }
@@ -1797,6 +1809,14 @@ impl Renderer {
             }
             gl.bind_vertex_array(None);
 
+            // Which pass raised it. The error used to be read once, after both
+            // passes had run, so "the scene pass failed" could have meant the
+            // post pass and there was no way to tell from the record.
+            let scene_err = gl.get_error();
+            if scene_err != 0 {
+                log::warn!("gl error {:#x} after the scene pass", scene_err);
+                self.stage_error = scene_err;
+            }
             gl.bind_framebuffer(glow::FRAMEBUFFER, None);
             // Outside the box is not the film: clear it so a smaller box never
             // shows the last frame's leftovers round its edges.
@@ -1892,6 +1912,11 @@ impl Renderer {
             drew();
             gl.draw_arrays(glow::TRIANGLES, 0, 3);
             gl.bind_vertex_array(None);
+            let post_err = gl.get_error();
+            if post_err != 0 {
+                log::warn!("gl error {:#x} after the post pass", post_err);
+                self.stage_error = post_err;
+            }
             gl.enable(glow::DEPTH_TEST);
         }
     }

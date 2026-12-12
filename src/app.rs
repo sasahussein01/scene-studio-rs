@@ -5188,7 +5188,17 @@ pub fn run(app: AndroidApp) {
                         }
                         }
                         if let Some(g) = &gl {
-                            let err = unsafe { g.get_error() };
+                            // What the passes recorded, so the fallback still
+                            // sees an error the renderer already read.
+                            let staged = match r {
+                                Backend::Full(rf) => rf.take_stage_error(),
+                                Backend::Simple(_) => 0,
+                            };
+                            let err = if staged != 0 {
+                                staged
+                            } else {
+                                unsafe { g.get_error() }
+                            };
                             if err != 0 {
                                 last_gl_error = err;
                                 trace::line(&format!("scene pass raised GL error {:#x}", err));
