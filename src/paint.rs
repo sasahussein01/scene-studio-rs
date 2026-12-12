@@ -51,6 +51,8 @@ pub const WINDOW_RGB_565: i32 = 4;
 #[link(name = "android")]
 extern "C" {
     fn ANativeWindow_getFormat(window: *mut c_void) -> i32;
+    fn ANativeWindow_getWidth(window: *mut c_void) -> i32;
+    fn ANativeWindow_getHeight(window: *mut c_void) -> i32;
     fn ANativeWindow_setBuffersGeometry(
         window: *mut c_void,
         width: i32,
@@ -376,6 +378,20 @@ pub fn window_format(window: *mut c_void) -> i32 {
 /// window whose format its config presents to, so this is the lever when a
 /// surface will not attach, and its answer is worth reading rather than
 /// assuming.
+pub fn window_width(window: *mut c_void) -> i32 {
+    if window.is_null() {
+        return -1;
+    }
+    unsafe { ANativeWindow_getWidth(window) }
+}
+
+pub fn window_height(window: *mut c_void) -> i32 {
+    if window.is_null() {
+        return -1;
+    }
+    unsafe { ANativeWindow_getHeight(window) }
+}
+
 pub fn set_window_format(window: *mut c_void, format: i32) -> i32 {
     if window.is_null() {
         return -1;

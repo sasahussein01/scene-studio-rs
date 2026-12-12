@@ -21,6 +21,7 @@ import android.os.Looper;
 import android.util.Log;
 import android.util.TypedValue;
 import android.view.Gravity;
+import android.view.SurfaceView;
 import android.view.View;
 import android.view.ViewGroup;
 import android.text.Editable;
@@ -84,6 +85,9 @@ public class SceneActivity extends NativeActivity implements Runnable,
     private boolean stopped;
 
     private native int nativeStage();
+
+    /** The SurfaceView's surface: a Surface when it exists, null when it is gone. */
+    static native void nativeSurface(android.view.Surface surface);
 
     // ---------------------------------------------------------------- trace
     // A Java-side record of the editor's life. Java cannot be broken by
@@ -224,6 +228,17 @@ public class SceneActivity extends NativeActivity implements Runnable,
             return;
         }
         readout = buildReadout();
+        // The editor draws into this view's surface, not into the activity's own
+        // window: the Java window path displays correctly on this phone and the
+        // activity window path never has.
+        try {
+            SurfaceView view = new SurfaceView(this);
+            view.getHolder().addCallback(new EditorSurface());
+            setContentView(view);
+            life("editor: SurfaceView attached, the native side draws into its surface");
+        } catch (Throwable t) {
+            lifeThrowable("SurfaceView", t);
+        }
         life("onCreate returned: the native entry point ran without throwing");
         handler.postDelayed(this, 80);
     }

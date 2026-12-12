@@ -23,6 +23,7 @@ mod obj;
 mod paint;
 mod readout;
 mod rawprobe;
+mod surfaceview;
 mod png;
 mod scenes;
 mod shapes;

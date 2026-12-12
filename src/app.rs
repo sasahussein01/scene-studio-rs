@@ -2903,6 +2903,9 @@ pub fn run(app: AndroidApp) {
     // The raw triangle: the smallest test of the window itself, built once.
     let mut raw: Option<crate::rawprobe::RawTriangle> = None;
     let mut raw_tried = false;
+    // Which SurfaceView surface we are drawing into. A new one means the old
+    // EGL surface is gone with it.
+    let mut surface_gen = crate::surfaceview::generation();
     let mut camera = Camera::new();
     // A file, a folder or a saved scene can only be trusted so far: if reading
     // the startup state panics, the app opens on an empty scene instead of
@@ -3099,6 +3102,29 @@ pub fn run(app: AndroidApp) {
         // paint cannot be followed by an attach in the same iteration: a
         // queue locked by paint and then attached by EGL is a queue neither
         // of them expects.
+        // The SurfaceView can hand over a new window at any moment. A different
+        // generation means the surface under the one we hold has gone, so it is
+        // released and a fresh EGL surface is put on the new window.
+        let gen_now = crate::surfaceview::generation();
+        if gen_now != surface_gen {
+            surface_gen = gen_now;
+            if !window_surface.is_null() {
+                if let Some(e) = &egl {
+                    e.release_current();
+                    e.destroy_surface(window_surface);
+                }
+                window_surface = std::ptr::null_mut();
+                surface_format_set = false;
+                surface_tried_565 = false;
+                renderer = None;
+                built_surface = false;
+                renderer_pending = true;
+                crate::early::mark("surfaceview: generation changed, EGL surface rebuilt");
+            } else {
+                crate::early::mark("surfaceview: generation changed, no EGL surface yet");
+            }
+            created = true;
+        }
         let want_paint = window_surface.is_null()
             && !created
             && !destroyed
@@ -3146,7 +3172,10 @@ pub fn run(app: AndroidApp) {
                 next_surface_try = Instant::now() + Duration::from_millis(300);
                 match app.native_window() {
                     Some(window) => {
-                        let ptr = window.ptr().as_ptr() as *mut c_void;
+                        let activity_ptr = window.ptr().as_ptr() as *mut c_void;
+                        // The SurfaceView's window when Java has given us one,
+                        // the activity's own otherwise.
+                        let ptr = crate::surfaceview::window_or(activity_ptr);
                         let (s, why) = match attach_surface(
                                 &mut egl,
                                 ptr,
@@ -3169,6 +3198,26 @@ pub fn run(app: AndroidApp) {
                                 None => (1, 1),
                             };
                             trace::line(&format!("surface ready {}x{}", w, h));
+                            {
+                                // Which surface is this, and is it the one the
+                                // loop swaps? A swap into a surface nobody
+                                // composites returns success and shows nothing.
+                                let egl_size = egl.as_ref().map(|e| e.surface_size(s));
+                                let stype = egl.as_ref().map(|e| e.surface_type()).unwrap_or(-1);
+                                crate::early::mark(&format!(
+                                    "surface identity: created {:#x}, swapping {:#x}, same {}, egl size {:?}, window {}x{} format {}, config surface type {:#06x} (window bit {}), from surfaceview {}",
+                                    s as usize,
+                                    window_surface as usize,
+                                    s == window_surface,
+                                    egl_size,
+                                    crate::paint::window_width(ptr),
+                                    crate::paint::window_height(ptr),
+                                    crate::paint::window_format(ptr),
+                                    stype,
+                                    (stype & 0x0004) != 0,
+                                    crate::surfaceview::has_surfaceview(),
+                                ));
+                            }
                             // A context is current for the first time here, so
                             // this is the first moment the GL function table
                             // can be read at all.
@@ -5878,6 +5927,26 @@ pub fn run(app: AndroidApp) {
                         crate::early::mark(&format!(
                             "raw triangle drawn {}x{} in {}, gl error {:#06x}",
                             rw, rh, crate::rawprobe::COLOUR, err
+                        ));
+                        // What is actually in the buffer we are about to hand
+                        // to the compositor. Green here and black on the glass
+                        // means the drawing is right and the presentation is
+                        // the fault.
+                        let mut px = [0u8; 4];
+                        unsafe {
+                            g.read_pixels(
+                                rw / 2,
+                                rh / 2,
+                                1,
+                                1,
+                                glow::RGBA,
+                                glow::UNSIGNED_BYTE,
+                                glow::PixelPackData::Slice(Some(&mut px)),
+                            );
+                        }
+                        crate::early::mark(&format!(
+                            "centre pixel before swap reads R{} G{} B{} A{}",
+                            px[0], px[1], px[2], px[3]
                         ));
                     }
                 }

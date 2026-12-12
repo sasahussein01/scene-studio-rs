@@ -103,8 +103,9 @@ jobs:
           JAR="$ANDROID_HOME/platforms/android-34/android.jar"
           rm -rf javaout out && mkdir -p javaout out/dex
           javac -source 8 -target 8 -nowarn -classpath "$JAR" -d javaout \
-            android/ExportService.java android/HomeActivity.java \
-            android/NewProjectMarker.java android/SceneActivity.java
+            android/EditorSurface.java android/ExportService.java \
+            android/HomeActivity.java android/NewProjectMarker.java \
+            android/SceneActivity.java
           # This toolchain cannot take anonymous classes or lambdas: d8 dies
           # inside its dex writer with a NullPointerException on the class,
           # instead of telling you. Keep the Java plain - the activity itself

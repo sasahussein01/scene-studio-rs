@@ -248,6 +248,19 @@ impl Egl {
         }
     }
 
+    /// The config's EGL_SURFACE_TYPE bits: EGL_WINDOW_BIT set means this config
+    /// can present to a window at all.
+    pub fn surface_type(&self) -> EGLint {
+        unsafe {
+            let mut v: EGLint = 0;
+            if eglGetConfigAttrib(self.display, self.config, EGL_SURFACE_TYPE, &mut v) == 0 {
+                -1
+            } else {
+                v
+            }
+        }
+    }
+
     pub fn visual_id(&self) -> EGLint {
         self.visual_id
     }
