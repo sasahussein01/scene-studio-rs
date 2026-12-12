@@ -22,6 +22,12 @@ import android.view.SurfaceHolder;
  * anonymous classes.
  */
 public class EditorSurface implements SurfaceHolder.Callback {
+    private final SceneActivity owner;
+
+    EditorSurface(SceneActivity owner) {
+        this.owner = owner;
+    }
+
     @Override
     public void surfaceCreated(SurfaceHolder holder) {
         // A SurfaceView is translucent by default (format -3), which gives the
@@ -30,9 +36,9 @@ public class EditorSurface implements SurfaceHolder.Callback {
         try {
             holder.setFormat(android.graphics.PixelFormat.OPAQUE);
         } catch (Throwable t) {
-            SceneActivity.noteSurfaceProblem("setFormat OPAQUE failed: " + t);
+            owner.noteSurfaceProblem("setFormat OPAQUE failed: " + t);
         }
-        SceneActivity.noteSurfaceFormat(holder.getSurfaceFrame().width(),
+        owner.noteSurfaceFormat(holder.getSurfaceFrame().width(),
                 holder.getSurfaceFrame().height(), holder.getSurface().toString());
         paintRed(holder);
         SceneActivity.nativeSurface(holder.getSurface());
@@ -58,13 +64,13 @@ public class EditorSurface implements SurfaceHolder.Callback {
                 c.drawColor(Color.RED);
             }
         } catch (Throwable t) {
-            SceneActivity.noteSurfaceProblem("canvas red frame failed: " + t);
+            owner.noteSurfaceProblem("canvas red frame failed: " + t);
         } finally {
             if (c != null) {
                 try {
                     holder.unlockCanvasAndPost(c);
                 } catch (Throwable t) {
-                    SceneActivity.noteSurfaceProblem("canvas post failed: " + t);
+                    owner.noteSurfaceProblem("canvas post failed: " + t);
                 }
             }
         }

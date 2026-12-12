@@ -90,13 +90,13 @@ public class SceneActivity extends NativeActivity implements Runnable,
     static native void nativeSurface(android.view.Surface surface);
 
     /** Called from the surface callback when the Canvas frame cannot be drawn. */
-    static void noteSurfaceProblem(String what) {
+    void noteSurfaceProblem(String what) {
         android.util.Log.e("SceneStudioRS", what);
         life("editor: " + what);
     }
 
     /** The surface the callback handed over, in words the record can keep. */
-    static void noteSurfaceFormat(int width, int height, String surface) {
+    void noteSurfaceFormat(int width, int height, String surface) {
         life("editor: surface " + width + "x" + height + " " + surface);
     }
 
@@ -104,7 +104,7 @@ public class SceneActivity extends NativeActivity implements Runnable,
     // A Java-side record of the editor's life. Java cannot be broken by
     // anything the native side does, so this says exactly how far the framework
     // got even when the native library writes nothing at all.
-    private void life(String what) {
+    void life(String what) {
         String line = new SimpleDateFormat("HH:mm:ss.SSS", Locale.US).format(new Date())
                 + " " + what;
         Log.i(TAG, "life: " + line);
@@ -245,7 +245,7 @@ public class SceneActivity extends NativeActivity implements Runnable,
         try {
             FrameLayout root = new FrameLayout(this);
             SurfaceView view = new SurfaceView(this);
-            view.getHolder().addCallback(new EditorSurface());
+            view.getHolder().addCallback(new EditorSurface(this));
             root.addView(view, new FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.MATCH_PARENT));
