@@ -896,6 +896,26 @@ fn build_buttons(width: f32, height: f32, open: bool, scroll: f32, move_label: &
     if width > height * 1.15 {
         return build_buttons_landscape(width, height, open, scroll, move_label, shot_label, ease_label, play_label, playing);
     }
+    // An open sheet is the screen in portrait: it runs from under the title bar
+    // to the foot, and the chips, the key grid and the action row are all
+    // underneath it. Drawing them through it put the sheet's words on top of
+    // the chips and the chips on top of the sheet, which is what the layout
+    // guard caught. The sheet carries every one of those controls as a row.
+    if open {
+        let mut out = Vec::new();
+        push_menu_and_sheet(
+            &mut out,
+            width,
+            height,
+            open,
+            scroll,
+            shot_label,
+            move_label,
+            ease_label,
+            play_label,
+        );
+        return out;
+    }
     // Big controls with real hit targets: the toolbar is the thing he
     // complained was too small, so it is sized from the screen. The numbers
     // come from portrait_keys so the preview box ends where these begin.
