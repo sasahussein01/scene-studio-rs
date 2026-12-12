@@ -5444,7 +5444,13 @@ pub fn run(app: AndroidApp) {
                             let bh = (h * 0.048).clamp(26.0, 42.0);
                             let bx = rail + pad * 0.4;
                             let bw = (w - bx - pad).max(60.0);
-                            let by = h - bh - pad * 0.5;
+                            // Above the key row in landscape, or the strip
+                            // lands on top of the keys it is reporting on.
+                            let by = if w > h * 1.15 {
+                                h - (h * 0.17).clamp(52.0, 110.0) - pad * 0.5 - bh - 6.0
+                            } else {
+                                h - bh - pad * 0.5
+                            };
                             push_rect(
                                 &mut verts,
                                 bx,
