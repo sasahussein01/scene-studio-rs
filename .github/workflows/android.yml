@@ -284,67 +284,55 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -accel off
           script: |
             set -x
-            # His phone's shape, not the emulator's 640x320: mdpi here, so
-            # pixels are dp, and 393x873 is a modern phone upright.
-            # His phone's own geometry: a Samsung SM-A725F reports a
-            # 1080x2314 surface at density 450, which is 384x823dp. The
-            # emulator's 393x873 was nine points wider and fifty taller, and
-            # nine points has broken this layout before.
-            # His phone is 384x823dp. The emulator clamps an override to twice
-            # its physical panel, so 1080x2314 is refused and it silently keeps
-            # 640x1280. What matters to a layout in dp is the dp size, so the
-            # display is set to 384x823 at mdpi, where a pixel is a dp, and the
-            # bars are forced in dp: a 24dp status bar and a 48dp gesture bar.
-            # Whether screencap works at all on this image, before any
-            # override: every frame from the last run came back empty, so the
-            # first question is the capture path and not the app.
+            # His phone is a Samsung SM-A725F: 1080x2314 at density 450,
+            # which is 384x823dp. This emulator's panel is 320x640 and it
+            # refuses an override wider than its own, so the dp geometry is
+            # reached at mdpi, where one pixel is one dp, and then turned on
+            # its side. Whether screencap works at all on this image, before
+            # any override: the first capture is a question about the capture
+            # path, not about the app.
             adb exec-out screencap -p > boot.png || true
             adb shell dumpsys display > display.txt || true
+            # His phone on its side: 384x823dp upright is 823x384dp landscape,
+            # which is the geometry the editor is being built for. The display
+            # is set upright at mdpi and then rotated, because an 823-wide
+            # override is refused on a 320-wide panel and a rotation is not.
             adb shell wm size 384x823
             adb shell wm density 160
-            sleep 3
+            adb shell settings put system accelerometer_rotation 0 || true
+            adb shell cmd window user-rotation lock 1 || true
+            adb shell settings put system user_rotation 1 || true
+            sleep 5
             adb exec-out screencap -p > sized.png || true
+            adb shell wm size >> display.txt || true
             adb install -r scenestudio-emulator.apk
             adb shell am start -n com.mostafa.scenestudiorust/.HomeActivity
             sleep 10
             adb exec-out screencap -p > home.png || true
             # The editor is started directly: the manifest is exported for this
             # build, so no button has to be found and tapped.
-            # The Java editor, with the system bars a phone has: the emulator
-            # image has no SystemUI, so the insets are forced to the values a
-            # Samsung SM-A725F reports, in pixels at density 450.
+            # Landscape puts the bars on the long edges: a 24dp status bar at
+            # the top and a 48dp gesture bar at the bottom, forced, because the
+            # emulator image has no SystemUI to report its own.
             adb shell setprop debug.scenestudio.insets 0,24,0,48
-            # The app writes its own window to a PNG as well: screencap on this
-            # image returns an empty buffer, and a screen nobody can photograph
-            # cannot be checked before it is shown.
+            # The app writes its own frame to a PNG as well: screencap on this
+            # image returns an empty buffer at this size, and a screen nobody
+            # can photograph cannot be checked before it is shown.
             adb shell setprop debug.scenestudio.dumpframe 1
             adb shell am start -n com.mostafa.scenestudiorust/.DesignActivity
-            # One second in, the Canvas red frame should be up; thirteen
-            # seconds in, the EGL surface has had the window for ten.
-            sleep 1
-            adb exec-out screencap -p > red.png || true
-            sleep 9
-            adb exec-out screencap -p > editor-10s.png || true
-            sleep 15
+            # Software GL needs a while for the first frame, and the viewport
+            # read-back rides on it.
+            sleep 12
             adb exec-out screencap -p > editor.png || true
-            sleep 10
-            adb exec-out screencap -p > editor-35s.png || true
-            # Taps, because a key that draws and does nothing is not a key.
-            # This run is a phone's shape from the start (393x873 at mdpi), so
-            # the window is the whole screen: the hint takes the first tap, ADD
-            # is the first key of the foot row, and the three dots sit at the
-            # title bar's right.
-            sleep 2
-            adb exec-out screencap -p > editor-ready.png || true
-            # ADD, the first of the five action keys along the foot.
-            adb shell input tap 43 737
-            sleep 3
+            # A key that draws and does nothing is not a key: the rail's second
+            # tool adds an object, and the frame after it should show one more.
+            adb shell input tap 26 153
+            sleep 4
             adb exec-out screencap -p > editor-added.png || true
-            adb shell input tap 43 737
+            # The overflow, which should do nothing to the scene.
+            adb shell input tap 806 24
             sleep 3
             adb exec-out screencap -p > editor-menu.png || true
-            adb exec-out screencap -p > phone-portrait.png || true
-            python3 tools/emulator_check.py pixel red.png || true
             python3 tools/emulator_check.py pixel editor.png || true
             # The whole log this time, not just our tag: a crash in the Java
             # editor is an AndroidRuntime line, and filtering by our tag threw
@@ -356,7 +344,8 @@ jobs:
             adb shell wm density >> wm-size.txt || true
             adb root || true
             sleep 3
-            adb pull /data/data/com.mostafa.scenestudiorust/files/frame.png frame.png || true
+            adb pull /data/data/com.mostafa.scenestudiorust/files/frame-main.png frame-main.png || true
+            adb pull /data/data/com.mostafa.scenestudiorust/files/frame-after.png frame-after.png || true
             adb shell cat /data/data/com.mostafa.scenestudiorust/files/early.txt > early.txt || true
             adb shell cat /data/data/com.mostafa.scenestudiorust/files/lifecycle.txt > lifecycle.txt || true
             adb shell dumpsys SurfaceFlinger --list > surfaces.txt || true
@@ -391,7 +380,8 @@ jobs:
             logcat-full.txt
             activities.txt
             wm-size.txt
-            frame.png
+            frame-main.png
+            frame-after.png
             boot.png
             sized.png
             display.txt

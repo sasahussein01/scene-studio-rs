@@ -21,20 +21,51 @@ import javax.microedition.khronos.opengles.GL10;
  * here is the scene: a ground grid and the objects, lit by one sun.
  */
 public class SceneView extends GLSurfaceView {
+    /** Where a read-back frame goes, for a screen that cannot be photographed. */
+    public interface FrameSink {
+        void onFrame(android.graphics.Bitmap frame);
+    }
+
     private final Scene scene;
     private final SceneRenderer renderer;
+    private FrameSink sink;
 
     public SceneView(Context context, Scene scene) {
         super(context);
         this.scene = scene;
         setEGLContextClientVersion(2);
-        renderer = new SceneRenderer(scene);
+        renderer = new SceneRenderer(scene, this);
         setRenderer(renderer);
-        setRenderMode(GLSurfaceView.RENDERMODE_WHEN_DIRTY);
+        // Continuous, because a viewport that only redraws when something is
+        // dirty has nothing to hand a read-back at an arbitrary moment.
+        setRenderMode(GLSurfaceView.RENDERMODE_CONTINUOUSLY);
+    }
+
+    public void setFrameSink(FrameSink sink) {
+        this.sink = sink;
+        renderer.grab = sink != null;
+    }
+
+    /** Hands a read-back to the sink on the UI thread. Named, not anonymous. */
+    static class Deliver implements Runnable {
+        private final FrameSink sink;
+        private final android.graphics.Bitmap frame;
+
+        Deliver(FrameSink sink, android.graphics.Bitmap frame) {
+            this.sink = sink;
+            this.frame = frame;
+        }
+
+        public void run() {
+            sink.onFrame(frame);
+        }
     }
 
     static class SceneRenderer implements GLSurfaceView.Renderer {
         private final Scene scene;
+        private final SceneView view;
+        boolean grab;
+        private int surfW, surfH;
         private int prog;
         private int aPos, aNrm, uMvp, uModel, uColor, uSun, uEye;
         private final Map<Integer, Mesh> meshes = new HashMap<Integer, Mesh>();
@@ -48,8 +79,9 @@ public class SceneView extends GLSurfaceView {
         private int frames;
         private long windowStart;
 
-        SceneRenderer(Scene scene) {
+        SceneRenderer(Scene scene, SceneView view) {
             this.scene = scene;
+            this.view = view;
         }
 
         private static final String VS =
@@ -102,6 +134,8 @@ public class SceneView extends GLSurfaceView {
 
         @Override
         public void onSurfaceChanged(GL10 unused, int w, int h) {
+            surfW = w;
+            surfH = h;
             GLES20.glViewport(0, 0, w, h);
             float aspect = h > 0 ? (float) w / (float) h : 1f;
             Matrix.perspectiveM(proj, 0, 45f, aspect, 0.1f, 200f);
@@ -156,6 +190,50 @@ public class SceneView extends GLSurfaceView {
                 GLES20.glUniform3f(uColor, o.r, o.g, o.b);
                 m.draw(aPos, aNrm);
             }
+
+            if (grab) {
+                android.graphics.Bitmap frame = readBack(surfW, surfH);
+                if (frame != null && view.sink != null) {
+                    view.post(new Deliver(view.sink, frame));
+                }
+            }
+        }
+
+        /**
+         * The frame as it was drawn, read straight out of GL.
+         *
+         * The emulator's screencap comes back black at this display size, so
+         * the only dependable picture of the viewport is the one the renderer
+         * reads out of its own framebuffer. Rows come back bottom-up.
+         */
+        private android.graphics.Bitmap readBack(int w, int h) {
+            if (w <= 0 || h <= 0) {
+                return null;
+            }
+            java.nio.ByteBuffer buf = java.nio.ByteBuffer.allocateDirect(w * h * 4);
+            buf.order(java.nio.ByteOrder.nativeOrder());
+            GLES20.glReadPixels(0, 0, w, h, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, buf);
+            int err = GLES20.glGetError();
+            if (err != 0) {
+                SceneLog.line("renderer: read-back error 0x" + Integer.toHexString(err));
+            }
+            int[] px = new int[w * h];
+            byte[] row = new byte[w * 4];
+            for (int y = 0; y < h; y++) {
+                buf.position((h - 1 - y) * w * 4);
+                buf.get(row);
+                int base = y * w;
+                for (int x = 0; x < w; x++) {
+                    int r = row[x * 4] & 0xff;
+                    int g = row[x * 4 + 1] & 0xff;
+                    int b = row[x * 4 + 2] & 0xff;
+                    px[base + x] = 0xff000000 | (r << 16) | (g << 8) | b;
+                }
+            }
+            android.graphics.Bitmap bmp = android.graphics.Bitmap.createBitmap(
+                    w, h, android.graphics.Bitmap.Config.ARGB_8888);
+            bmp.setPixels(px, 0, w, 0, 0, w, h);
+            return bmp;
         }
 
         private Mesh mesh(int id) {
