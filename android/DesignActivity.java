@@ -78,7 +78,9 @@ public class DesignActivity extends Activity
         // close, or the room is a speck in a letterbox.
         scene.camDist = 3.0f;
         scene.camPitch = 0.42f;
+        scene.lookX = 0.4f;
         scene.lookY = 1.0f;
+        scene.lookZ = -0.1f;
 
         view = new SceneView(this, scene);
         view.setBackgroundColor(PAGE);
@@ -221,8 +223,8 @@ public class DesignActivity extends Activity
         Switch grid = new Switch(this);
         grid.setChecked(true);
         grid.setThumbTintList(ColorStateList.valueOf(ACCENT));
-        grid.setTrackTintList(ColorStateList.valueOf(0x4DD9803A));
-        gridRow.addView(grid, new LinearLayout.LayoutParams(dp(48), dp(24)));
+        grid.setTrackTintList(ColorStateList.valueOf(0xFFD8D1C6));
+        gridRow.addView(grid, new LinearLayout.LayoutParams(dp(52), dp(26)));
         LinearLayout.LayoutParams gp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         gp.topMargin = dp(8);

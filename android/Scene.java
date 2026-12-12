@@ -40,7 +40,9 @@ public class Scene {
 
     public final List<Obj> objects = new ArrayList<Obj>();
     /** Camera orbit: yaw, pitch, distance, and the point it looks at. */
-    public float camYaw = 0.6f, camPitch = 0.35f, camDist = 6.5f, lookY = 0.8f;
+    public float camYaw = 0.6f, camPitch = 0.35f, camDist = 6.5f;
+    /** The point the camera looks at: the middle of the room, not the origin. */
+    public float lookX = 0f, lookY = 0.8f, lookZ = 0f;
     public int nextColor = 0;
 
     private static final float[][] PALETTE = {

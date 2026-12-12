@@ -119,7 +119,7 @@ public class SceneView extends GLSurfaceView {
             // The viewport sits on a warm off-white page, so the scene's own
             // background belongs to the same family rather than reading as a
             // dark hole cut in a light card.
-            GLES20.glClearColor(0.965f, 0.945f, 0.906f, 1f);
+            GLES20.glClearColor(0.949f, 0.922f, 0.875f, 1f);
             GLES20.glEnable(GLES20.GL_DEPTH_TEST);
             GLES20.glDisable(GLES20.GL_CULL_FACE);
             prog = build(VS, FS);
@@ -166,8 +166,8 @@ public class SceneView extends GLSurfaceView {
             float cx = (float) (Math.cos(scene.camYaw) * Math.cos(scene.camPitch)) * scene.camDist;
             float cy = (float) Math.sin(scene.camPitch) * scene.camDist;
             float cz = (float) (Math.sin(scene.camYaw) * Math.cos(scene.camPitch)) * scene.camDist;
-            Matrix.setLookAtM(viewM, 0, cx, cy + scene.lookY, cz,
-                    0f, scene.lookY, 0f, 0f, 1f, 0f);
+            Matrix.setLookAtM(viewM, 0, cx + scene.lookX, cy + scene.lookY, cz + scene.lookZ,
+                    scene.lookX, scene.lookY, scene.lookZ, 0f, 1f, 0f);
             Matrix.multiplyMM(vp, 0, proj, 0, viewM, 0);
 
             GLES20.glUniform3f(uSun, 0.45f, 0.78f, 0.42f);
@@ -253,8 +253,10 @@ public class SceneView extends GLSurfaceView {
 
         /** A 16x16 grid on the floor, two triangles a cell. */
         private static float[] gridVerts() {
-            int n = 16;
-            float half = 8f;
+            // Twelve cells over twelve units: a smaller floor keeps the far
+            // edge inside the frame, where a line is still a line.
+            int n = 12;
+            float half = 6f;
             float step = half * 2f / n;
             // Two lines an iteration, six vertices a line, six floats a vertex:
             // the first version sized this for one line an iteration and the
