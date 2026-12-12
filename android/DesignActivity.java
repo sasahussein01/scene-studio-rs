@@ -202,7 +202,10 @@ public class DesignActivity extends Activity implements Runnable {
         row.addView(gridLabel, weight(1f));
         Switch grid = new Switch(this);
         grid.setChecked(true);
+        // The thumb is the accent; the track is the accent at a fifth of its
+        // strength, so the switch reads as on without a second full colour.
         grid.setThumbTintList(ColorStateList.valueOf(ACCENT));
+        grid.setTrackTintList(ColorStateList.valueOf(0x33E8A33D));
         // wrap() is match-parent width, which in a row took the whole row and
         // left the label zero wide.
         // 52x32: a switch measured any smaller clips its own thumb, which
