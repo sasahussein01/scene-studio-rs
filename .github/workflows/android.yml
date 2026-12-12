@@ -283,8 +283,12 @@ jobs:
             set -x
             # His phone's shape, not the emulator's 640x320: mdpi here, so
             # pixels are dp, and 393x873 is a modern phone upright.
-            adb shell wm size 393x873
-            adb shell wm density 160
+            # His phone's own geometry: a Samsung SM-A725F reports a
+            # 1080x2314 surface at density 450, which is 384x823dp. The
+            # emulator's 393x873 was nine points wider and fifty taller, and
+            # nine points has broken this layout before.
+            adb shell wm size 1080x2314
+            adb shell wm density 450
             sleep 3
             adb install -r scenestudio-emulator.apk
             adb shell am start -n com.mostafa.scenestudiorust/.HomeActivity
@@ -308,13 +312,13 @@ jobs:
             # the window is the whole screen: the hint takes the first tap, ADD
             # is the first key of the foot row, and the three dots sit at the
             # title bar's right.
-            adb shell input tap 196 436
+            adb shell input tap 540 1157
             sleep 2
             adb exec-out screencap -p > editor-ready.png || true
-            adb shell input tap 48 831
+            adb shell input tap 131 2199
             sleep 3
             adb exec-out screencap -p > editor-added.png || true
-            adb shell input tap 338 36
+            adb shell input tap 950 87
             sleep 3
             adb exec-out screencap -p > editor-menu.png || true
             adb exec-out screencap -p > phone-portrait.png || true
