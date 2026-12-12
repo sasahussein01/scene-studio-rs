@@ -171,7 +171,7 @@ public class DesignActivity extends Activity implements Runnable {
     private View controls() {
         LinearLayout column = new LinearLayout(this);
         column.setOrientation(LinearLayout.VERTICAL);
-        column.setPadding(dp(20), dp(4), dp(20), dp(4));
+        column.setPadding(dp(20), dp(6), dp(20), dp(10));
 
         TextView heading = new TextView(this);
         heading.setText("Light");
@@ -205,9 +205,13 @@ public class DesignActivity extends Activity implements Runnable {
         grid.setThumbTintList(ColorStateList.valueOf(ACCENT));
         // wrap() is match-parent width, which in a row took the whole row and
         // left the label zero wide.
-        row.addView(grid, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        column.addView(row, wrap());
+        // 52x32: a switch measured any smaller clips its own thumb, which
+        // reads as a broken control rather than a small one.
+        row.addView(grid, new LinearLayout.LayoutParams(dp(52), dp(32)));
+        LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        rlp.topMargin = dp(6);
+        column.addView(row, rlp);
         return column;
     }
 
