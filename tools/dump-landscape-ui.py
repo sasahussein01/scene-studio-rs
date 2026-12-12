@@ -29,8 +29,16 @@ enum ExportState { Idle, Running(Job), Finished(()) }
 struct SceneFile { sun_el:f32, sun_az:f32, sun_warm:f32, export_aspect:u8, export_seconds:i32, export_quality:u8, backdrop:u8, floor_grid:bool, shots:Vec<()>, title:Option<Title>, lights:Vec<()>, music:Option<String>, music_volume:f32, music_muted:bool }
 #[derive(Default)]
 struct Title { text:String, place:u8 }
-struct Scene{ file: SceneFile, menu_open:bool, panel_scroll:f32, playing:bool }
+struct Scene{ file: SceneFile, menu_open:bool, panel_scroll:f32, playing:bool, cubes:Vec<()> }
 mod demo { pub const CREDITS: [&str; 0] = []; }
+// The layout guard is inert in this harness: the checks it makes are the ones
+// the harness itself makes, on the real rects, and it needs no GL to do it.
+mod layout {
+    pub fn rect(_name: &str, _x: f32, _y: f32, _w: f32, _h: f32) {}
+    pub fn too_wide(_name: &str, _measured: f32, _room: f32) -> bool { false }
+    pub fn begin() {}
+    pub fn report() {}
+}
 '''
 head='''
 fn main() {
@@ -41,7 +49,7 @@ fn main() {
     let _playing_env = std::env::var("PLAYING").is_ok();
     // SCROLL moves the sheet, so a row below the fold can be looked at.
     let scroll:f32 = std::env::var("SCROLL").ok().and_then(|v| v.parse().ok()).unwrap_or(0.0);
-    let scene = Scene { file: SceneFile { sun_az:args[3].parse().unwrap(), sun_el:args[4].parse().unwrap(), sun_warm:args[5].parse().unwrap(), export_aspect:0, export_seconds:10, shots:Vec::new(), title:None, export_quality:0, backdrop:0, floor_grid:true, lights:Vec::new(), music:None, music_volume:0.8, music_muted:false }, menu_open:open, panel_scroll:scroll, playing:_playing_env };
+    let scene = Scene { file: SceneFile { sun_az:args[3].parse().unwrap(), sun_el:args[4].parse().unwrap(), sun_warm:args[5].parse().unwrap(), export_aspect:0, export_seconds:10, shots:Vec::new(), title:None, export_quality:0, backdrop:0, floor_grid:true, lights:Vec::new(), music:None, music_volume:0.8, music_muted:false }, menu_open:open, panel_scroll:scroll, playing:_playing_env, cubes:Vec::new() };
     let path_note = "GLES3";
     let export_state=ExportState::Idle;
     // NOTE=1 draws the note card the app shows after an export, with the words
@@ -78,11 +86,18 @@ fn main() {
         // a control that appears or vanishes in the closed state is noticed
         // here rather than on his phone.
         assert_eq!(chit.len(),7,"closed chrome has {} targets @ {}x{}",chit.len(),w,h);
-        let rail = rail_width(w);
-        let bar = (h*0.075).max(72.0);
+        // The rule is that no key sits over the scene, and the scene is the
+        // preview box, so the box is what the keys are tested against. It used
+        // to test against "left of the rail or above the title bar", which was
+        // the old landscape arrangement written into the check itself: when the
+        // keys moved to a row along the foot, the check failed while nothing
+        // was over the frame.
+        let (sbx, sby, sbw, sbh) = preview_box(w,h,0,false,false);
         for b in chit.iter() {
-            assert!(b.y+b.h<=bar+0.01 || b.x+b.w<=rail+0.01,
-                    "a key sits over the scene while the panel is shut @ {}x{}",w,h);
+            let over = b.x < sbx+sbw && sbx < b.x+b.w && b.y < sby+sbh && sby < b.y+b.h;
+            assert!(!over,
+                    "a key sits over the scene while the panel is shut @ {}x{}: key at {:.0},{:.0} {:.0}x{:.0} vs frame at {:.0},{:.0} {:.0}x{:.0}",
+                    w,h,b.x,b.y,b.w,b.h,sbx,sby,sbw,sbh);
         }
         if open {
             // The sheet gains rows as the editor grows; the checks that matter
@@ -97,7 +112,11 @@ fn main() {
         // Everything in the sheet stays in the sheet: nothing touches its
         // edge, and nothing runs off the bottom of it.
         let (px,py,pw,ph)=panel_rect(w,h);
-        for b in hit_buttons.iter().filter(|b| b.x >= px - 0.01 && b.y >= py - 0.01) {
+        // The keys along the foot are chrome, not sheet rows: they are allowed
+        // to sit below the sheet's bottom edge, and they are what the filter
+        // has to exclude or it reads its own toolbar as a row that escaped.
+        let foot_top = h - (h*0.17).clamp(52.0,110.0) - 20.0;
+        for b in hit_buttons.iter().filter(|b| b.x >= px - 0.01 && b.y >= py - 0.01 && b.y < foot_top) {
             assert!(b.x>=px-0.01 && b.x+b.w<=px+pw+0.01 && b.y>=py-0.01 && b.y+b.h<=py+ph+0.01,
                     "{} leaves the panel @ {}x{}",b.label,w,h);
         }
@@ -249,7 +268,8 @@ version='const VERSION_TEXT: &str = "%s";\n%s' % (
 source= (stub+f'#[path="{root}/src/font.rs"] mod font;\n#[path="{root}/src/ui_font.rs"] mod ui_font;\n#[path="{root}/src/shapes.rs"] mod shapes;\n'+version+'\n'
         +cut('#[derive(Clone, Copy, PartialEq)]','/// A camera pose')
         +cut('struct Button {','enum ExportState {')
-        +cut('struct ObjectUi {', 'fn build_buttons(')
+        +cut('/// Where the portrait keys live, computed once.', 'fn build_buttons(')
+        +cut('struct ObjectUi {', '/// The keys for the state the frame is being drawn from.')
         +cut('fn build_buttons(', '/// Take a copy')
         +cut('fn push_text(', 'fn distance_between(')
         +cut('fn panel_rect(', 'fn dial_centre(')
@@ -260,7 +280,7 @@ source= (stub+f'#[path="{root}/src/font.rs"] mod font;\n#[path="{root}/src/ui_fo
         +cut('fn aspect_name(', '\n}',s.index('fn aspect_name('))+'\n}\n'
         +cut('fn quality_name(', '\n}',s.index('fn quality_name('))+'\n}\n'
         +cut('fn backdrop_name(', '\n}',s.index('fn backdrop_name('))+'\n}\n'
-        +head+cut('let mut verts = Vec::new();','// What the selected object',s.index('let (w, h) = (dw as f32, dh as f32);'))
+        +head+cut('let mut verts = Vec::new();','// What the selected object',s.index('let (ww, wh) = r.dims();'))
         +startup_call
         +cut('for b in &buttons {','if hint {')+tail)
 

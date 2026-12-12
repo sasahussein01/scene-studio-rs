@@ -1002,6 +1002,19 @@ fn build_buttons(width: f32, height: f32, open: bool, scroll: f32, move_label: &
     out
 }
 
+/// The landscape keys' row height, and the band it occupies at the foot of the
+/// window. One place, because the keys, the sheet's bottom edge and the preview
+/// box all have to agree or a key ends up on the frame by three points.
+fn foot_row_h(w: f32, h: f32) -> f32 {
+    let _ = w;
+    (h * 0.17).clamp(52.0, 110.0)
+}
+
+fn foot_band_h(w: f32, h: f32) -> f32 {
+    let pad = (w * 0.014).clamp(16.0, 34.0);
+    foot_row_h(w, h) + pad * 0.5 + 8.0
+}
+
 /// The rail width: the one number both the buttons and the dial agree on.
 fn rail_width(width: f32) -> f32 {
     (width * 0.045).clamp(96.0, 148.0)
@@ -1067,7 +1080,7 @@ fn build_buttons_landscape(width: f32, height: f32, open: bool, scene_scroll: f3
     // and the height is what a rail cannot spare, so the same six keys lie in
     // a row, sized from the height there is: a 26-pixel square down the left
     // edge is a key you cannot hit with a thumb.
-    let row_h = (height * 0.17).clamp(52.0, 110.0);
+    let row_h = foot_row_h(width, height);
     let key_w = ((width - pad * 2.0 - gap * 5.0) / 6.0).min(row_h * 1.75);
     let row_y = height - row_h - pad * 0.5;
     let slpx = (row_h * 0.10).clamp(1.5, 2.6);
@@ -1544,7 +1557,11 @@ fn panel_rect(w: f32, h: f32) -> (f32, f32, f32, f32) {
     let bar_h = (h * 0.075).max(72.0);
     let pw = (w * 0.26).clamp(320.0, 460.0);
     let top = bar_h + pad;
-    (w - pad - pw, top, pw, (h - top - pad).max(120.0))
+    // In landscape the keys are a row along the foot, so the sheet ends above
+    // it: a sheet that ran to the bottom of the screen put its last rows under
+    // the toolbar, where they could be neither read nor tapped.
+    let foot = if w > h * 1.15 { foot_band_h(w, h) } else { 0.0 };
+    (w - pad - pw, top, pw, (h - top - pad - foot).max(120.0))
 }
 
 /// Padding inside the sheet. Nothing touches its edge.
@@ -2285,7 +2302,7 @@ fn preview_box(w: f32, h: f32, aspect: u8, sheet_open: bool, playing: bool) -> (
             // the foot and keeps the full width.
             (
                 (h * 0.075).max(72.0) + 8.0,
-                (h * 0.17).clamp(52.0, 110.0) + 14.0,
+                foot_band_h(w, h),
                 8.0,
             )
         } else {
@@ -5661,7 +5678,7 @@ pub fn run(app: AndroidApp) {
                             // of the frame's way. Landscape: above the key row,
                             // which is the only place it is not on the keys.
                             let by = if w > h * 1.15 {
-                                h - (h * 0.17).clamp(52.0, 110.0) - pad * 0.5 - bh - 6.0
+                                h - foot_band_h(w, h) - bh - 6.0
                             } else {
                                 (h * 0.075).max(72.0) + 4.0
                             };

@@ -2096,7 +2096,12 @@ fn create_shadow(gl: &glow::Context, size: i32) -> Option<Shadow> {
             Some(tex),
             0,
         );
-        gl.draw_buffer(glow::NONE);
+        // glDrawBuffer does not exist in OpenGL ES at all, and glow's loader
+        // panics on a function the driver never provided: "called glDrawBuffer
+        // but it was not loaded". That panic was the whole reason the phone has
+        // been running the fallback renderer. ES 3 has glDrawBuffers, plural,
+        // and that is what this needs: one colour attachment, none.
+        gl.draw_buffers(&[glow::NONE]);
         gl.read_buffer(glow::NONE);
         let status = gl.check_framebuffer_status(glow::FRAMEBUFFER);
         gl.bind_framebuffer(glow::FRAMEBUFFER, None);
