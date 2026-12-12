@@ -102,11 +102,20 @@ pub fn report() {
                 if !overlap {
                     continue;
                 }
-                // A key and the caption inside it are meant to overlap: that
-                // is what a caption is.
-                if a.name.strip_prefix("key:") == Some(b.name.as_str())
-                    || b.name.strip_prefix("key:") == Some(a.name.as_str())
-                {
+                // A container and the thing inside it are meant to overlap:
+                // that is what a caption is, and what a strip is. A chip that
+                // merely sticks into the frame is not contained by it, so the
+                // frame stays a plain rectangle.
+                let contains = |outer: &Rect, inner: &Rect| {
+                    outer.x <= inner.x + 0.5
+                        && outer.y <= inner.y + 0.5
+                        && outer.x + outer.w >= inner.x + inner.w - 0.5
+                        && outer.y + outer.h >= inner.y + inner.h - 0.5
+                };
+                let is_container = |r: &Rect| {
+                    r.name.starts_with("key:") || r.name == "strip"
+                };
+                if (is_container(a) && contains(a, b)) || (is_container(b) && contains(b, a)) {
                     continue;
                 }
                 // Touching edges are not an overlap.

@@ -332,6 +332,9 @@ jobs:
             # A run whose layout guard found an overlap or a caption that does
             # not fit is a failed run.
             python3 tools/layout_check.py early.txt
+            # The trace file can lose its tail while the app is still writing,
+            # so the log is checked too: a guard line in either one is a fault.
+            python3 tools/layout_check.py logcat.txt
 
       - uses: actions/upload-artifact@v4
         if: always()
