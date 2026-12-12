@@ -109,6 +109,19 @@ public class DesignActivity extends Activity implements Runnable {
                             .append(" w").append(child.getWidth());
                 }
                 SceneLog.line("design: controls " + inner.toString().trim());
+                if (column.getChildCount() > 2 && column.getChildAt(2) instanceof ViewGroup) {
+                    ViewGroup row = (ViewGroup) column.getChildAt(2);
+                    if (row.getChildCount() > 1 && row.getChildAt(1) instanceof Switch) {
+                        Switch sw = (Switch) row.getChildAt(1);
+                        android.graphics.drawable.Drawable thumb = sw.getThumbDrawable();
+                        android.graphics.drawable.Drawable track = sw.getTrackDrawable();
+                        SceneLog.line("design: switch view " + sw.getWidth() + "x" + sw.getHeight()
+                                + " thumb " + (thumb == null ? "none"
+                                        : thumb.getIntrinsicWidth() + "x" + thumb.getIntrinsicHeight())
+                                + " track " + (track == null ? "none"
+                                        : track.getIntrinsicWidth() + "x" + track.getIntrinsicHeight()));
+                    }
+                }
             }
             root.draw(new android.graphics.Canvas(bmp));
             java.io.File out = new java.io.File(getFilesDir(), "frame.png");
@@ -208,9 +221,10 @@ public class DesignActivity extends Activity implements Runnable {
         grid.setTrackTintList(ColorStateList.valueOf(0x33E8A33D));
         // wrap() is match-parent width, which in a row took the whole row and
         // left the label zero wide.
-        // 52x32: a switch measured any smaller clips its own thumb, which
-        // reads as a broken control rather than a small one.
-        row.addView(grid, new LinearLayout.LayoutParams(dp(52), dp(32)));
+        // The platform switch stretches its thumb to the height it is given,
+        // so a 32dp-tall view drew a 26dp thumb on a 14dp track. 26dp puts the
+        // thumb back at the 20dp the widget draws it at.
+        row.addView(grid, new LinearLayout.LayoutParams(dp(52), dp(26)));
         LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         rlp.topMargin = dp(6);
