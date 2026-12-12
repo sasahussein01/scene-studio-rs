@@ -174,7 +174,10 @@ public class SceneView extends GLSurfaceView {
             int n = 16;
             float half = 8f;
             float step = half * 2f / n;
-            float[] out = new float[(n + 1) * 4 * 2 * 6];
+            // Two lines an iteration, six vertices a line, six floats a vertex:
+            // the first version sized this for one line an iteration and the
+            // render thread died on the first frame with index 816 of 816.
+            float[] out = new float[(n + 1) * 2 * 6 * 6];
             int k = 0;
             for (int i = 0; i <= n; i++) {
                 float p = -half + i * step;

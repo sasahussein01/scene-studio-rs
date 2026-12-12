@@ -289,8 +289,13 @@ jobs:
             # 1080x2314 surface at density 450, which is 384x823dp. The
             # emulator's 393x873 was nine points wider and fifty taller, and
             # nine points has broken this layout before.
-            adb shell wm size 1080x2314
-            adb shell wm density 450
+            # His phone is 384x823dp. The emulator clamps an override to twice
+            # its physical panel, so 1080x2314 is refused and it silently keeps
+            # 640x1280. What matters to a layout in dp is the dp size, so the
+            # display is set to 384x823 at mdpi, where a pixel is a dp, and the
+            # bars are forced in dp: a 24dp status bar and a 48dp gesture bar.
+            adb shell wm size 384x823
+            adb shell wm density 160
             sleep 3
             adb install -r scenestudio-emulator.apk
             adb shell am start -n com.mostafa.scenestudiorust/.HomeActivity
@@ -301,7 +306,7 @@ jobs:
             # The Java editor, with the system bars a phone has: the emulator
             # image has no SystemUI, so the insets are forced to the values a
             # Samsung SM-A725F reports, in pixels at density 450.
-            adb shell setprop debug.scenestudio.insets 0,72,0,140
+            adb shell setprop debug.scenestudio.insets 0,24,0,48
             adb shell am start -n com.mostafa.scenestudiorust/.EditorActivity
             # One second in, the Canvas red frame should be up; thirteen
             # seconds in, the EGL surface has had the window for ten.
@@ -318,13 +323,13 @@ jobs:
             # the window is the whole screen: the hint takes the first tap, ADD
             # is the first key of the foot row, and the three dots sit at the
             # title bar's right.
-            adb shell input tap 540 1157
             sleep 2
             adb exec-out screencap -p > editor-ready.png || true
-            adb shell input tap 131 2199
+            # ADD, the first of the five action keys along the foot.
+            adb shell input tap 43 737
             sleep 3
             adb exec-out screencap -p > editor-added.png || true
-            adb shell input tap 950 87
+            adb shell input tap 43 737
             sleep 3
             adb exec-out screencap -p > editor-menu.png || true
             adb exec-out screencap -p > phone-portrait.png || true
