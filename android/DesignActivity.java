@@ -58,6 +58,10 @@ public class DesignActivity extends Activity
 
     private Scene scene;
     private SceneView view;
+    /** When set, the viewport is drawn by Filament instead of our own GLES code. */
+    private static final boolean FILAMENT = true;
+    private FilamentView fview;
+    private View viewportView;
     private View root;
     private View viewportCard;
     private TextView sizeLabel;
@@ -68,6 +72,7 @@ public class DesignActivity extends Activity
     private TextView collapseKey;
     private boolean propsFolded;
     private boolean texLoading;
+    private boolean modelLoading;
 
     private String shotName = "main";
     private boolean wantShot = true;
@@ -94,6 +99,13 @@ public class DesignActivity extends Activity
 
         view = new SceneView(this, scene);
         view.setBackgroundColor(PAGE);
+        if (FILAMENT) {
+            fview = new FilamentView(this);
+            fview.setBackgroundColor(PAGE);
+            viewportView = fview;
+        } else {
+            viewportView = view;
+        }
 
         int top = inset(1);
         int bottom = inset(3);
@@ -197,7 +209,7 @@ public class DesignActivity extends Activity
         viewportCard.setBackground(card(dp(18)));
         viewportCard.setElevation(dp(6));
         ((ViewGroup) viewportCard).setPadding(dp(8), dp(8), dp(8), dp(8));
-        ((ViewGroup) viewportCard).addView(view, match());
+        ((ViewGroup) viewportCard).addView(viewportView, match());
 
         sizeLabel = new TextView(this);
         sizeLabel.setText("viewport");
@@ -396,6 +408,10 @@ public class DesignActivity extends Activity
             return;
         }
         if (TAG_ADD.equals(what)) {
+            if (fview != null) {
+                startModelLoad();
+                return;
+            }
             scene.apply(Scene.ACTION_ADD);
         } else if (TAG_COLOR.equals(what)) {
             scene.apply(Scene.ACTION_COLOR);
@@ -405,6 +421,56 @@ public class DesignActivity extends Activity
         shotName = "after";
         shotDue = true;
         root.postDelayed(this, 400);
+    }
+
+    /** Fetches one furniture model from the library, off the UI thread. */
+    private void startModelLoad() {
+        if (modelLoading) {
+            return;
+        }
+        modelLoading = true;
+        SceneLog.line("studio: model start");
+        new Thread(new ModelLoader(this)).start();
+    }
+
+    /** The download, on its own thread; nothing here touches a view. */
+    private static final class ModelLoader implements Runnable {
+        private final DesignActivity act;
+
+        ModelLoader(DesignActivity a) {
+            act = a;
+        }
+
+        public void run() {
+            try {
+                String id = AssetStore.pickModel(act, "furniture");
+                SceneLog.line("studio: model id " + id);
+                AssetStore.Bundle b = AssetStore.fetchModel(act, id);
+                SceneLog.line("studio: model gltf " + b.gltf.length + " bytes "
+                        + b.uris.length + " files");
+                act.fview.setModel(b.gltf, b.uris, b.data);
+                act.runOnUiThread(new ModelArrived(act));
+            } catch (Exception e) {
+                SceneLog.line("studio: model failed " + e);
+                act.runOnUiThread(new ModelArrived(act));
+            }
+        }
+    }
+
+    /** Back on the UI thread: give the model a moment, then take the frame. */
+    private static final class ModelArrived implements Runnable {
+        private final DesignActivity act;
+
+        ModelArrived(DesignActivity a) {
+            act = a;
+        }
+
+        public void run() {
+            act.modelLoading = false;
+            act.shotName = "after";
+            act.shotDue = true;
+            act.root.postDelayed(act, 1500);
+        }
     }
 
     /** Fetches one texture from the library, off the UI thread. */
@@ -477,14 +543,19 @@ public class DesignActivity extends Activity
     public void run() {
         if (shotDue) {
             shotDue = false;
-            wantShot = true;
-            view.requestRender();
+            if (fview != null) {
+                fview.capture(shotName);
+            } else {
+                wantShot = true;
+                view.requestRender();
+            }
         }
-        if (sizeLabel == null || view.getWidth() <= 0) {
+        if (sizeLabel == null || viewportView.getWidth() <= 0) {
             return;
         }
-        sizeLabel.setText(view.getWidth() + " x " + view.getHeight());
-        SceneLog.line("studio: viewport " + view.getWidth() + "x" + view.getHeight()
+        sizeLabel.setText(viewportView.getWidth() + " x " + viewportView.getHeight());
+        SceneLog.line("studio: viewport " + viewportView.getWidth() + "x"
+                + viewportView.getHeight()
                 + " window " + root.getWidth() + "x" + root.getHeight()
                 + " density " + getResources().getDisplayMetrics().density);
         int[] at = new int[2];

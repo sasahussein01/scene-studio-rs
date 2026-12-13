@@ -96,6 +96,65 @@ public final class AssetStore {
         return one.getString("url");
     }
 
+    /** A glTF and every external file it names, ready for the loader. */
+    public static final class Bundle {
+        public String id;
+        public byte[] gltf;
+        public String[] uris;
+        public byte[][] data;
+    }
+
+    /** A furniture model from Poly Haven's CC0 library. */
+    public static String pickModel(Context c, String category) throws Exception {
+        String json = new String(get(c,
+                "https://api.polyhaven.com/assets?t=models&categories=" + category), "UTF-8");
+        org.json.JSONObject all = new org.json.JSONObject(json);
+        ArrayList<String> ids = new ArrayList<String>();
+        Iterator<String> it = all.keys();
+        while (it.hasNext()) {
+            ids.add(it.next());
+        }
+        Collections.sort(ids);
+        SceneLog.line("assets: " + category + " models " + ids.size());
+        return ids.isEmpty() ? null : ids.get(0);
+    }
+
+    /**
+     * The 1k glTF bundle: the .gltf plus the .bin and the jpgs it names. The
+     * loader is given bytes for every relative uri, so it never touches the
+     * network and a second load comes straight from the cache.
+     */
+    public static Bundle fetchModel(Context c, String id) throws Exception {
+        String json = new String(get(c, "https://api.polyhaven.com/files/" + id), "UTF-8");
+        org.json.JSONObject files = new org.json.JSONObject(json);
+        org.json.JSONObject gltf = files.getJSONObject("gltf").getJSONObject("1k")
+                .getJSONObject("gltf");
+        String gltfUrl = gltf.getString("url");
+        String base = gltfUrl.substring(0, gltfUrl.lastIndexOf('/') + 1);
+        Bundle b = new Bundle();
+        b.id = id;
+        b.gltf = get(c, gltfUrl);
+        org.json.JSONObject include = gltf.optJSONObject("include");
+        ArrayList<String> uris = new ArrayList<String>();
+        ArrayList<byte[]> datas = new ArrayList<byte[]>();
+        if (include != null) {
+            Iterator<String> keys = include.keys();
+            while (keys.hasNext()) {
+                String rel = keys.next();
+                org.json.JSONObject one = include.optJSONObject(rel);
+                String url = one == null ? base + rel : one.optString("url", base + rel);
+                byte[] body = get(c, url);
+                uris.add(rel);
+                datas.add(body);
+                SceneLog.line("assets: model file " + rel + " " + body.length);
+            }
+        }
+        b.uris = uris.toArray(new String[0]);
+        b.data = datas.toArray(new byte[0][]);
+        SceneLog.line("assets: model " + id + " " + b.uris.length + " files");
+        return b;
+    }
+
     private static byte[] readFile(File f) throws IOException {
         FileInputStream in = new FileInputStream(f);
         byte[] b = readStream(in);

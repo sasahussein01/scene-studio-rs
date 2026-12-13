@@ -396,7 +396,9 @@ jobs:
             # A key that draws and does nothing is not a key: the rail's second
             # tool adds an object, and the frame after it should show one more.
             adb shell input tap 23 91
-            sleep 4
+            # The add key now fetches a CC0 furniture model on demand: the
+            # glTF, its .bin and its textures. Give the download time.
+            sleep 30
             # The texture key: fetches a CC0 wood texture from the library and
             # puts it on the floor. The download takes a few seconds.
             adb shell input tap 23 171

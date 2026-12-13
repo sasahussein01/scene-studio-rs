@@ -81,18 +81,21 @@ public class FilamentView extends SurfaceView implements SurfaceHolder.Callback,
     @Override
     public void surfaceCreated(SurfaceHolder holder) {
         engine = Engine.create();
-        renderer = engine.getRenderer();
-        scene = engine.getScene();
+        renderer = engine.createRenderer();
+        scene = engine.createScene();
         view = engine.createView();
         camera = engine.createCamera(EntityManager.get().create());
 
         // A sun from the upper left with real cast shadows.
-        int sun = new LightManager.Builder(LightManager.Type.DIRECTIONAL)
+        // build() fills an existing entity in this version rather than
+        // returning one.
+        int sun = EntityManager.get().create();
+        new LightManager.Builder(LightManager.Type.DIRECTIONAL)
                 .color(1.0f, 0.96f, 0.90f)
                 .intensity(SUN_LUX)
                 .direction(-0.55f, -0.62f, -0.56f)
                 .castShadows(true)
-                .build(engine);
+                .build(engine, sun);
         scene.addEntity(sun);
 
         // Ambient from a three band spherical harmonic: sky above, warm bounce
@@ -122,7 +125,7 @@ public class FilamentView extends SurfaceView implements SurfaceHolder.Callback,
         camera.setExposure(16.0f, 1.0f / 125.0f, 100.0f);
 
         materials = new UbershaderProvider(engine);
-        loader = new AssetLoader(engine, materials);
+        loader = new AssetLoader(engine, materials, EntityManager.get());
 
         swapChain = engine.createSwapChain(holder.getSurface());
         SceneLog.line("filament: engine up surface " + width + "x" + height);
@@ -206,7 +209,13 @@ public class FilamentView extends SurfaceView implements SurfaceHolder.Callback,
             }
             resources.loadResources(asset);
             scene.addEntities(asset.getEntities());
-            bounds = asset.getBoundingBox();
+            com.google.android.filament.Box box = asset.getBoundingBox();
+            float[] centre = box.getCenter();
+            float[] half = box.getHalfExtent();
+            bounds = new float[] {
+                centre[0] - half[0], centre[1] - half[1], centre[2] - half[2],
+                centre[0] + half[0], centre[1] + half[1], centre[2] + half[2],
+            };
             SceneLog.line("filament: model " + asset.getEntities().length + " entities box "
                     + bounds[0] + "," + bounds[1] + "," + bounds[2] + " .. "
                     + bounds[3] + "," + bounds[4] + "," + bounds[5]);
