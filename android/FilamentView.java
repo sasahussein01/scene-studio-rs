@@ -95,7 +95,11 @@ public class FilamentView extends SurfaceView implements SurfaceHolder.Callback,
     }
 
     private void start() {
-        engine = Engine.create();
+        // Force the OpenGL ES 3 backend. Filament prefers Vulkan when the
+        // device advertises it, and the emulator's software Vulkan took the
+        // whole emulator down three runs in a row; ES 3 is the path that both
+        // the emulator and this phone are known to survive.
+        engine = new Engine.Builder().backend(Engine.Backend.OPENGL).build();
         renderer = engine.createRenderer();
         scene = engine.createScene();
         view = engine.createView();

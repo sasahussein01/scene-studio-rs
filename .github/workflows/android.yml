@@ -344,7 +344,7 @@ jobs:
           arch: x86_64
           disable-animations: true
           emulator-boot-timeout: 1800
-          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -accel off -memory 4096 -partition-size 4096
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -accel off
           script: |
             set -x
             # His phone is a Samsung SM-A725F: 1080x2314 at density 450,
