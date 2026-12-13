@@ -99,6 +99,16 @@ jobs:
           SCENE_ANDROID_JAR="$ANDROID_HOME/platforms/android-34/android.jar" \
             python3 tools/java_imports_check.py
 
+      # Filament 1.81 ships Java 21 class files (major 65) and the image's
+      # build-tools 34 d8 cannot read them, so install a build-tools whose d8
+      # can. aapt2 and apksigner stay on 34, where they are known good.
+      - name: Newer d8 for Filament
+        run: |
+          set -euo pipefail
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;35.0.0" > /dev/null
+          ls -d "$ANDROID_HOME"/build-tools/35.0.0
+          echo "BT_D8=$ANDROID_HOME/build-tools/35.0.0" >> "$GITHUB_ENV"
+
       # Filament: Google's physically based renderer, Apache 2.0, no key.
       # Downloaded rather than vendored, and only the arm64 and x86_64 natives
       # are packaged: the phone is arm64 and the emulator is x86_64.
@@ -136,7 +146,7 @@ jobs:
           # instead of telling you. Keep the Java plain - the activity itself
           # implements its listeners - and pass --min-api 24 so it desugars for
           # the level the app supports.
-          "$BT/d8" --release --min-api 24 --lib "$JAR" --output out/dex \
+          "$BT_D8/d8" --release --min-api 24 --lib "$JAR" --output out/dex \
             libs/filament-android.jar libs/gltfio-android.jar libs/filament-utils-android.jar \
             $(find javaout -name '*.class')
           ls -l out/dex/*.dex
@@ -275,7 +285,7 @@ jobs:
           rm -rf javaout out && mkdir -p javaout out/dex
           CP="$JAR:libs/filament-android.jar:libs/gltfio-android.jar:libs/filament-utils-android.jar"
           javac -source 8 -target 8 -nowarn -classpath "$CP" -d javaout android/*.java
-          "$BT/d8" --release --min-api 24 --lib "$JAR" --output out/dex \
+          "$BT_D8/d8" --release --min-api 24 --lib "$JAR" --output out/dex \
             libs/filament-android.jar libs/gltfio-android.jar libs/filament-utils-android.jar \
             $(find javaout -name '*.class')
           ls -l out/dex/*.dex
