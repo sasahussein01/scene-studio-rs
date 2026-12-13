@@ -418,6 +418,8 @@ public class FilamentView extends SurfaceView implements SurfaceHolder.Callback,
             }
             Texture equirect = new Texture.Builder()
                     .sampler(Texture.Sampler.SAMPLER_2D)
+                    .width(img.width)
+                    .height(img.height)
                     .format(Texture.InternalFormat.RGB16F)
                     .levels(levels)
                     .usage(Texture.Usage.DEFAULT | Texture.Usage.GEN_MIPMAPPABLE)
