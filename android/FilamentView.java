@@ -51,7 +51,7 @@ public class FilamentView extends SurfaceView implements SurfaceHolder.Callback,
     private static final float SUN_LUX = 90000f;
     private static final float AMBIENT = 7000f;
     /** An indoor studio HDRI, in lux, on top of the sun. */
-    private static final float ENV_LUX = 20000f;
+    private static final float ENV_LUX = 45000f;
 
     private Engine engine;
     private Renderer renderer;
@@ -178,6 +178,7 @@ public class FilamentView extends SurfaceView implements SurfaceHolder.Callback,
         loader = new AssetLoader(engine, materials, EntityManager.get());
 
         addFloor();
+        addWall();
         swapChain = engine.createSwapChain(getHolder().getSurface());
         SceneLog.line("filament: engine up surface " + width + "x" + height);
         running = true;
@@ -317,6 +318,81 @@ public class FilamentView extends SurfaceView implements SurfaceHolder.Callback,
     }
 
     /** The floor quad: 8x8 units at y = 0, one material, no textures. */
+    /**
+     * A wall behind the chair, so the floor ends somewhere.
+     *
+     * Same one-quad glTF as the floor, wound so its normal faces the camera.
+     * The numbers are duplicated rather than shared: the floor works and I am
+     * not touching it to save four lines.
+     */
+    private void addWall() {
+        try {
+            byte[] gltf = wallGltf().getBytes("UTF-8");
+            ByteBuffer json = ByteBuffer.allocateDirect(gltf.length);
+            json.put(gltf);
+            json.position(0);
+            FilamentAsset wall = loader.createAsset(json);
+            if (wall == null) {
+                SceneLog.line("filament: wall asset null");
+                return;
+            }
+            ResourceLoader resources = new ResourceLoader(engine);
+            ByteBuffer bin = ByteBuffer.allocateDirect(wallBin().length);
+            bin.put(wallBin());
+            bin.position(0);
+            resources.addResourceData("wall.bin", bin);
+            resources.loadResources(wall);
+            scene.addEntities(wall.getEntities());
+            SceneLog.line("filament: wall " + wall.getEntities().length + " entities 30x8");
+        } catch (Throwable t) {
+            SceneLog.line("filament: wall failed " + t);
+        }
+    }
+
+    private static String wallGltf() {
+        return "{"
+                + "\"asset\":{\"version\":\"2.0\"},"
+                + "\"scene\":0,"
+                + "\"scenes\":[{\"nodes\":[0]}],"
+                + "\"nodes\":[{\"mesh\":0}],"
+                + "\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0,"
+                + "\"NORMAL\":1},\"indices\":2,\"material\":0}]}],"
+                + "\"materials\":[{\"name\":\"wall\",\"pbrMetallicRoughness\":{"
+                + "\"baseColorFactor\":[0.80,0.76,0.70,1.0],"
+                + "\"metallicFactor\":0.0,\"roughnessFactor\":0.9}}],"
+                + "\"buffers\":[{\"uri\":\"wall.bin\",\"byteLength\":108}],"
+                + "\"bufferViews\":["
+                + "{\"buffer\":0,\"byteOffset\":0,\"byteLength\":48,\"target\":34962},"
+                + "{\"buffer\":0,\"byteOffset\":48,\"byteLength\":48,\"target\":34962},"
+                + "{\"buffer\":0,\"byteOffset\":96,\"byteLength\":12,\"target\":34963}],"
+                + "\"accessors\":["
+                + "{\"bufferView\":0,\"componentType\":5126,\"count\":4,\"type\":\"VEC3\","
+                + "\"min\":[-15.0,0.0,-3.0],\"max\":[15.0,8.0,-3.0]},"
+                + "{\"bufferView\":1,\"componentType\":5126,\"count\":4,\"type\":\"VEC3\"},"
+                + "{\"bufferView\":2,\"componentType\":5123,\"count\":6,\"type\":\"SCALAR\"}]"
+                + "}";
+    }
+
+    private static byte[] wallBin() {
+        java.nio.ByteBuffer b = java.nio.ByteBuffer.allocate(108);
+        b.order(java.nio.ByteOrder.LITTLE_ENDIAN);
+        float[] positions = {-15f, 0f, -3f, 15f, 0f, -3f, 15f, 8f, -3f, -15f, 8f, -3f};
+        for (int i = 0; i < positions.length; i++) {
+            b.putFloat(positions[i]);
+        }
+        for (int i = 0; i < 4; i++) {
+            b.putFloat(0f);
+            b.putFloat(0f);
+            b.putFloat(1f);
+        }
+        // Counter-clockwise seen from +z, which is where the camera stands.
+        short[] indices = {0, 1, 2, 0, 2, 3};
+        for (int i = 0; i < indices.length; i++) {
+            b.putShort(indices[i]);
+        }
+        return b.array();
+    }
+
     private static String floorGltf() {
         return "{"
                 + "\"asset\":{\"version\":\"2.0\"},"
@@ -448,7 +524,11 @@ public class FilamentView extends SurfaceView implements SurfaceHolder.Callback,
             toSpecular.destroy();
             engine.destroyTexture(equirect);
 
+            // Irradiance from the same cubemap: with reflections alone the
+            // shadow side stayed black, because the diffuse term then reads
+            // the tail of the specular chain.
             IndirectLight next = new IndirectLight.Builder()
+                    .irradiance(cube)
                     .reflections(refl)
                     .intensity(ENV_LUX)
                     .build(engine);
