@@ -427,6 +427,7 @@ jobs:
             adb pull /data/data/com.mostafa.scenestudiorust/files/frame-folded.png frame-folded.png || true
             adb pull /data/data/com.mostafa.scenestudiorust/files/frame-open.png frame-open.png || true
             adb pull /data/data/com.mostafa.scenestudiorust/files/frame-tex.png frame-tex.png || true
+            adb pull /data/data/com.mostafa.scenestudiorust/files/frame-win-after.png frame-win-after.png || true
             adb shell cat /data/data/com.mostafa.scenestudiorust/files/early.txt > early.txt || true
             adb shell cat /data/data/com.mostafa.scenestudiorust/files/lifecycle.txt > lifecycle.txt || true
             adb shell dumpsys SurfaceFlinger --list > surfaces.txt || true
@@ -466,6 +467,7 @@ jobs:
             frame-folded.png
             frame-open.png
             frame-tex.png
+            frame-win-after.png
             boot.png
             sized.png
             display.txt

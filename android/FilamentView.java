@@ -2,10 +2,12 @@ package com.mostafa.scenestudiorust;
 
 import android.content.Context;
 import android.graphics.Bitmap;
+import android.graphics.Canvas;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.PixelCopy;
 import android.view.SurfaceHolder;
+import android.view.View;
 import android.view.SurfaceView;
 
 import com.google.android.filament.Camera;
@@ -408,13 +410,23 @@ public class FilamentView extends SurfaceView implements SurfaceHolder.Callback,
                     .order(ByteOrder.nativeOrder()).asFloatBuffer();
             buf.put(img.rgb);
             buf.position(0);
+            // The prefilter insists the equirectangular source carries a full
+            // mip chain: log2(width) + 1 levels, all of them allocated, and
+            // generated from the level zero upload below.
+            int levels = 1;
+            while ((1 << (levels - 1)) < img.width) {
+                levels++;
+            }
             Texture equirect = new Texture.Builder()
                     .sampler(Texture.Sampler.SAMPLER_2D)
                     .format(Texture.InternalFormat.RGB16F)
+                    .levels(levels)
+                    .usage(Texture.Usage.DEFAULT | Texture.Usage.GEN_MIPMAPPABLE)
                     .build(engine);
             // The nine argument form: level, x, y, z, width, height, depth.
             equirect.setImage(engine, 0, 0, 0, 0, img.width, img.height, 1,
                     new Texture.PixelBufferDescriptor(buf, Texture.Format.RGB, Texture.Type.FLOAT));
+            equirect.generateMipmaps(engine);
 
             prefilter = new IBLPrefilterContext(engine);
             IBLPrefilterContext.EquirectangularToCubemap toCube =
@@ -447,7 +459,8 @@ public class FilamentView extends SurfaceView implements SurfaceHolder.Callback,
             SceneLog.line("filament: env up " + ENV_LUX + " lux");
         } catch (Throwable t) {
             // Keep the harmonic ambient rather than losing all fill light.
-            SceneLog.line("filament: env failed " + t);
+            SceneLog.line("filament: env failed " + t + "\n"
+                    + android.util.Log.getStackTraceString(t));
         }
     }
 
@@ -459,6 +472,44 @@ public class FilamentView extends SurfaceView implements SurfaceHolder.Callback,
         final Bitmap bitmap = Bitmap.createBitmap(getWidth(), getHeight(), Bitmap.Config.ARGB_8888);
         PixelCopy.request(this, bitmap, new CopyDone(this, bitmap, name),
                 new Handler(Looper.getMainLooper()));
+    }
+
+    /**
+     * The editor as a whole: the view tree drawn into a bitmap, with the
+     * surface pasted back in where it sits.
+     *
+     * The emulator's screencap comes back blank for the app's window on this
+     * image, so the only honest picture of the editor is one the app draws
+     * itself. A SurfaceView is a separate layer and draws nothing into a
+     * canvas, which is why the viewport has to be pasted in.
+     */
+    void writeWindow(String name, Bitmap surface) {
+        View root = getRootView();
+        if (root == null || root.getWidth() == 0) {
+            return;
+        }
+        try {
+            Bitmap whole = Bitmap.createBitmap(root.getWidth(), root.getHeight(),
+                    Bitmap.Config.ARGB_8888);
+            Canvas canvas = new Canvas(whole);
+            int[] here = new int[2];
+            int[] top = new int[2];
+            getLocationInWindow(here);
+            root.getLocationInWindow(top);
+            root.draw(canvas);
+            canvas.drawBitmap(surface, here[0] - top[0], here[1] - top[1], null);
+            ByteArrayOutputStream png = new ByteArrayOutputStream();
+            whole.compress(Bitmap.CompressFormat.PNG, 100, png);
+            File out = new File(getContext().getFilesDir(), "frame-win-" + name + ".png");
+            FileOutputStream file = new FileOutputStream(out);
+            file.write(png.toByteArray());
+            file.close();
+            SceneLog.line("filament: window " + name + " " + whole.getWidth() + "x"
+                    + whole.getHeight() + " at " + (here[0] - top[0]) + ","
+                    + (here[1] - top[1]) + " " + png.size() + " bytes");
+        } catch (Throwable t) {
+            SceneLog.line("filament: window failed " + t);
+        }
     }
 
     /** A delayed capture, as a named class: no lambdas in this toolchain. */
@@ -502,6 +553,7 @@ public class FilamentView extends SurfaceView implements SurfaceHolder.Callback,
                 file.close();
                 SceneLog.line("filament: frame " + name + " " + bitmap.getWidth() + "x"
                         + bitmap.getHeight() + " " + png.size() + " bytes");
+                owner.writeWindow(name, bitmap);
             } catch (IOException e) {
                 SceneLog.line("filament: write " + name + " failed " + e);
             }
