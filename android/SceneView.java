@@ -149,9 +149,11 @@ public class SceneView extends GLSurfaceView {
             // complete but empty on this driver, and a colour texture works
             // everywhere.
             + "  float sh = 1.0;\n"
+            + "  float pc_dbg = 0.0;\n"
             + "  if (u_shadows_on > 0.5) {\n"
             + "    vec4 sp = u_light_mvp * vec4(v_pos, 1.0);\n"
             + "    vec3 pc = sp.xyz / sp.w * 0.5 + 0.5;\n"
+            + "    pc_dbg = pc.z;\n"
             + "    if (pc.x > 0.0 && pc.x < 1.0 && pc.y > 0.0 && pc.y < 1.0 && pc.z < 1.0) {\n"
             + "      vec4 u = vec4(1.0, 0.0039215686, 0.000015378700, 0.0000000602674);\n"
             + "      float k = 0.0;\n"
@@ -181,7 +183,7 @@ public class SceneView extends GLSurfaceView {
             + "    float a = smoothstep(u_radius, u_radius * 0.20, dd);\n"
             + "    gl_FragColor = vec4(vec3(0.26, 0.22, 0.19), a * 0.40);\n"
             + "  } else {\n"
-            + "    gl_FragColor = vec4(mix(lit + s, u_bg, fade), 1.0);\n"
+            + "    gl_FragColor = vec4(u_shadows_on, sh, pc_dbg, 1.0);\n"
             + "  }\n"
             + "}\n";
 
@@ -368,6 +370,13 @@ public class SceneView extends GLSurfaceView {
             GLES20.glUseProgram(prog);
             if (!shadowPassLogged) {
                 shadowPassLogged = true;
+                float[] m = new float[16];
+                GLES20.glGetUniformfv(prog, uLightMvp, m, 0);
+                float[] on = new float[1];
+                GLES20.glGetUniformfv(prog, uShadowsOn, on, 0);
+                SceneLog.line("renderer: shadow state on " + on[0]
+                        + " m " + m[0] + "," + m[5] + "," + m[10] + "," + m[12]
+                        + "," + m[13] + "," + m[14]);
                 // Read four texels of the map back and say what is in them: the
                 // difference between an empty map and a full one is invisible in
                 // the final frame, and that is what cost two builds.
