@@ -269,13 +269,31 @@ public class SceneView extends GLSurfaceView {
                 SceneLog.line("renderer: no GL_OES_depth_texture, cast shadows off");
                 return false;
             }
+            // Which depth attachment a driver accepts is not knowable up front.
+            // ES2 allows a depth texture as the only attachment or beside a
+            // colour buffer, and it allows 16-bit or implementation-chosen
+            // depth. The emulator's first answer was INCOMPLETE_ATTACHMENT, so
+            // try the legal shapes and keep the first that is complete.
+            int[] fmts = {0x81A5, GLES20.GL_DEPTH_COMPONENT};
+            for (int a = 0; a < fmts.length; a++) {
+                for (int b = 0; b < 2; b++) {
+                    if (tryShadowTarget(fmts[a], b == 1)) {
+                        return true;
+                    }
+                }
+            }
+            SceneLog.line("renderer: no complete shadow framebuffer, cast shadows off");
+            return false;
+        }
+
+        /** One candidate depth attachment; keeps it only if it is complete. */
+        private boolean tryShadowTarget(int fmt, boolean withColor) {
             int[] t = new int[1];
             GLES20.glGenTextures(1, t, 0);
-            shadowTex = t[0];
-            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, shadowTex);
-            GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES20.GL_DEPTH_COMPONENT,
-                    SHADOW_SIZE, SHADOW_SIZE, 0, GLES20.GL_DEPTH_COMPONENT,
-                    GLES20.GL_UNSIGNED_SHORT, null);
+            int tex = t[0];
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, tex);
+            GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, fmt, SHADOW_SIZE, SHADOW_SIZE, 0,
+                    GLES20.GL_DEPTH_COMPONENT, GLES20.GL_UNSIGNED_SHORT, null);
             GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER,
                     GLES20.GL_NEAREST);
             GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER,
@@ -284,25 +302,44 @@ public class SceneView extends GLSurfaceView {
                     GLES20.GL_CLAMP_TO_EDGE);
             GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T,
                     GLES20.GL_CLAMP_TO_EDGE);
-            int[] c = new int[1];
-            GLES20.glGenRenderbuffers(1, c, 0);
-            shadowColor = c[0];
-            GLES20.glBindRenderbuffer(GLES20.GL_RENDERBUFFER, shadowColor);
-            GLES20.glRenderbufferStorage(GLES20.GL_RENDERBUFFER, GLES20.GL_RGBA4,
-                    SHADOW_SIZE, SHADOW_SIZE);
+            int col = 0;
+            if (withColor) {
+                int[] c = new int[1];
+                GLES20.glGenRenderbuffers(1, c, 0);
+                col = c[0];
+                GLES20.glBindRenderbuffer(GLES20.GL_RENDERBUFFER, col);
+                GLES20.glRenderbufferStorage(GLES20.GL_RENDERBUFFER, GLES20.GL_RGBA4,
+                        SHADOW_SIZE, SHADOW_SIZE);
+            }
             int[] f = new int[1];
             GLES20.glGenFramebuffers(1, f, 0);
-            shadowFbo = f[0];
-            GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, shadowFbo);
+            int fb = f[0];
+            GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, fb);
             GLES20.glFramebufferTexture2D(GLES20.GL_FRAMEBUFFER, GLES20.GL_DEPTH_ATTACHMENT,
-                    GLES20.GL_TEXTURE_2D, shadowTex, 0);
-            GLES20.glFramebufferRenderbuffer(GLES20.GL_FRAMEBUFFER,
-                    GLES20.GL_COLOR_ATTACHMENT0, GLES20.GL_RENDERBUFFER, shadowColor);
+                    GLES20.GL_TEXTURE_2D, tex, 0);
+            if (withColor) {
+                GLES20.glFramebufferRenderbuffer(GLES20.GL_FRAMEBUFFER,
+                        GLES20.GL_COLOR_ATTACHMENT0, GLES20.GL_RENDERBUFFER, col);
+            }
             int st = GLES20.glCheckFramebufferStatus(GLES20.GL_FRAMEBUFFER);
             GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0);
             GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, 0);
-            SceneLog.line("renderer: shadow map " + SHADOW_SIZE + " status " + st);
-            return st == GLES20.GL_FRAMEBUFFER_COMPLETE;
+            SceneLog.line("renderer: shadow target fmt " + fmt + " color " + withColor
+                    + " status " + st);
+            if (st == GLES20.GL_FRAMEBUFFER_COMPLETE) {
+                shadowTex = tex;
+                shadowColor = col;
+                shadowFbo = fb;
+                return true;
+            }
+            GLES20.glDeleteTextures(1, t, 0);
+            if (withColor) {
+                int[] c = new int[1];
+                c[0] = col;
+                GLES20.glDeleteRenderbuffers(1, c, 0);
+            }
+            GLES20.glDeleteFramebuffers(1, f, 0);
+            return false;
         }
 
         /** Draw the room from the sun: depth only, no textures, no tricks. */
