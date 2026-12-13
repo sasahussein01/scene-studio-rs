@@ -116,7 +116,7 @@ public class SceneView extends GLSurfaceView {
             // A thin line stops being a line once it is under a pixel, so the
             // floor fades into the background before it gets that far away.
             + "  float dist = length(u_eye - v_pos);\n"
-            + "  float fade = u_fade * clamp((dist - 3.0) / 6.0, 0.0, 1.0);\n"
+            + "  float fade = u_fade * clamp((dist - 5.0) / 6.0, 0.0, 1.0);\n"
             + "  gl_FragColor = vec4(mix(lit + s, u_bg, fade), 1.0);\n"
             + "}\n";
 
@@ -186,7 +186,7 @@ public class SceneView extends GLSurfaceView {
             float halfW = hx * c + hz * sn;
             float byHeight = (float) (hy / Math.tan(vHalf));
             float byWidth = (float) (halfW / Math.tan(hHalf));
-            scene.camDist = Math.max(byHeight, byWidth) * 1.08f;
+            scene.camDist = Math.max(byHeight, byWidth) * 1.18f;
         }
 
         @Override
