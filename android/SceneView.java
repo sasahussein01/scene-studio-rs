@@ -181,7 +181,9 @@ public class SceneView extends GLSurfaceView {
             + "    float a = smoothstep(u_radius, u_radius * 0.20, dd);\n"
             + "    gl_FragColor = vec4(vec3(0.26, 0.22, 0.19), a * 0.40);\n"
             + "  } else {\n"
-            + "    gl_FragColor = vec4(mix(lit + s, u_bg, fade), 1.0);\n"
+            // DIAGNOSTIC BUILD: the shadow term drawn on its own. White means
+            // no shadow, dark means shadow. Reverted next build.
+            + "    gl_FragColor = vec4(vec3(sh), 1.0);\n"
             + "  }\n"
             + "}\n";
 
