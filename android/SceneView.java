@@ -202,6 +202,8 @@ public class SceneView extends GLSurfaceView {
             uShadowMap = GLES20.glGetUniformLocation(prog, "u_shadow_map");
             uLightMvp = GLES20.glGetUniformLocation(prog, "u_light_mvp");
             uShadowsOn = GLES20.glGetUniformLocation(prog, "u_shadows_on");
+            SceneLog.line("renderer: shadow uniforms map " + uShadowMap + " light " + uLightMvp
+                    + " on " + uShadowsOn);
             uCenter = GLES20.glGetUniformLocation(prog, "u_center");
             uRadius = GLES20.glGetUniformLocation(prog, "u_radius");
             meshes.clear();
@@ -274,12 +276,17 @@ public class SceneView extends GLSurfaceView {
             // colour buffer, and it allows 16-bit or implementation-chosen
             // depth. The emulator's first answer was INCOMPLETE_ATTACHMENT, so
             // try the legal shapes and keep the first that is complete.
+            // A depth-only framebuffer reported complete but received no
+            // depth at all, so the room was drawn into nothing and every
+            // fragment read an empty map. Try the shapes that carry a colour
+            // buffer first, then the depth-only ones.
             int[] fmts = {0x81A5, GLES20.GL_DEPTH_COMPONENT};
             for (int a = 0; a < fmts.length; a++) {
-                for (int b = 0; b < 2; b++) {
-                    if (tryShadowTarget(fmts[a], b == 1)) {
-                        return true;
-                    }
+                if (tryShadowTarget(fmts[a], true)) {
+                    return true;
+                }
+                if (tryShadowTarget(fmts[a], false)) {
+                    return true;
                 }
             }
             SceneLog.line("renderer: no complete shadow framebuffer, cast shadows off");
