@@ -73,6 +73,7 @@ public class SceneView extends GLSurfaceView {
         private static final int SHADOW_SIZE = 512;
         private int shadowFbo = 0, shadowTex = 0, shadowColor = 0;
         private boolean shadowsOn = false;
+        private boolean shadowPassLogged;
         private float[] lightProj = new float[16], lightView = new float[16];
         private float[] lightVp = new float[16];
         private int uSky, uGround, uShadow, uCenter, uRadius;
@@ -151,7 +152,7 @@ public class SceneView extends GLSurfaceView {
             + "      if (pc.z - 0.0050 > dep) { k += 1.0; }\n"
             + "      dep = texture2D(u_shadow_map, pc.xy + vec2(0.0028, 0.0028)).r;\n"
             + "      if (pc.z - 0.0050 > dep) { k += 1.0; }\n"
-            + "      sh = mix(1.0, 0.42, k * 0.25);\n"
+            + "      sh = mix(1.0, 0.30, k * 0.25);\n"
             + "    }\n"
             + "  }\n"
             + "  vec3 lit = u_color * (amb + d * 0.9 * sh);\n"
@@ -379,6 +380,11 @@ public class SceneView extends GLSurfaceView {
             }
             GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0);
             GLES20.glViewport(0, 0, surfW, surfH);
+            if (!shadowPassLogged) {
+                shadowPassLogged = true;
+                SceneLog.line("renderer: shadow pass error " + GLES20.glGetError()
+                        + " objects " + scene.objects.size());
+            }
         }
 
         /**
@@ -423,7 +429,7 @@ public class SceneView extends GLSurfaceView {
                     scene.lookX, scene.lookY, scene.lookZ, 0f, 1f, 0f);
             Matrix.multiplyMM(vp, 0, proj, 0, viewM, 0);
 
-            GLES20.glUniform3f(uSun, 0.45f, 0.78f, 0.42f);
+            GLES20.glUniform3f(uSun, 0.55f, 0.62f, 0.56f);
             GLES20.glUniform3f(uEye, cx + scene.lookX, cy + scene.lookY, cz + scene.lookZ);
             GLES20.glUniform3f(uBg, 0.949f, 0.922f, 0.875f);
             GLES20.glUniform3f(uSky, 0.62f, 0.66f, 0.72f);
@@ -432,7 +438,7 @@ public class SceneView extends GLSurfaceView {
             GLES20.glUniform1f(uGlow, 0f);
             GLES20.glUniform1i(uShadowMap, 1);
             if (shadowsOn) {
-                renderShadowMap(0.45f, 0.78f, 0.42f);
+                renderShadowMap(0.55f, 0.62f, 0.56f);
                 GLES20.glActiveTexture(GLES20.GL_TEXTURE1);
                 GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, shadowTex);
                 GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
