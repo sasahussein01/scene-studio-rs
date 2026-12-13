@@ -181,9 +181,7 @@ public class SceneView extends GLSurfaceView {
             + "    float a = smoothstep(u_radius, u_radius * 0.20, dd);\n"
             + "    gl_FragColor = vec4(vec3(0.26, 0.22, 0.19), a * 0.40);\n"
             + "  } else {\n"
-            // DIAGNOSTIC BUILD: the shadow term drawn on its own. White means
-            // no shadow, dark means shadow. Reverted next build.
-            + "    gl_FragColor = vec4(vec3(sh), 1.0);\n"
+            + "    gl_FragColor = vec4(mix(lit + s, u_bg, fade), 1.0);\n"
             + "  }\n"
             + "}\n";
 
@@ -351,6 +349,10 @@ public class SceneView extends GLSurfaceView {
             GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
             GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, shadowFbo);
             GLES20.glViewport(0, 0, SHADOW_SIZE, SHADOW_SIZE);
+            // White is depth 1.0 once unpacked: an empty map then means "nothing
+            // is nearer than you are", which is what an empty map should mean.
+            // The viewport's own clear colour made it mean the opposite.
+            GLES20.glClearColor(1f, 1f, 1f, 1f);
             GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT | GLES20.GL_DEPTH_BUFFER_BIT);
             GLES20.glUseProgram(depthProg);
             for (int i = 0; i < scene.objects.size(); i++) {
@@ -364,13 +366,26 @@ public class SceneView extends GLSurfaceView {
                 mesh(o.mesh).drawPositions(dPos);
             }
             GLES20.glUseProgram(prog);
-            GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0);
-            GLES20.glViewport(0, 0, surfW, surfH);
             if (!shadowPassLogged) {
                 shadowPassLogged = true;
-                SceneLog.line("renderer: shadow pass error " + GLES20.glGetError()
-                        + " objects " + scene.objects.size());
+                // Read four texels of the map back and say what is in them: the
+                // difference between an empty map and a full one is invisible in
+                // the final frame, and that is what cost two builds.
+                java.nio.ByteBuffer one = java.nio.ByteBuffer.allocateDirect(4);
+                int[] at = {256, 256, 100, 400, 400, 100};
+                String seen = "";
+                for (int i = 0; i < at.length; i += 2) {
+                    one.position(0);
+                    GLES20.glReadPixels(at[i], at[i + 1], 1, 1, GLES20.GL_RGBA,
+                            GLES20.GL_UNSIGNED_BYTE, one);
+                    seen = seen + " (" + (one.get(0) & 255) + "," + (one.get(1) & 255)
+                            + "," + (one.get(2) & 255) + "," + (one.get(3) & 255) + ")";
+                }
+                SceneLog.line("renderer: shadow texels" + seen + " error "
+                        + GLES20.glGetError() + " objects " + scene.objects.size());
             }
+            GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0);
+            GLES20.glViewport(0, 0, surfW, surfH);
         }
 
         /**
@@ -405,6 +420,7 @@ public class SceneView extends GLSurfaceView {
             }
             lastFrameMs = now;
 
+            GLES20.glClearColor(0.949f, 0.922f, 0.875f, 1f);
             GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT | GLES20.GL_DEPTH_BUFFER_BIT);
             GLES20.glUseProgram(prog);
 
