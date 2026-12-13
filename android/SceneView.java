@@ -69,8 +69,10 @@ public class SceneView extends GLSurfaceView {
         private int prog;
         private int aPos, aNrm, uMvp, uModel, uColor, uSun, uEye, uBg, uFade, uGlow;
         private int uShadowMap, uLightMvp, uShadowsOn;
+        private int uTex, uTexMode, uTexScale;
+        private int texWood, texPlaster;
         /** The sun's own view of the room, and the depth map it leaves behind. */
-        private static final int SHADOW_SIZE = 512;
+        private static final int SHADOW_SIZE = 1024;
         private int shadowFbo = 0, shadowTex = 0, shadowColor = 0;
         private boolean shadowsOn = false;
         private boolean shadowPassLogged;
@@ -127,6 +129,9 @@ public class SceneView extends GLSurfaceView {
             + "uniform float u_fade;\n"
             + "uniform float u_shadow;\n"
             + "uniform float u_glow;\n"
+            + "uniform sampler2D u_tex;\n"
+            + "uniform float u_tex_mode;\n"
+            + "uniform float u_tex_scale;\n"
             + "uniform sampler2D u_shadow_map;\n"
             + "uniform mat4 u_light_mvp;\n"
             + "uniform float u_shadows_on;\n"
@@ -158,15 +163,26 @@ public class SceneView extends GLSurfaceView {
             // shadows from their feet. Scaling it by how edge-on the surface is
             // to the sun fixes both at once.
             + "      float bias = 0.004 + 0.030 * (1.0 - max(dot(n, u_sun), 0.0));\n"
+            // Nine taps a texel apart: four was a stair-step at this size.
             + "      float k = 0.0;\n"
-            + "      if (pc.z - bias > dot(texture2D(u_shadow_map, pc.xy + vec2(-0.0028, -0.0028)), u)) { k += 1.0; }\n"
-            + "      if (pc.z - bias > dot(texture2D(u_shadow_map, pc.xy + vec2(0.0028, -0.0028)), u)) { k += 1.0; }\n"
-            + "      if (pc.z - bias > dot(texture2D(u_shadow_map, pc.xy + vec2(-0.0028, 0.0028)), u)) { k += 1.0; }\n"
-            + "      if (pc.z - bias > dot(texture2D(u_shadow_map, pc.xy + vec2(0.0028, 0.0028)), u)) { k += 1.0; }\n"
-            + "      sh = mix(1.0, 0.30, k * 0.25);\n"
+            + "      for (int j = -1; j <= 1; j++) {\n"
+            + "        for (int i2 = -1; i2 <= 1; i2++) {\n"
+            + "          vec2 o = vec2(float(i2), float(j)) * 0.00098;\n"
+            + "          if (pc.z - bias > dot(texture2D(u_shadow_map, pc.xy + o), u)) { k += 1.0; }\n"
+            + "        }\n"
+            + "      }\n"
+            + "      sh = mix(1.0, 0.30, k * 0.1111);\n"
             + "    }\n"
             + "  }\n"
-            + "  vec3 lit = u_color * (amb + d * 0.9 * sh);\n"
+            // A grain on the floor and a mottle on the wall. Flat colour is
+            // what makes a room read as a diagram.
+            + "  vec3 albedo = u_color;\n"
+            + "  if (u_tex_mode > 0.5) {\n"
+            + "    vec2 uv = v_pos.xz * u_tex_scale;\n"
+            + "    if (u_tex_mode > 1.5) { uv = v_pos.xy * u_tex_scale; }\n"
+            + "    albedo = u_color * (0.62 + 0.76 * texture2D(u_tex, uv).rgb);\n"
+            + "  }\n"
+            + "  vec3 lit = albedo * (amb + d * 0.9 * sh);\n"
             + "  vec3 v = normalize(u_eye - v_pos);\n"
             + "  vec3 h = normalize(u_sun + v);\n"
             + "  float s = pow(max(dot(n, h), 0.0), 48.0) * 0.20;\n"
@@ -214,6 +230,9 @@ public class SceneView extends GLSurfaceView {
             uShadowMap = GLES20.glGetUniformLocation(prog, "u_shadow_map");
             uLightMvp = GLES20.glGetUniformLocation(prog, "u_light_mvp");
             uShadowsOn = GLES20.glGetUniformLocation(prog, "u_shadows_on");
+            uTex = GLES20.glGetUniformLocation(prog, "u_tex");
+            uTexMode = GLES20.glGetUniformLocation(prog, "u_tex_mode");
+            uTexScale = GLES20.glGetUniformLocation(prog, "u_tex_scale");
             SceneLog.line("renderer: shadow uniforms map " + uShadowMap + " light " + uLightMvp
                     + " on " + uShadowsOn);
             uCenter = GLES20.glGetUniformLocation(prog, "u_center");
@@ -222,6 +241,10 @@ public class SceneView extends GLSurfaceView {
             grid = new Mesh(gridVerts());
             depthProg = buildDepthProgram();
             shadowsOn = depthProg != 0 && buildShadowMap();
+            if (texWood == 0) {
+                texWood = makeTexture(7, true);
+                texPlaster = makeTexture(11, false);
+            }
             SceneLog.line("renderer: program " + prog + " attributes " + aPos + "," + aNrm);
         }
 
@@ -269,6 +292,74 @@ public class SceneView extends GLSurfaceView {
             float byHeight = (float) (hy / Math.tan(vHalf));
             float byWidth = (float) (halfW / Math.tan(hHalf));
             scene.camDist = Math.max(byHeight, byWidth) * 1.18f;
+        }
+
+        /**
+         * A small procedural texture, generated in code rather than shipped as
+         * an asset: a wood grain for the floor and a plaster mottle for the
+         * wall. 256 on a side so it repeats cleanly everywhere.
+         */
+        private int makeTexture(int seed, boolean wood) {
+            int n = 256;
+            java.util.Random rnd = new java.util.Random(seed);
+            byte[] px = new byte[n * n * 3];
+            float[] tone = new float[8];
+            for (int i = 0; i < tone.length; i++) {
+                tone[i] = 0.80f + rnd.nextFloat() * 0.30f;
+            }
+            int plank = wood ? n / 6 : n;
+            for (int y = 0; y < n; y++) {
+                for (int x = 0; x < n; x++) {
+                    float v;
+                    if (wood) {
+                        float g = (float) (Math.sin(x * 0.09 + Math.sin(y * 0.03) * 2.4) * 0.5 + 0.5);
+                        v = tone[Math.min(tone.length - 1, x / plank)] * (0.82f + 0.18f * g);
+                        if (x % plank == 0) {
+                            v *= 0.62f;
+                        }
+                    } else {
+                        float w = (float) (Math.sin(x * 0.031 + y * 0.017) * 0.5
+                                + Math.sin(y * 0.047 - x * 0.013) * 0.5);
+                        v = 1.0f + w * 0.07f;
+                    }
+                    v += (rnd.nextFloat() - 0.5f) * 0.05f;
+                    if (v < 0f) { v = 0f; }
+                    if (v > 1f) { v = 1f; }
+                    int k = (y * n + x) * 3;
+                    px[k] = (byte) (v * 255f);
+                    px[k + 1] = (byte) (v * (wood ? 0.84f : 0.98f) * 255f);
+                    px[k + 2] = (byte) (v * (wood ? 0.66f : 0.95f) * 255f);
+                }
+            }
+            int[] id = new int[1];
+            GLES20.glGenTextures(1, id, 0);
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, id[0]);
+            java.nio.ByteBuffer bb = java.nio.ByteBuffer.allocateDirect(px.length);
+            bb.order(java.nio.ByteOrder.nativeOrder());
+            bb.put(px);
+            bb.position(0);
+            GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES20.GL_RGB, n, n, 0,
+                    GLES20.GL_RGB, GLES20.GL_UNSIGNED_BYTE, bb);
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER,
+                    GLES20.GL_LINEAR_MIPMAP_LINEAR);
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER,
+                    GLES20.GL_LINEAR);
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S,
+                    GLES20.GL_REPEAT);
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T,
+                    GLES20.GL_REPEAT);
+            GLES20.glGenerateMipmap(GLES20.GL_TEXTURE_2D);
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, 0);
+            SceneLog.line("renderer: texture " + (wood ? "wood" : "plaster") + " id " + id[0]);
+            return id[0];
+        }
+
+        /** Bind a texture for the next draws, or unbind one, and how to map it. */
+        private void useTexture(int id, int mode, float scale) {
+            GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, id);
+            GLES20.glUniform1f(uTexMode, mode);
+            GLES20.glUniform1f(uTexScale, scale);
         }
 
         /**
@@ -443,6 +534,7 @@ public class SceneView extends GLSurfaceView {
             GLES20.glUniform1f(uShadow, 0f);
             GLES20.glUniform1f(uGlow, 0f);
             GLES20.glUniform1i(uShadowMap, 1);
+            GLES20.glUniform1i(uTex, 0);
             if (shadowsOn) {
                 renderShadowMap(0.72f, 0.42f, 0.55f);
                 GLES20.glActiveTexture(GLES20.GL_TEXTURE1);
@@ -459,11 +551,13 @@ public class SceneView extends GLSurfaceView {
             Matrix.multiplyMM(mvp, 0, vp, 0, model, 0);
             GLES20.glUniformMatrix4fv(uMvp, 1, false, mvp, 0);
             GLES20.glUniformMatrix4fv(uModel, 1, false, model, 0);
-            GLES20.glUniform3f(uColor, 0.580f, 0.420f, 0.290f);
+            GLES20.glUniform3f(uColor, 0.560f, 0.490f, 0.420f);
+            useTexture(texWood, 1, 0.42f);
             GLES20.glUniform1f(uFade, 1f);
             mesh(Meshes.FLOOR).draw(aPos, aNrm);
 
             // The grid, on the floor rather than in the air.
+            useTexture(0, 0, 0f);
             GLES20.glUniform3f(uColor, 0.430f, 0.330f, 0.235f);
             GLES20.glUniform1f(uFade, 1f);
             grid.draw(aPos, aNrm);
@@ -517,6 +611,11 @@ public class SceneView extends GLSurfaceView {
                 Matrix.multiplyMM(mvp, 0, vp, 0, model, 0);
                 GLES20.glUniformMatrix4fv(uMvp, 1, false, mvp, 0);
                 GLES20.glUniformMatrix4fv(uModel, 1, false, model, 0);
+                if (o.mesh == Meshes.WALL) {
+                    useTexture(texPlaster, 2, 0.55f);
+                } else {
+                    useTexture(0, 0, 0f);
+                }
                 GLES20.glUniform3f(uColor, o.r, o.g, o.b);
                 m.draw(aPos, aNrm);
             }
