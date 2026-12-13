@@ -150,7 +150,7 @@ public class FilamentView extends SurfaceView implements SurfaceHolder.Callback,
                 0.05, 200.0, Camera.Fov.VERTICAL);
         // Sunny 16 is an outdoor exposure; at a metre from an object it blows
         // the lit faces to white. Two stops down and it reads.
-        camera.setExposure(16.0f, 1.0f / 500.0f, 100.0f);
+        camera.setExposure(16.0f, 1.0f / 250.0f, 100.0f);
 
         materials = new UbershaderProvider(engine);
         loader = new AssetLoader(engine, materials, EntityManager.get());
@@ -329,7 +329,9 @@ public class FilamentView extends SurfaceView implements SurfaceHolder.Callback,
             b.putFloat(1f);
             b.putFloat(0f);
         }
-        short[] indices = {0, 1, 2, 0, 2, 3};
+        // Wound counter-clockwise seen from above: the first version faced
+        // down, so the floor was culled and the chair floated.
+        short[] indices = {0, 2, 1, 0, 3, 2};
         for (int i = 0; i < indices.length; i++) {
             b.putShort(indices[i]);
         }
