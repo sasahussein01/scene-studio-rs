@@ -111,6 +111,7 @@ jobs:
             android/SceneView.java android/Meshes.java android/SceneLog.java \
             android/EditorSurface.java android/ExportService.java \
             android/RedSurface.java \
+            android/AssetStore.java \
             android/HomeActivity.java android/NewProjectMarker.java \
             android/SceneActivity.java
           # This toolchain cannot take anonymous classes or lambdas: d8 dies
@@ -334,6 +335,10 @@ jobs:
             # tool adds an object, and the frame after it should show one more.
             adb shell input tap 23 91
             sleep 4
+            # The texture key: fetches a CC0 wood texture from the library and
+            # puts it on the floor. The download takes a few seconds.
+            adb shell input tap 23 158
+            sleep 12
             adb exec-out screencap -p > editor-added.png || true
             # The chevron on the properties card, which folds it to a strip
             # and gives the width to the viewport.
@@ -355,6 +360,7 @@ jobs:
             adb pull /data/data/com.mostafa.scenestudiorust/files/frame-after.png frame-after.png || true
             adb pull /data/data/com.mostafa.scenestudiorust/files/frame-folded.png frame-folded.png || true
             adb pull /data/data/com.mostafa.scenestudiorust/files/frame-open.png frame-open.png || true
+            adb pull /data/data/com.mostafa.scenestudiorust/files/frame-tex.png frame-tex.png || true
             adb shell cat /data/data/com.mostafa.scenestudiorust/files/early.txt > early.txt || true
             adb shell cat /data/data/com.mostafa.scenestudiorust/files/lifecycle.txt > lifecycle.txt || true
             adb shell dumpsys SurfaceFlinger --list > surfaces.txt || true
@@ -393,6 +399,7 @@ jobs:
             frame-after.png
             frame-folded.png
             frame-open.png
+            frame-tex.png
             boot.png
             sized.png
             display.txt

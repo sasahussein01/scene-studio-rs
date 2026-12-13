@@ -54,6 +54,7 @@ public class DesignActivity extends Activity
     private static final String TAG_REDO = "redo";
     private static final String TAG_OVERFLOW = "overflow";
     private static final String TAG_COLLAPSE = "collapse";
+    private static final String TAG_TEX = "texture";
 
     private Scene scene;
     private SceneView view;
@@ -66,6 +67,7 @@ public class DesignActivity extends Activity
     private LinearLayout propsBody;
     private TextView collapseKey;
     private boolean propsFolded;
+    private boolean texLoading;
 
     private String shotName = "main";
     private boolean wantShot = true;
@@ -172,6 +174,8 @@ public class DesignActivity extends Activity
         rail.addView(addKey, circleCell(dp(30)));
         rail.addView(toolKey(android.R.drawable.ic_menu_edit, false, TAG_COLOR), circleCell(dp(30)));
         rail.addView(toolKey(android.R.drawable.ic_menu_delete, false, TAG_DELETE),
+                circleCell(dp(30)));
+        rail.addView(toolKey(android.R.drawable.ic_menu_gallery, false, TAG_TEX),
                 circleCell(dp(30)));
         LinearLayout.LayoutParams railLp = new LinearLayout.LayoutParams(dp(46),
                 ViewGroup.LayoutParams.MATCH_PARENT);
@@ -385,6 +389,12 @@ public class DesignActivity extends Activity
             root.postDelayed(this, 400);
             return;
         }
+        if (TAG_TEX.equals(what)) {
+            // Fetches a CC0 wood texture from the library and puts it on the
+            // floor. The frame is taken when the bytes arrive, not now.
+            startTextureLoad();
+            return;
+        }
         if (TAG_ADD.equals(what)) {
             scene.apply(Scene.ACTION_ADD);
         } else if (TAG_COLOR.equals(what)) {
@@ -395,6 +405,57 @@ public class DesignActivity extends Activity
         shotName = "after";
         shotDue = true;
         root.postDelayed(this, 400);
+    }
+
+    /** Fetches one texture from the library, off the UI thread. */
+    private void startTextureLoad() {
+        if (texLoading) {
+            return;
+        }
+        texLoading = true;
+        SceneLog.line("studio: texture start");
+        new Thread(new TextureLoader(this)).start();
+    }
+
+    /** The download, on its own thread; nothing here touches a view. */
+    private static final class TextureLoader implements Runnable {
+        private final DesignActivity act;
+
+        TextureLoader(DesignActivity a) {
+            act = a;
+        }
+
+        public void run() {
+            try {
+                String id = AssetStore.pickWoodTexture(act);
+                SceneLog.line("studio: texture id " + id);
+                String url = AssetStore.diffuseUrl(act, id);
+                SceneLog.line("studio: texture url " + url);
+                byte[] jpg = AssetStore.get(act, url);
+                SceneLog.line("studio: texture bytes " + jpg.length);
+                act.view.setFloorTexture(jpg);
+                act.runOnUiThread(new TextureArrived(act));
+            } catch (Exception e) {
+                SceneLog.line("studio: texture failed " + e);
+                act.runOnUiThread(new TextureArrived(act));
+            }
+        }
+    }
+
+    /** Back on the UI thread: take the frame that shows the new texture. */
+    private static final class TextureArrived implements Runnable {
+        private final DesignActivity act;
+
+        TextureArrived(DesignActivity a) {
+            act = a;
+        }
+
+        public void run() {
+            act.texLoading = false;
+            act.shotName = "tex";
+            act.shotDue = true;
+            act.root.postDelayed(act, 900);
+        }
     }
 
     /** Folds the properties card to a strip, or opens it again. */

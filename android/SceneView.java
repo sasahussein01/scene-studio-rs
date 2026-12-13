@@ -2,6 +2,7 @@ package com.mostafa.scenestudiorust;
 
 import android.content.Context;
 import android.opengl.GLES20;
+import android.opengl.GLUtils;
 import android.opengl.GLSurfaceView;
 import android.opengl.Matrix;
 import java.nio.ByteBuffer;
@@ -71,6 +72,10 @@ public class SceneView extends GLSurfaceView {
         private int uShadowMap, uLightMvp, uShadowsOn;
         private int uTex, uTexMode, uTexScale;
         private int texWood, texPlaster;
+        /** A texture fetched from the asset library, uploaded on the GL thread. */
+        private int floorTex = 0;
+        private byte[] pendingTex;
+        private byte[] floorTexBytes;
         /** The sun's own view of the room, and the depth map it leaves behind. */
         private static final int SHADOW_SIZE = 1024;
         private int shadowFbo = 0, shadowTex = 0, shadowColor = 0;
@@ -245,6 +250,10 @@ public class SceneView extends GLSurfaceView {
                 texWood = makeTexture(7, true);
                 texPlaster = makeTexture(11, false);
             }
+            floorTex = 0;
+            if (floorTexBytes != null) {
+                pendingTex = floorTexBytes;
+            }
             SceneLog.line("renderer: program " + prog + " attributes " + aPos + "," + aNrm);
         }
 
@@ -352,6 +361,49 @@ public class SceneView extends GLSurfaceView {
             GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, 0);
             SceneLog.line("renderer: texture " + (wood ? "wood" : "plaster") + " id " + id[0]);
             return id[0];
+        }
+
+        /**
+         * Hand the renderer a jpg it did not build. Called from the loader
+         * thread; the upload happens on the GL thread in the next frame, which
+         * is the only place a texture may be created.
+         */
+        public void setFloorTexture(byte[] jpg) {
+            pendingTex = jpg;
+        }
+
+        /** Upload a fetched texture, once, on the GL thread. */
+        private void uploadPendingTexture() {
+            byte[] jpg = pendingTex;
+            if (jpg == null) {
+                return;
+            }
+            pendingTex = null;
+            android.graphics.Bitmap bm = android.graphics.BitmapFactory
+                    .decodeByteArray(jpg, 0, jpg.length);
+            if (bm == null) {
+                SceneLog.line("renderer: texture decode failed " + jpg.length + " bytes");
+                return;
+            }
+            int[] id = new int[1];
+            GLES20.glGenTextures(1, id, 0);
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, id[0]);
+            GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, bm, 0);
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER,
+                    GLES20.GL_LINEAR_MIPMAP_LINEAR);
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER,
+                    GLES20.GL_LINEAR);
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S,
+                    GLES20.GL_REPEAT);
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T,
+                    GLES20.GL_REPEAT);
+            GLES20.glGenerateMipmap(GLES20.GL_TEXTURE_2D);
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, 0);
+            floorTex = id[0];
+            floorTexBytes = jpg;
+            SceneLog.line("renderer: texture uploaded " + bm.getWidth() + "x" + bm.getHeight()
+                    + " id " + id[0]);
+            bm.recycle();
         }
 
         /** Bind a texture for the next draws, or unbind one, and how to map it. */
@@ -515,6 +567,7 @@ public class SceneView extends GLSurfaceView {
             }
             lastFrameMs = now;
 
+            uploadPendingTexture();
             GLES20.glClearColor(0.949f, 0.922f, 0.875f, 1f);
             GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT | GLES20.GL_DEPTH_BUFFER_BIT);
             GLES20.glUseProgram(prog);
@@ -552,7 +605,7 @@ public class SceneView extends GLSurfaceView {
             GLES20.glUniformMatrix4fv(uMvp, 1, false, mvp, 0);
             GLES20.glUniformMatrix4fv(uModel, 1, false, model, 0);
             GLES20.glUniform3f(uColor, 0.560f, 0.490f, 0.420f);
-            useTexture(texWood, 1, 0.42f);
+            useTexture(floorTex != 0 ? floorTex : texWood, 1, 0.42f);
             GLES20.glUniform1f(uFade, 1f);
             mesh(Meshes.FLOOR).draw(aPos, aNrm);
 
