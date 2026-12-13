@@ -51,7 +51,7 @@ public class FilamentView extends SurfaceView implements SurfaceHolder.Callback,
     private static final float SUN_LUX = 90000f;
     private static final float AMBIENT = 7000f;
     /** An indoor studio HDRI, in lux, on top of the sun. */
-    private static final float ENV_LUX = 45000f;
+    private static final float ENV_LUX = 3000000f;  // probe: absurd on purpose
 
     private Engine engine;
     private Renderer renderer;
@@ -533,6 +533,11 @@ public class FilamentView extends SurfaceView implements SurfaceHolder.Callback,
                     .intensity(ENV_LUX)
                     .build(engine);
             scene.setIndirectLight(next);
+            // Probe: if the environment cubemap has data, the background
+            // becomes the studio HDRI. If it stays black, the upload is bad.
+            Skybox probe = new Skybox.Builder().environment(cube).build(engine);
+            scene.setSkybox(probe);
+            SceneLog.line("filament: env probe skybox from cubemap");
             if (ambient != null) {
                 engine.destroyIndirectLight(ambient);
             }
