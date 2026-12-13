@@ -139,6 +139,7 @@ jobs:
             android/RedSurface.java \
             android/AssetStore.java \
             android/FilamentView.java \
+            android/HdrImage.java \
             android/HomeActivity.java android/NewProjectMarker.java \
             android/SceneActivity.java
           # This toolchain cannot take anonymous classes or lambdas: d8 dies

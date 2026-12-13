@@ -17,18 +17,22 @@ import com.google.android.filament.Renderer;
 import com.google.android.filament.Scene;
 import com.google.android.filament.Skybox;
 import com.google.android.filament.SwapChain;
+import com.google.android.filament.Texture;
 import com.google.android.filament.View;
 import com.google.android.filament.Viewport;
 import com.google.android.filament.gltfio.AssetLoader;
 import com.google.android.filament.gltfio.FilamentAsset;
 import com.google.android.filament.gltfio.ResourceLoader;
 import com.google.android.filament.gltfio.UbershaderProvider;
+import com.google.android.filament.utils.IBLPrefilterContext;
 
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.FloatBuffer;
 
 /**
  * The viewport, drawn by Filament instead of our own GLES code.
@@ -45,6 +49,8 @@ public class FilamentView extends SurfaceView implements SurfaceHolder.Callback,
 
     private static final float SUN_LUX = 90000f;
     private static final float AMBIENT = 7000f;
+    /** An indoor studio HDRI, in lux, on top of the sun. */
+    private static final float ENV_LUX = 20000f;
 
     private Engine engine;
     private Renderer renderer;
@@ -54,6 +60,13 @@ public class FilamentView extends SurfaceView implements SurfaceHolder.Callback,
     private SwapChain swapChain;
     private IndirectLight ambient;
     private Skybox skybox;
+    private Texture envCubemap;
+    private Texture envReflections;
+    private IBLPrefilterContext prefilter;
+
+    /** A decoded-or-not HDRI waiting for the render loop. */
+    private byte[] pendingHdr;
+    private boolean envPending;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private boolean running;
@@ -198,6 +211,9 @@ public class FilamentView extends SurfaceView implements SurfaceHolder.Callback,
         if (modelPending) {
             uploadModel();
         }
+        if (envPending) {
+            applyEnvironment();
+        }
         if (renderer.beginFrame(swapChain, System.nanoTime())) {
             renderer.render(view);
             renderer.endFrame();
@@ -285,7 +301,7 @@ public class FilamentView extends SurfaceView implements SurfaceHolder.Callback,
             resources.addResourceData("floor.bin", bin);
             resources.loadResources(floor);
             scene.addEntities(floor.getEntities());
-            SceneLog.line("filament: floor " + floor.getEntities().length + " entities");
+            SceneLog.line("filament: floor " + floor.getEntities().length + " entities 60x60");
         } catch (Throwable t) {
             SceneLog.line("filament: floor failed " + t);
         }
@@ -310,7 +326,7 @@ public class FilamentView extends SurfaceView implements SurfaceHolder.Callback,
                 + "{\"buffer\":0,\"byteOffset\":96,\"byteLength\":12,\"target\":34963}],"
                 + "\"accessors\":["
                 + "{\"bufferView\":0,\"componentType\":5126,\"count\":4,\"type\":\"VEC3\","
-                + "\"min\":[-4.0,0.0,-4.0],\"max\":[4.0,0.0,4.0]},"
+                + "\"min\":[-30.0,0.0,-30.0],\"max\":[30.0,0.0,30.0]},"
                 + "{\"bufferView\":1,\"componentType\":5126,\"count\":4,\"type\":\"VEC3\"},"
                 + "{\"bufferView\":2,\"componentType\":5123,\"count\":6,\"type\":\"SCALAR\"}]"
                 + "}";
@@ -320,7 +336,9 @@ public class FilamentView extends SurfaceView implements SurfaceHolder.Callback,
     private static byte[] floorBin() {
         java.nio.ByteBuffer b = java.nio.ByteBuffer.allocate(108);
         b.order(java.nio.ByteOrder.LITTLE_ENDIAN);
-        float[] positions = {-4f, 0f, -4f, 4f, 0f, -4f, 4f, 0f, 4f, -4f, 0f, 4f};
+        // 60 by 60: at 8 the far edge cut a diagonal line across the frame
+        // that read as a table edge rather than a room.
+        float[] positions = {-30f, 0f, -30f, 30f, 0f, -30f, 30f, 0f, 30f, -30f, 0f, 30f};
         for (int i = 0; i < positions.length; i++) {
             b.putFloat(positions[i]);
         }
@@ -364,6 +382,74 @@ public class FilamentView extends SurfaceView implements SurfaceHolder.Callback,
     }
 
     /** Writes the surface to a PNG in the app's files dir, for the harness. */
+    /**
+     * A Radiance .hdr file, from the asset cache. Prefiltered on the render
+     * loop: the equirectangular image becomes a cubemap, the cubemap becomes
+     * the specular chain, and the whole thing replaces the hand written
+     * spherical harmonic as the scene's indirect light.
+     */
+    public void setEnvironment(byte[] hdr) {
+        pendingHdr = hdr;
+        envPending = true;
+    }
+
+    private void applyEnvironment() {
+        envPending = false;
+        byte[] bytes = pendingHdr;
+        pendingHdr = null;
+        if (bytes == null || engine == null) {
+            return;
+        }
+        try {
+            HdrImage img = HdrImage.decode(bytes, true);
+            SceneLog.line("filament: hdr " + img.width + "x" + img.height
+                    + " " + bytes.length + " bytes");
+            FloatBuffer buf = ByteBuffer.allocateDirect(img.rgb.length * 4)
+                    .order(ByteOrder.nativeOrder()).asFloatBuffer();
+            buf.put(img.rgb);
+            buf.position(0);
+            Texture equirect = new Texture.Builder()
+                    .sampler(Texture.Sampler.SAMPLER_2D)
+                    .format(Texture.InternalFormat.RGB16F)
+                    .build(engine);
+            equirect.setImage(engine, 0, img.width, img.height, 1,
+                    new Texture.PixelBufferDescriptor(buf, Texture.Format.RGB, Texture.Type.FLOAT));
+
+            prefilter = new IBLPrefilterContext(engine);
+            IBLPrefilterContext.EquirectangularToCubemap toCube =
+                    new IBLPrefilterContext.EquirectangularToCubemap(prefilter);
+            Texture cube = toCube.run(equirect);
+            toCube.destroy();
+            IBLPrefilterContext.SpecularFilter toSpecular =
+                    new IBLPrefilterContext.SpecularFilter(prefilter);
+            Texture refl = toSpecular.run(cube);
+            toSpecular.destroy();
+            engine.destroyTexture(equirect);
+
+            IndirectLight next = new IndirectLight.Builder()
+                    .reflections(refl)
+                    .intensity(ENV_LUX)
+                    .build(engine);
+            scene.setIndirectLight(next);
+            if (ambient != null) {
+                engine.destroyIndirectLight(ambient);
+            }
+            if (envReflections != null) {
+                engine.destroyTexture(envReflections);
+            }
+            if (envCubemap != null) {
+                engine.destroyTexture(envCubemap);
+            }
+            ambient = next;
+            envReflections = refl;
+            envCubemap = cube;
+            SceneLog.line("filament: env up " + ENV_LUX + " lux");
+        } catch (Throwable t) {
+            // Keep the harmonic ambient rather than losing all fill light.
+            SceneLog.line("filament: env failed " + t);
+        }
+    }
+
     public void capture(final String name) {
         if (getWidth() == 0 || getHeight() == 0) {
             SceneLog.line("filament: capture " + name + " skipped, no surface");

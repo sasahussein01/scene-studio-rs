@@ -449,6 +449,11 @@ public class DesignActivity extends Activity
                 SceneLog.line("studio: model gltf " + b.gltf.length + " bytes "
                         + b.uris.length + " files");
                 act.fview.setModel(b.gltf, b.uris, b.data);
+                try {
+                    act.fview.setEnvironment(AssetStore.fetchHdri(act));
+                } catch (Exception e) {
+                    SceneLog.line("studio: hdri failed " + e);
+                }
                 act.runOnUiThread(new ModelArrived(act));
             } catch (Exception e) {
                 SceneLog.line("studio: model failed " + e);

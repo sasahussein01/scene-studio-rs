@@ -155,6 +155,19 @@ public final class AssetStore {
         return b;
     }
 
+    /** A CC0 studio HDRI from Poly Haven. 1k is 1.6 MB and lights a room. */
+    public static final String HDRI = "brown_photostudio_02";
+
+    public static byte[] fetchHdri(Context c) throws Exception {
+        String json = new String(get(c, "https://api.polyhaven.com/files/" + HDRI), "UTF-8");
+        org.json.JSONObject files = new org.json.JSONObject(json);
+        String url = files.getJSONObject("hdri").getJSONObject("1k")
+                .getJSONObject("hdr").getString("url");
+        byte[] body = get(c, url);
+        SceneLog.line("assets: hdri " + HDRI + " " + body.length + " bytes");
+        return body;
+    }
+
     private static byte[] readFile(File f) throws IOException {
         FileInputStream in = new FileInputStream(f);
         byte[] b = readStream(in);
