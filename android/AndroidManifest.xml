@@ -16,6 +16,7 @@
 
     <application
         android:label="Scene Studio RS"
+        android:extractNativeLibs="true"
         android:hasCode="true"
         android:allowBackup="false"
         android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen">
