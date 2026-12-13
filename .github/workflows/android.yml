@@ -332,12 +332,12 @@ jobs:
             adb exec-out screencap -p > editor.png || true
             # A key that draws and does nothing is not a key: the rail's second
             # tool adds an object, and the frame after it should show one more.
-            adb shell input tap 22 78
+            adb shell input tap 23 91
             sleep 4
             adb exec-out screencap -p > editor-added.png || true
             # The chevron on the properties card, which folds it to a strip
             # and gives the width to the viewport.
-            adb shell input tap 590 52
+            adb shell input tap 592 63
             sleep 4
             adb exec-out screencap -p > editor-menu.png || true
             python3 tools/emulator_check.py pixel editor.png || true

@@ -72,12 +72,9 @@ public class Scene {
         Obj rug = new Obj(0f, 0f, 0.1f, 0.32f, 0.20f, 0.17f, Meshes.RUG, 0f, 1f);
         rug.focus = false;
         objects.add(rug);
-        Obj wall = new Obj(0f, 0f, -2.3f, 0.91f, 0.88f, 0.83f, Meshes.WALL, 0f, 1f);
+        Obj wall = new Obj(0f, 0f, -3.0f, 0.91f, 0.88f, 0.83f, Meshes.WALL, 0f, 1f);
         wall.focus = false;
         objects.add(wall);
-        Obj side = new Obj(-2.6f, 0f, 0f, 0.87f, 0.84f, 0.79f, Meshes.SIDEWALL, 0f, 1f);
-        side.focus = false;
-        objects.add(side);
     }
 
     /**

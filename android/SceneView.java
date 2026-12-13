@@ -113,7 +113,11 @@ public class SceneView extends GLSurfaceView {
             + "uniform vec3 u_center;\n"
             + "uniform float u_radius;\n"
             + "void main() {\n"
+            // Two-sided lighting: a wall seen from inside is lit like a wall,
+            // not like a black hole. Without this the room's own faces read as
+            // dark slabs whenever the winding faces away from the eye.
             + "  vec3 n = normalize(v_nrm);\n"
+            + "  if (dot(n, u_eye - v_pos) < 0.0) { n = -n; }\n"
             // Light from the sky above and bounced light from the floor below:
             // the thing that stops a lit box looking like a flat cut-out.
             + "  vec3 amb = mix(u_ground, u_sky, clamp(n.y * 0.5 + 0.5, 0.0, 1.0));\n"
