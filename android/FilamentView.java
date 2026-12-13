@@ -7,7 +7,6 @@ import android.os.Handler;
 import android.os.Looper;
 import android.view.PixelCopy;
 import android.view.SurfaceHolder;
-import android.view.View;
 import android.view.SurfaceView;
 
 import com.google.android.filament.Camera;
@@ -484,7 +483,8 @@ public class FilamentView extends SurfaceView implements SurfaceHolder.Callback,
      * canvas, which is why the viewport has to be pasted in.
      */
     void writeWindow(String name, Bitmap surface) {
-        View root = getRootView();
+        // Fully qualified: this file already imports Filament's own View.
+        android.view.View root = getRootView();
         if (root == null || root.getWidth() == 0) {
             return;
         }
