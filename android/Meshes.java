@@ -175,6 +175,12 @@ public class Meshes {
             tri(o, o + 2, o + 3);
         }
 
+        /** Two triangles over four existing vertices, in order. */
+        private void quad(int a, int b, int c, int d) {
+            tri(a, b, c);
+            tri(a, c, d);
+        }
+
         void cylinder(float cx, float cy, float cz, float radius, float height, int seg) {
             int base = vn;
             for (int i = 0; i <= seg; i++) {
