@@ -102,19 +102,19 @@ public class DesignActivity extends Activity
         page.setBackgroundColor(PAGE);
         // Only the bars get space of their own: every point spent on page
         // margin is a point the viewport does not have.
-        page.setPadding(left + dp(10), top, right + dp(10), bottom);
+        page.setPadding(left + dp(8), top, right + dp(8), bottom);
 
         LinearLayout column = new LinearLayout(this);
         column.setOrientation(LinearLayout.VERTICAL);
         column.addView(documentBar(), new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(42)));
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(36)));
         column.addView(gap(4), new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(4)));
         column.addView(middle(), weightHeight(1f));
         column.addView(gap(4), new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(4)));
         column.addView(timeline(), new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(34)));
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(28)));
         page.addView(column, match());
 
         root = page;
@@ -122,6 +122,10 @@ public class DesignActivity extends Activity
 
         SceneLog.line("studio: built landscape " + scene.objects.size() + " objects, insets "
                 + left + "," + top + "," + right + "," + bottom);
+
+        // Folded on first run. The viewport is the point of the screen, and a
+        // panel that is always open is a panel that always takes from it.
+        setPropsFolded(true);
 
         if (property("debug.scenestudio.dumpframe") != null) {
             view.setFrameSink(this);
@@ -146,10 +150,10 @@ public class DesignActivity extends Activity
         name.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         bar.addView(name, weight(1f));
 
-        bar.addView(circleKey(android.R.drawable.ic_menu_revert, TAG_UNDO), circleCell(dp(32)));
-        bar.addView(circleKey(android.R.drawable.ic_menu_rotate, TAG_REDO), circleCell(dp(32)));
+        bar.addView(circleKey(android.R.drawable.ic_menu_revert, TAG_UNDO), circleCell(dp(28)));
+        bar.addView(circleKey(android.R.drawable.ic_menu_rotate, TAG_REDO), circleCell(dp(28)));
         overflowKey = circleKey(android.R.drawable.ic_menu_more, TAG_OVERFLOW);
-        bar.addView(overflowKey, circleCell(dp(32)));
+        bar.addView(overflowKey, circleCell(dp(28)));
         return bar;
     }
 
@@ -162,23 +166,23 @@ public class DesignActivity extends Activity
         rail.setGravity(Gravity.TOP | Gravity.CENTER_HORIZONTAL);
         rail.setBackground(card(dp(18)));
         rail.setElevation(dp(6));
-        rail.setPadding(dp(6), dp(6), dp(6), dp(6));
-        rail.addView(toolKey(android.R.drawable.ic_menu_view, true, "select"), circleCell(dp(34)));
+        rail.setPadding(dp(5), dp(4), dp(5), dp(4));
+        rail.addView(toolKey(android.R.drawable.ic_menu_view, true, "select"), circleCell(dp(30)));
         addKey = toolKey(android.R.drawable.ic_menu_add, false, TAG_ADD);
-        rail.addView(addKey, circleCell(dp(34)));
-        rail.addView(toolKey(android.R.drawable.ic_menu_edit, false, TAG_COLOR), circleCell(dp(34)));
+        rail.addView(addKey, circleCell(dp(30)));
+        rail.addView(toolKey(android.R.drawable.ic_menu_edit, false, TAG_COLOR), circleCell(dp(30)));
         rail.addView(toolKey(android.R.drawable.ic_menu_delete, false, TAG_DELETE),
-                circleCell(dp(34)));
-        LinearLayout.LayoutParams railLp = new LinearLayout.LayoutParams(dp(54),
+                circleCell(dp(30)));
+        LinearLayout.LayoutParams railLp = new LinearLayout.LayoutParams(dp(46),
                 ViewGroup.LayoutParams.MATCH_PARENT);
-        railLp.rightMargin = dp(10);
+        railLp.rightMargin = dp(6);
         row.addView(rail, railLp);
 
         LinearLayout.LayoutParams vp = new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.MATCH_PARENT, 1f);
-        vp.rightMargin = dp(10);
+        vp.rightMargin = dp(6);
         row.addView(viewport(), vp);
-        row.addView(properties(), new LinearLayout.LayoutParams(dp(190),
+        row.addView(properties(), new LinearLayout.LayoutParams(dp(46),
                 ViewGroup.LayoutParams.MATCH_PARENT));
         return row;
     }
@@ -213,7 +217,7 @@ public class DesignActivity extends Activity
         card.setOrientation(LinearLayout.VERTICAL);
         card.setBackground(card(dp(18)));
         card.setElevation(dp(6));
-        card.setPadding(dp(14), dp(10), dp(14), dp(12));
+        card.setPadding(dp(12), dp(8), dp(12), dp(10));
         propsCard = card;
 
         LinearLayout head = new LinearLayout(this);
@@ -284,7 +288,7 @@ public class DesignActivity extends Activity
         card.setGravity(Gravity.CENTER_VERTICAL);
         card.setBackground(card(dp(18)));
         card.setElevation(dp(6));
-        card.setPadding(dp(12), dp(5), dp(12), dp(5));
+        card.setPadding(dp(10), dp(4), dp(10), dp(4));
 
         HorizontalScrollView scroll = new HorizontalScrollView(this);
         scroll.setHorizontalScrollBarEnabled(false);
@@ -293,8 +297,8 @@ public class DesignActivity extends Activity
         track.setGravity(Gravity.CENTER_VERTICAL);
         for (int i = 0; i < 16; i++) {
             View marker = shotMarker(i == 2);
-            LinearLayout.LayoutParams mp = new LinearLayout.LayoutParams(dp(24), dp(24));
-            mp.rightMargin = dp(7);
+            LinearLayout.LayoutParams mp = new LinearLayout.LayoutParams(dp(20), dp(20));
+            mp.rightMargin = dp(6);
             track.addView(marker, mp);
         }
         View playhead = new View(this);
@@ -302,7 +306,7 @@ public class DesignActivity extends Activity
         bar.setColor(ACCENT);
         bar.setCornerRadius(dp(1));
         playhead.setBackground(bar);
-        LinearLayout.LayoutParams php = new LinearLayout.LayoutParams(dp(2), dp(26));
+        LinearLayout.LayoutParams php = new LinearLayout.LayoutParams(dp(2), dp(20));
         php.leftMargin = dp(2);
         track.addView(playhead, php);
         scroll.addView(track);
@@ -372,14 +376,9 @@ public class DesignActivity extends Activity
         String what = tag == null ? "" : tag.toString();
         SceneLog.line("studio: key " + what);
         if (TAG_COLLAPSE.equals(what)) {
-            propsFolded = !propsFolded;
-            ViewGroup.LayoutParams lp = propsCard.getLayoutParams();
-            lp.width = dp(propsFolded ? 46 : 190);
-            propsCard.setLayoutParams(lp);
-            propsBody.setVisibility(propsFolded ? View.GONE : View.VISIBLE);
-            collapseKey.setText(propsFolded ? "\u00AB" : "\u00BB");
+            setPropsFolded(!propsFolded);
             SceneLog.line("studio: properties " + (propsFolded ? "folded" : "open"));
-            shotName = propsFolded ? "folded" : "main";
+            shotName = propsFolded ? "folded" : "open";
             // The shot waits for the layout pass: the last folded frame was
             // taken at the click and showed the old width.
             shotDue = true;
@@ -396,6 +395,21 @@ public class DesignActivity extends Activity
         shotName = "after";
         shotDue = true;
         root.postDelayed(this, 400);
+    }
+
+    /** Folds the properties card to a strip, or opens it again. */
+    private void setPropsFolded(boolean folded) {
+        propsFolded = folded;
+        if (propsCard == null) {
+            return;
+        }
+        ViewGroup.LayoutParams lp = propsCard.getLayoutParams();
+        lp.width = dp(folded ? 46 : 190);
+        propsCard.setLayoutParams(lp);
+        propsBody.setVisibility(folded ? View.GONE : View.VISIBLE);
+        if (collapseKey != null) {
+            collapseKey.setText(folded ? "\u00AB" : "\u00BB");
+        }
     }
 
     /** Names the viewport with its size, and takes a shot once layout is done. */

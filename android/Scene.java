@@ -24,6 +24,8 @@ public class Scene {
         public int mesh;
         public float yaw;
         public float scale;
+        /** False for walls and rugs: drawn, but the camera does not frame them. */
+        public boolean focus = true;
 
         Obj(float x, float y, float z, float r, float g, float b, int mesh, float yaw, float scale) {
             this.x = x;
@@ -63,6 +65,19 @@ public class Scene {
         objects.add(new Obj(-0.9f, 0f, 0.15f, 0.46f, 0.43f, 0.39f, Meshes.CHAIR, 0.2f, 1f));
         objects.add(new Obj(0.9f, 0f, 0.15f, 0.46f, 0.43f, 0.39f, Meshes.CHAIR, -0.2f, 1f));
         objects.add(new Obj(1.6f, 0f, -0.6f, 0.86f, 0.84f, 0.79f, Meshes.LAMP, 0f, 1f));
+
+        // Scenery: a rug under the table and two walls behind it. A room with
+        // walls and a floor reads as a room; furniture floating in a void never
+        // will, whatever the shader does.
+        Obj rug = new Obj(0f, 0f, 0.1f, 0.32f, 0.20f, 0.17f, Meshes.RUG, 0f, 1f);
+        rug.focus = false;
+        objects.add(rug);
+        Obj wall = new Obj(0f, 0f, -2.3f, 0.91f, 0.88f, 0.83f, Meshes.WALL, 0f, 1f);
+        wall.focus = false;
+        objects.add(wall);
+        Obj side = new Obj(-2.6f, 0f, 0f, 0.87f, 0.84f, 0.79f, Meshes.SIDEWALL, 0f, 1f);
+        side.focus = false;
+        objects.add(side);
     }
 
     /**
@@ -73,13 +88,20 @@ public class Scene {
      * scene instead of leaving it small in a corner.
      */
     public float[] bounds() {
-        if (objects.isEmpty()) {
+        boolean any = false;
+        for (int i = 0; i < objects.size(); i++) {
+            any = any || objects.get(i).focus;
+        }
+        if (!any) {
             return null;
         }
         float minX = Float.MAX_VALUE, minY = Float.MAX_VALUE, minZ = Float.MAX_VALUE;
         float maxX = -Float.MAX_VALUE, maxY = -Float.MAX_VALUE, maxZ = -Float.MAX_VALUE;
         for (int i = 0; i < objects.size(); i++) {
             Obj o = objects.get(i);
+            if (!o.focus) {
+                continue;
+            }
             Meshes m = Meshes.get(o.mesh);
             float c = Math.abs((float) Math.cos(o.yaw));
             float sn = Math.abs((float) Math.sin(o.yaw));

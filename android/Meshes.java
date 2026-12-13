@@ -13,6 +13,13 @@ public class Meshes {
     public static final int CHAIR = 2;
     public static final int LAMP = 3;
     public static final int SPHERE = 4;
+    /** The floor, and the flat disc a contact shadow is drawn with. */
+    public static final int FLOOR = 5;
+    public static final int SHADOW = 6;
+    /** Scenery: a rug and two walls, so the room is a room. */
+    public static final int RUG = 7;
+    public static final int WALL = 8;
+    public static final int SIDEWALL = 9;
 
     /** Positions and normals, six floats a vertex. */
     public final float[] verts;
@@ -83,6 +90,18 @@ public class Meshes {
             b.cylinder(0f, 0.05f, 0f, 0.055f, 1.62f, 12);
             b.frustum(0f, 1.62f, 0f, 0.46f, 0.22f, 0.44f, 18);
             b.cylinder(0f, 2.06f, 0f, 0.20f, 0.03f, 16);
+        } else if (id == FLOOR) {
+            // One large plane, so the room stands on something instead of on
+            // nothing. It is drawn first and faded out at its far edge.
+            b.box(0f, -0.01f, 0f, 44f, 0.02f, 44f);
+        } else if (id == SHADOW) {
+            b.disc(0f, 0f, 0f, 1f, 28);
+        } else if (id == RUG) {
+            b.box(0f, 0.012f, 0f, 3.0f, 0.024f, 2.1f);
+        } else if (id == WALL) {
+            b.box(0f, 1.5f, 0f, 7.5f, 3.0f, 0.14f);
+        } else if (id == SIDEWALL) {
+            b.box(0f, 1.5f, 0f, 0.14f, 3.0f, 5.4f);
         } else {
             b.sphere(0f, 0f, 0f, 0.6f, 18, 12);
         }
@@ -206,6 +225,20 @@ public class Meshes {
             for (int i = 0; i < seg; i++) {
                 int o = base + i * 2;
                 quad(o, o + 2, o + 3, o + 1);
+            }
+        }
+
+        /** A flat disc in the ground plane, radius 1, facing up. */
+        void disc(float cx, float cy, float cz, float radius, int seg) {
+            int centre = vn;
+            vert(cx, cy, cz, 0f, 1f, 0f);
+            for (int i = 0; i <= seg; i++) {
+                float a = (float) (i * 2.0 * Math.PI / seg);
+                vert(cx + (float) Math.cos(a) * radius, cy,
+                        cz + (float) Math.sin(a) * radius, 0f, 1f, 0f);
+            }
+            for (int i = 0; i < seg; i++) {
+                tri(centre, centre + 1 + i, centre + 2 + i);
             }
         }
 

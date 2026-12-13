@@ -68,6 +68,7 @@ public class SceneView extends GLSurfaceView {
         private int surfW, surfH;
         private int prog;
         private int aPos, aNrm, uMvp, uModel, uColor, uSun, uEye, uBg, uFade;
+        private int uSky, uGround, uShadow, uCenter, uRadius;
         private final Map<Integer, Mesh> meshes = new HashMap<Integer, Mesh>();
         private Mesh grid;
         private final float[] proj = new float[16];
@@ -105,19 +106,33 @@ public class SceneView extends GLSurfaceView {
             + "uniform vec3 u_sun;\n"
             + "uniform vec3 u_eye;\n"
             + "uniform vec3 u_bg;\n"
+            + "uniform vec3 u_sky;\n"
+            + "uniform vec3 u_ground;\n"
             + "uniform float u_fade;\n"
+            + "uniform float u_shadow;\n"
+            + "uniform vec3 u_center;\n"
+            + "uniform float u_radius;\n"
             + "void main() {\n"
             + "  vec3 n = normalize(v_nrm);\n"
+            // Light from the sky above and bounced light from the floor below:
+            // the thing that stops a lit box looking like a flat cut-out.
+            + "  vec3 amb = mix(u_ground, u_sky, clamp(n.y * 0.5 + 0.5, 0.0, 1.0));\n"
             + "  float d = max(dot(n, u_sun), 0.0);\n"
-            + "  vec3 lit = u_color * (0.45 + 0.55 * d);\n"
+            + "  vec3 lit = u_color * (amb + d * 0.9);\n"
             + "  vec3 v = normalize(u_eye - v_pos);\n"
             + "  vec3 h = normalize(u_sun + v);\n"
-            + "  float s = pow(max(dot(n, h), 0.0), 40.0) * 0.18;\n"
-            // A thin line stops being a line once it is under a pixel, so the
-            // floor fades into the background before it gets that far away.
+            + "  float s = pow(max(dot(n, h), 0.0), 48.0) * 0.20;\n"
             + "  float dist = length(u_eye - v_pos);\n"
             + "  float fade = u_fade * clamp((dist - 5.0) / 6.0, 0.0, 1.0);\n"
-            + "  gl_FragColor = vec4(mix(lit + s, u_bg, fade), 1.0);\n"
+            + "  if (u_shadow > 0.5) {\n"
+            // A soft disc under each object: what makes furniture sit on a
+            // floor instead of hover over it.
+            + "    float dd = length(v_pos.xz - u_center.xz);\n"
+            + "    float a = smoothstep(u_radius, u_radius * 0.20, dd);\n"
+            + "    gl_FragColor = vec4(vec3(0.26, 0.22, 0.19), a * 0.40);\n"
+            + "  } else {\n"
+            + "    gl_FragColor = vec4(mix(lit + s, u_bg, fade), 1.0);\n"
+            + "  }\n"
             + "}\n";
 
         @Override
@@ -138,6 +153,11 @@ public class SceneView extends GLSurfaceView {
             uEye = GLES20.glGetUniformLocation(prog, "u_eye");
             uBg = GLES20.glGetUniformLocation(prog, "u_bg");
             uFade = GLES20.glGetUniformLocation(prog, "u_fade");
+            uSky = GLES20.glGetUniformLocation(prog, "u_sky");
+            uGround = GLES20.glGetUniformLocation(prog, "u_ground");
+            uShadow = GLES20.glGetUniformLocation(prog, "u_shadow");
+            uCenter = GLES20.glGetUniformLocation(prog, "u_center");
+            uRadius = GLES20.glGetUniformLocation(prog, "u_radius");
             meshes.clear();
             grid = new Mesh(gridVerts());
             SceneLog.line("renderer: program " + prog + " attributes " + aPos + "," + aNrm);
@@ -217,16 +237,52 @@ public class SceneView extends GLSurfaceView {
             GLES20.glUniform3f(uSun, 0.45f, 0.78f, 0.42f);
             GLES20.glUniform3f(uEye, cx, cy, cz);
             GLES20.glUniform3f(uBg, 0.949f, 0.922f, 0.875f);
+            GLES20.glUniform3f(uSky, 0.62f, 0.66f, 0.72f);
+            GLES20.glUniform3f(uGround, 0.42f, 0.38f, 0.33f);
+            GLES20.glUniform1f(uShadow, 0f);
 
-            // The floor: one quad with a grid drawn into its colour.
+            // The floor, faded at its far edge so the room stands on something
+            // that has no visible end.
             Matrix.setIdentityM(model, 0);
             Matrix.multiplyMM(mvp, 0, vp, 0, model, 0);
             GLES20.glUniformMatrix4fv(uMvp, 1, false, mvp, 0);
             GLES20.glUniformMatrix4fv(uModel, 1, false, model, 0);
-            GLES20.glUniform3f(uColor, 0.84f, 0.81f, 0.76f);
+            GLES20.glUniform3f(uColor, 0.925f, 0.898f, 0.852f);
+            GLES20.glUniform1f(uFade, 1f);
+            mesh(Meshes.FLOOR).draw(aPos, aNrm);
+
+            // The grid, on the floor rather than in the air.
+            GLES20.glUniform3f(uColor, 0.78f, 0.75f, 0.70f);
             GLES20.glUniform1f(uFade, 1f);
             grid.draw(aPos, aNrm);
             GLES20.glUniform1f(uFade, 0f);
+
+            // Contact shadows, blended onto the floor.
+            GLES20.glEnable(GLES20.GL_BLEND);
+            GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA);
+            GLES20.glDepthMask(false);
+            GLES20.glUniform1f(uShadow, 1f);
+            for (int i = 0; i < scene.objects.size(); i++) {
+                Scene.Obj o = scene.objects.get(i);
+                Meshes mm = Meshes.get(o.mesh);
+                float foot = Math.max(mm.maxX - mm.minX, mm.maxZ - mm.minZ) * 0.5f * o.scale;
+                if (foot <= 0f || !o.focus) {
+                    continue;
+                }
+                float rad = foot * 0.85f;
+                Matrix.setIdentityM(model, 0);
+                Matrix.translateM(model, 0, o.x, 0.004f, o.z);
+                Matrix.scaleM(model, 0, rad, 1f, rad);
+                Matrix.multiplyMM(mvp, 0, vp, 0, model, 0);
+                GLES20.glUniformMatrix4fv(uMvp, 1, false, mvp, 0);
+                GLES20.glUniformMatrix4fv(uModel, 1, false, model, 0);
+                GLES20.glUniform3f(uCenter, o.x, 0f, o.z);
+                GLES20.glUniform1f(uRadius, rad);
+                mesh(Meshes.SHADOW).draw(aPos, aNrm);
+            }
+            GLES20.glUniform1f(uShadow, 0f);
+            GLES20.glDepthMask(true);
+            GLES20.glDisable(GLES20.GL_BLEND);
 
             for (int i = 0; i < scene.objects.size(); i++) {
                 Scene.Obj o = scene.objects.get(i);
