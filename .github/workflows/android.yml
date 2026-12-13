@@ -337,7 +337,7 @@ jobs:
             sleep 4
             # The texture key: fetches a CC0 wood texture from the library and
             # puts it on the floor. The download takes a few seconds.
-            adb shell input tap 23 158
+            adb shell input tap 23 171
             sleep 12
             adb exec-out screencap -p > editor-added.png || true
             # The chevron on the properties card, which folds it to a strip
