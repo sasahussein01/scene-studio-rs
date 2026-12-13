@@ -273,10 +273,10 @@ public class SceneView extends GLSurfaceView {
          * that every ES2 driver agrees on.
          */
         private int buildDepthProgram() {
-            int[] range = new int[2];
-            GLES20.glGetShaderPrecisionFormat(GLES20.GL_FRAGMENT_SHADER,
-                    GLES20.GL_HIGH_FLOAT, range, 0);
-            String prec = range[1] > 0 ? "highp" : "mediump";
+            // highp in the fragment shader is optional in ES2. If this driver
+            // refuses the program, build() returns 0 and the room simply renders
+            // unshadowed: a missing shadow is better than a black screen.
+            String prec = "highp";
             String fs = "precision " + prec + " float;\n"
                     + "void main() {\n"
                     + "  vec4 e = vec4(1.0, 255.0, 65025.0, 16581375.0) * gl_FragCoord.z;\n"
