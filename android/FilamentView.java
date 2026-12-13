@@ -80,6 +80,21 @@ public class FilamentView extends SurfaceView implements SurfaceHolder.Callback,
 
     @Override
     public void surfaceCreated(SurfaceHolder holder) {
+        // The Java classes do not load their own natives: without these two
+        // calls the first Engine.create() dies with UnsatisfiedLinkError.
+        com.google.android.filament.Filament.init();
+        com.google.android.filament.gltfio.Gltfio.init();
+        try {
+            start();
+        } catch (Throwable t) {
+            // A renderer that fails to start must not take the editor with it:
+            // log it and leave the viewport empty so the harness still gets a
+            // frame and a line that says what broke.
+            SceneLog.line("filament: engine failed " + t);
+        }
+    }
+
+    private void start() {
         engine = Engine.create();
         renderer = engine.createRenderer();
         scene = engine.createScene();
@@ -127,7 +142,7 @@ public class FilamentView extends SurfaceView implements SurfaceHolder.Callback,
         materials = new UbershaderProvider(engine);
         loader = new AssetLoader(engine, materials, EntityManager.get());
 
-        swapChain = engine.createSwapChain(holder.getSurface());
+        swapChain = engine.createSwapChain(getHolder().getSurface());
         SceneLog.line("filament: engine up surface " + width + "x" + height);
         running = true;
         handler.post(this);
