@@ -48,6 +48,15 @@ public class SceneView extends GLSurfaceView {
     }
 
     /** Hands a read-back to the sink on the UI thread. Named, not anonymous. */
+    /**
+     * Hand the renderer a texture it did not build. Called from the loader
+     * thread; the upload happens on the GL thread in the next frame, which is
+     * the only place a texture may be created.
+     */
+    public void setFloorTexture(byte[] jpg) {
+        renderer.setFloorTexture(jpg);
+    }
+
     static class Deliver implements Runnable {
         private final FrameSink sink;
         private final android.graphics.Bitmap frame;
