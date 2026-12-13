@@ -45,6 +45,10 @@ public class Scene {
     public float camYaw = 0.6f, camPitch = 0.35f, camDist = 6.5f;
     /** The point the camera looks at: the middle of the room, not the origin. */
     public float lookX = 0f, lookY = 0.8f, lookZ = 0f;
+    /** Where the lamp stands and where the wall behind it is, so the light it
+     * throws can be drawn on both. */
+    public float lampX = 0f, lampZ = 0f, wallZ = -3f;
+    public float glowRadius = 2.4f;
     public int nextColor = 0;
 
     private static final float[][] PALETTE = {
@@ -64,7 +68,8 @@ public class Scene {
         objects.add(new Obj(0f, 0f, 0f, 0.55f, 0.42f, 0.30f, Meshes.TABLE, 0f, 1f));
         objects.add(new Obj(-0.9f, 0f, 0.15f, 0.46f, 0.43f, 0.39f, Meshes.CHAIR, 0.2f, 1f));
         objects.add(new Obj(0.9f, 0f, 0.15f, 0.46f, 0.43f, 0.39f, Meshes.CHAIR, -0.2f, 1f));
-        objects.add(new Obj(1.6f, 0f, -0.6f, 0.86f, 0.84f, 0.79f, Meshes.LAMP, 0f, 1f));
+        Obj lamp = new Obj(1.6f, 0f, -0.6f, 1.0f, 0.95f, 0.84f, Meshes.LAMP, 0f, 1f);
+        objects.add(lamp);
 
         // Scenery: a rug under the table and two walls behind it. A room with
         // walls and a floor reads as a room; furniture floating in a void never
@@ -75,6 +80,9 @@ public class Scene {
         Obj wall = new Obj(0f, 0f, -3.0f, 0.91f, 0.88f, 0.83f, Meshes.WALL, 0f, 1f);
         wall.focus = false;
         objects.add(wall);
+        lampX = lamp.x;
+        lampZ = lamp.z;
+        wallZ = wall.z;
     }
 
     /**

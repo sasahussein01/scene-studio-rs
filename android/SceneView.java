@@ -67,7 +67,7 @@ public class SceneView extends GLSurfaceView {
         boolean grab;
         private int surfW, surfH;
         private int prog;
-        private int aPos, aNrm, uMvp, uModel, uColor, uSun, uEye, uBg, uFade;
+        private int aPos, aNrm, uMvp, uModel, uColor, uSun, uEye, uBg, uFade, uGlow;
         private int uSky, uGround, uShadow, uCenter, uRadius;
         private final Map<Integer, Mesh> meshes = new HashMap<Integer, Mesh>();
         private Mesh grid;
@@ -110,6 +110,7 @@ public class SceneView extends GLSurfaceView {
             + "uniform vec3 u_ground;\n"
             + "uniform float u_fade;\n"
             + "uniform float u_shadow;\n"
+            + "uniform float u_glow;\n"
             + "uniform vec3 u_center;\n"
             + "uniform float u_radius;\n"
             + "void main() {\n"
@@ -128,10 +129,16 @@ public class SceneView extends GLSurfaceView {
             + "  float s = pow(max(dot(n, h), 0.0), 48.0) * 0.20;\n"
             + "  float dist = length(u_eye - v_pos);\n"
             + "  float fade = u_fade * clamp((dist - 8.0) / 16.0, 0.0, 1.0);\n"
-            + "  if (u_shadow > 0.5) {\n"
+            // The lamp's light, added over whatever is already there: a warm
+            // pool on the floor and a soft glow on the wall behind it.
+            + "  if (u_glow > 0.5) {\n"
+            + "    float gd = length(v_pos - u_center);\n"
+            + "    float ga = smoothstep(u_radius, 0.0, gd);\n"
+            + "    gl_FragColor = vec4(vec3(1.0, 0.84, 0.60) * ga * 0.30, 1.0);\n"
+            + "  } else if (u_shadow > 0.5) {\n"
             // A soft disc under each object: what makes furniture sit on a
             // floor instead of hover over it.
-            + "    float dd = length(v_pos.xz - u_center.xz);\n"
+            + "    float dd = length(v_pos - u_center);\n"
             + "    float a = smoothstep(u_radius, u_radius * 0.20, dd);\n"
             + "    gl_FragColor = vec4(vec3(0.26, 0.22, 0.19), a * 0.40);\n"
             + "  } else {\n"
@@ -160,6 +167,7 @@ public class SceneView extends GLSurfaceView {
             uSky = GLES20.glGetUniformLocation(prog, "u_sky");
             uGround = GLES20.glGetUniformLocation(prog, "u_ground");
             uShadow = GLES20.glGetUniformLocation(prog, "u_shadow");
+            uGlow = GLES20.glGetUniformLocation(prog, "u_glow");
             uCenter = GLES20.glGetUniformLocation(prog, "u_center");
             uRadius = GLES20.glGetUniformLocation(prog, "u_radius");
             meshes.clear();
@@ -213,6 +221,22 @@ public class SceneView extends GLSurfaceView {
             scene.camDist = Math.max(byHeight, byWidth) * 1.18f;
         }
 
+        /** One soft additive disc of lamp light, flat or stood up on the wall. */
+        private void glow(float x, float y, float z, float rad, float tiltDeg) {
+            Matrix.setIdentityM(model, 0);
+            Matrix.translateM(model, 0, x, y, z);
+            if (tiltDeg != 0f) {
+                Matrix.rotateM(model, 0, tiltDeg, 1f, 0f, 0f);
+            }
+            Matrix.scaleM(model, 0, rad, 1f, rad);
+            Matrix.multiplyMM(mvp, 0, vp, 0, model, 0);
+            GLES20.glUniformMatrix4fv(uMvp, 1, false, mvp, 0);
+            GLES20.glUniformMatrix4fv(uModel, 1, false, model, 0);
+            GLES20.glUniform3f(uCenter, x, y, z);
+            GLES20.glUniform1f(uRadius, rad);
+            mesh(Meshes.SHADOW).draw(aPos, aNrm);
+        }
+
         @Override
         public void onDrawFrame(GL10 unused) {
             long now = System.currentTimeMillis();
@@ -244,6 +268,7 @@ public class SceneView extends GLSurfaceView {
             GLES20.glUniform3f(uSky, 0.62f, 0.66f, 0.72f);
             GLES20.glUniform3f(uGround, 0.42f, 0.38f, 0.33f);
             GLES20.glUniform1f(uShadow, 0f);
+            GLES20.glUniform1f(uGlow, 0f);
 
             // The floor, faded at its far edge so the room stands on something
             // that has no visible end.
@@ -251,12 +276,12 @@ public class SceneView extends GLSurfaceView {
             Matrix.multiplyMM(mvp, 0, vp, 0, model, 0);
             GLES20.glUniformMatrix4fv(uMvp, 1, false, mvp, 0);
             GLES20.glUniformMatrix4fv(uModel, 1, false, model, 0);
-            GLES20.glUniform3f(uColor, 0.620f, 0.592f, 0.548f);
+            GLES20.glUniform3f(uColor, 0.580f, 0.420f, 0.290f);
             GLES20.glUniform1f(uFade, 1f);
             mesh(Meshes.FLOOR).draw(aPos, aNrm);
 
             // The grid, on the floor rather than in the air.
-            GLES20.glUniform3f(uColor, 0.430f, 0.405f, 0.372f);
+            GLES20.glUniform3f(uColor, 0.300f, 0.210f, 0.140f);
             GLES20.glUniform1f(uFade, 1f);
             grid.draw(aPos, aNrm);
             GLES20.glUniform1f(uFade, 0f);
@@ -285,6 +310,17 @@ public class SceneView extends GLSurfaceView {
                 mesh(Meshes.SHADOW).draw(aPos, aNrm);
             }
             GLES20.glUniform1f(uShadow, 0f);
+            // The lamp's light: a warm pool on the floor and a soft glow on the
+            // wall behind it. Additive, so it brightens the room rather than
+            // painting a disc over it. Without this the lamp is a white cone
+            // that lights nothing.
+            if (scene.glowRadius > 0f) {
+                GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE);
+                GLES20.glUniform1f(uGlow, 1f);
+                glow(scene.lampX, 0.008f, scene.lampZ, scene.glowRadius, 0f);
+                glow(scene.lampX, 1.15f, scene.wallZ + 0.10f, scene.glowRadius * 0.62f, 90f);
+                GLES20.glUniform1f(uGlow, 0f);
+            }
             GLES20.glDepthMask(true);
             GLES20.glDisable(GLES20.GL_BLEND);
 
