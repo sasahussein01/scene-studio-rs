@@ -118,12 +118,19 @@ public class FilamentView extends SurfaceView implements SurfaceHolder.Callback,
         scene.addEntity(sun);
 
         // Ambient from a three band spherical harmonic: sky above, warm bounce
-        // below. Cheaper than an environment map and enough to stop the shadow
-        // side reading as black.
+        // below. The array is nine coefficients, each red, green, blue, in the
+        // order L00, L1-1, L10, L11, L2-2, L2-1, L20, L21, L22. Passing nine
+        // floats where the JNI reads twenty seven is what turned the chair pink.
         float[] sh = {
-            0.55f, 0.02f, 0.05f,
-            0.10f, 0.12f, 0.10f,
-            -0.02f, 0.0f, 0.0f,
+            0.34f, 0.36f, 0.40f,     // L00, the average
+            0.02f, 0.02f, 0.03f,     // L1-1
+            0.16f, 0.17f, 0.20f,     // L10, light from above
+            0.02f, 0.02f, 0.02f,     // L11
+            0.0f, 0.0f, 0.0f,        // L2-2
+            0.0f, 0.0f, 0.0f,        // L2-1
+            0.02f, 0.02f, 0.02f,     // L20
+            0.0f, 0.0f, 0.0f,        // L21
+            0.0f, 0.0f, 0.0f,        // L22
         };
         ambient = new IndirectLight.Builder()
                 .irradiance(3, sh)
