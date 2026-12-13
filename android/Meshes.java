@@ -99,7 +99,7 @@ public class Meshes {
         } else if (id == RUG) {
             b.box(0f, 0.012f, 0f, 3.0f, 0.024f, 2.1f);
         } else if (id == WALL) {
-            b.box(0f, 1.5f, 0f, 7.5f, 3.0f, 0.14f);
+            b.box(0f, 2.0f, 0f, 14f, 4.0f, 0.14f);
         } else if (id == SIDEWALL) {
             b.box(0f, 1.5f, 0f, 0.14f, 3.0f, 5.4f);
         } else {
@@ -141,61 +141,38 @@ public class Meshes {
         }
 
         /** A box from its centre and its full size, one quad a face. */
+        /**
+         * A box, as six quads with their own normals.
+         *
+         * It used to be built from two cap quads and four sides made of the
+         * caps' corners, so every side of every box was lit with an up or down
+         * normal. That is why a wall came out as a dark slab and the table's
+         * legs looked flat.
+         */
         void box(float cx, float cy, float cz, float sx, float sy, float sz) {
             float hx = sx * 0.5f, hy = sy * 0.5f, hz = sz * 0.5f;
-            face(cx, cy, cz, hx, hy, hz, 0);
-            face(cx, cy, cz, hx, hy, hz, 1);
-            face(cx, cy, cz, hx, hy, hz, 2);
+            float x0 = cx - hx, x1 = cx + hx;
+            float y0 = cy - hy, y1 = cy + hy;
+            float z0 = cz - hz, z1 = cz + hz;
+            faceQuad(x0, y0, z1, x1, y0, z1, x1, y1, z1, x0, y1, z1, 0f, 0f, 1f);
+            faceQuad(x1, y0, z0, x0, y0, z0, x0, y1, z0, x1, y1, z0, 0f, 0f, -1f);
+            faceQuad(x1, y0, z1, x1, y0, z0, x1, y1, z0, x1, y1, z1, 1f, 0f, 0f);
+            faceQuad(x0, y0, z0, x0, y0, z1, x0, y1, z1, x0, y1, z0, -1f, 0f, 0f);
+            faceQuad(x0, y1, z1, x1, y1, z1, x1, y1, z0, x0, y1, z0, 0f, 1f, 0f);
+            faceQuad(x0, y0, z0, x1, y0, z0, x1, y0, z1, x0, y0, z1, 0f, -1f, 0f);
         }
 
-        private void face(float cx, float cy, float cz, float hx, float hy, float hz, int axis) {
-            int base = vn;
-            if (axis == 0) {
-                vert(cx - hx, cy - hy, cz - hz, -1, 0, 0);
-                vert(cx - hx, cy - hy, cz + hz, -1, 0, 0);
-                vert(cx - hx, cy + hy, cz + hz, -1, 0, 0);
-                vert(cx - hx, cy + hy, cz - hz, -1, 0, 0);
-                vert(cx + hx, cy - hy, cz - hz, 1, 0, 0);
-                vert(cx + hx, cy - hy, cz + hz, 1, 0, 0);
-                vert(cx + hx, cy + hy, cz + hz, 1, 0, 0);
-                vert(cx + hx, cy + hy, cz - hz, 1, 0, 0);
-            } else if (axis == 1) {
-                vert(cx - hx, cy - hy, cz - hz, 0, -1, 0);
-                vert(cx + hx, cy - hy, cz - hz, 0, -1, 0);
-                vert(cx + hx, cy - hy, cz + hz, 0, -1, 0);
-                vert(cx - hx, cy - hy, cz + hz, 0, -1, 0);
-                vert(cx - hx, cy + hy, cz - hz, 0, 1, 0);
-                vert(cx + hx, cy + hy, cz - hz, 0, 1, 0);
-                vert(cx + hx, cy + hy, cz + hz, 0, 1, 0);
-                vert(cx - hx, cy + hy, cz + hz, 0, 1, 0);
-            } else {
-                vert(cx - hx, cy - hy, cz - hz, 0, 0, -1);
-                vert(cx + hx, cy - hy, cz - hz, 0, 0, -1);
-                vert(cx + hx, cy + hy, cz - hz, 0, 0, -1);
-                vert(cx - hx, cy + hy, cz - hz, 0, 0, -1);
-                vert(cx - hx, cy - hy, cz + hz, 0, 0, 1);
-                vert(cx + hx, cy - hy, cz + hz, 0, 0, 1);
-                vert(cx + hx, cy + hy, cz + hz, 0, 0, 1);
-                vert(cx - hx, cy + hy, cz + hz, 0, 0, 1);
-            }
-            // Six quads: two caps and four sides, in the winding that faces out.
-            for (int k = 0; k < 2; k++) {
-                int o = base + k * 4;
-                tri(o, o + 1, o + 2);
-                tri(o, o + 2, o + 3);
-            }
-            // The four sides are drawn from the two cap quads' corners, so a
-            // box is two flat quads plus the sides between them.
-            int a0 = base, b0 = base + 4;
-            quad(a0, a0 + 1, b0 + 1, b0);
-            quad(a0 + 1, a0 + 2, b0 + 2, b0 + 1);
-            quad(a0 + 2, a0 + 3, b0 + 3, b0 + 2);
-            quad(a0 + 3, a0, b0, b0 + 3);
-        }
-
-        private void quad(int a, int b, int c, int d) {
-            tri(a, b, c);
-            tri(a, c, d);
+        /** One quad, four corners in order, with the normal it faces. */
+        private void faceQuad(float x0, float y0, float z0, float x1, float y1, float z1,
+                float x2, float y2, float z2, float x3, float y3, float z3,
+                float nx, float ny, float nz) {
+            int o = vn;
+            vert(x0, y0, z0, nx, ny, nz);
+            vert(x1, y1, z1, nx, ny, nz);
+            vert(x2, y2, z2, nx, ny, nz);
+            vert(x3, y3, z3, nx, ny, nz);
+            tri(o, o + 1, o + 2);
+            tri(o, o + 2, o + 3);
         }
 
         void cylinder(float cx, float cy, float cz, float radius, float height, int seg) {

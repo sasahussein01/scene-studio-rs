@@ -176,7 +176,7 @@ public class SceneView extends GLSurfaceView {
             // 32 degrees rather than 45: a narrow lens from further back keeps
             // the near chair from swelling to twice the table's size, which is
             // what a wide lens in a short wide viewport does.
-            Matrix.perspectiveM(proj, 0, 32f, aspect, 0.1f, 200f);
+            Matrix.perspectiveM(proj, 0, 32f, aspect, 0.5f, 80f);
             fit(aspect);
             SceneLog.line("renderer: surface " + w + "x" + h + " distance " + scene.camDist
                     + " look " + scene.lookX + "," + scene.lookY + "," + scene.lookZ);
@@ -239,7 +239,7 @@ public class SceneView extends GLSurfaceView {
             Matrix.multiplyMM(vp, 0, proj, 0, viewM, 0);
 
             GLES20.glUniform3f(uSun, 0.45f, 0.78f, 0.42f);
-            GLES20.glUniform3f(uEye, cx, cy, cz);
+            GLES20.glUniform3f(uEye, cx + scene.lookX, cy + scene.lookY, cz + scene.lookZ);
             GLES20.glUniform3f(uBg, 0.949f, 0.922f, 0.875f);
             GLES20.glUniform3f(uSky, 0.62f, 0.66f, 0.72f);
             GLES20.glUniform3f(uGround, 0.42f, 0.38f, 0.33f);
@@ -358,6 +358,11 @@ public class SceneView extends GLSurfaceView {
             return m;
         }
 
+        // The grid sat at y = 0, exactly on the floor's top face, so the two
+        // fought for the depth buffer and the floor came back striped. Four
+        // thousandths of a unit is enough to separate them.
+        private static final float GRID_Y = 0.004f;
+
         /** A 16x16 grid on the floor, two triangles a cell. */
         private static float[] gridVerts() {
             // Twelve cells over twelve units: a smaller floor keeps the far
@@ -385,8 +390,8 @@ public class SceneView extends GLSurfaceView {
             // came back as a field of dots. A line has to be a line.
             float w = 0.06f;
             float[][] quad = {
-                {x0 - w, 0f, z0}, {x0 + w, 0f, z0},
-                {x1 + w, 0f, z1}, {x1 - w, 0f, z1},
+                {x0 - w, GRID_Y, z0}, {x0 + w, GRID_Y, z0},
+                {x1 + w, GRID_Y, z1}, {x1 - w, GRID_Y, z1},
             };
             int[] order = {0, 1, 2, 0, 2, 3};
             for (int i = 0; i < 6; i++) {
