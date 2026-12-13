@@ -56,11 +56,13 @@ public class Scene {
     /** The room the editor opens with: a table, two chairs and a lamp. */
     public void addDefaultRoom() {
         objects.clear();
-        // The table: one box, wide and low.
-        objects.add(new Obj(0f, 0.72f, 0f, 0.55f, 0.42f, 0.30f, Meshes.TABLE, 0f, 1f));
-        objects.add(new Obj(-0.9f, 0.45f, 0.15f, 0.46f, 0.43f, 0.39f, Meshes.CHAIR, 0.2f, 1f));
-        objects.add(new Obj(0.9f, 0.45f, 0.15f, 0.46f, 0.43f, 0.39f, Meshes.CHAIR, -0.2f, 1f));
-        objects.add(new Obj(1.6f, 1.15f, -0.6f, 0.86f, 0.84f, 0.79f, Meshes.LAMP, 0f, 1f));
+        // Every mesh is built standing on y = 0, so an object's y is where its
+        // feet are. The furniture was being placed at its own height above the
+        // floor, which left the whole room floating over the grid.
+        objects.add(new Obj(0f, 0f, 0f, 0.55f, 0.42f, 0.30f, Meshes.TABLE, 0f, 1f));
+        objects.add(new Obj(-0.9f, 0f, 0.15f, 0.46f, 0.43f, 0.39f, Meshes.CHAIR, 0.2f, 1f));
+        objects.add(new Obj(0.9f, 0f, 0.15f, 0.46f, 0.43f, 0.39f, Meshes.CHAIR, -0.2f, 1f));
+        objects.add(new Obj(1.6f, 0f, -0.6f, 0.86f, 0.84f, 0.79f, Meshes.LAMP, 0f, 1f));
     }
 
     public void apply(int action) {
