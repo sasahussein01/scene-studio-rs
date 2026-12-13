@@ -149,18 +149,20 @@ public class SceneView extends GLSurfaceView {
             // complete but empty on this driver, and a colour texture works
             // everywhere.
             + "  float sh = 1.0;\n"
-            + "  float pc_dbg = 0.0;\n"
             + "  if (u_shadows_on > 0.5) {\n"
             + "    vec4 sp = u_light_mvp * vec4(v_pos, 1.0);\n"
             + "    vec3 pc = sp.xyz / sp.w * 0.5 + 0.5;\n"
-            + "    pc_dbg = pc.z;\n"
             + "    if (pc.x > 0.0 && pc.x < 1.0 && pc.y > 0.0 && pc.y < 1.0 && pc.z < 1.0) {\n"
             + "      vec4 u = vec4(1.0, 0.0039215686, 0.000015378700, 0.0000000602674);\n"
+            // A fixed bias either leaves acne on the objects or detaches their
+            // shadows from their feet. Scaling it by how edge-on the surface is
+            // to the sun fixes both at once.
+            + "      float bias = 0.004 + 0.030 * (1.0 - max(dot(n, u_sun), 0.0));\n"
             + "      float k = 0.0;\n"
-            + "      if (pc.z - 0.0050 > dot(texture2D(u_shadow_map, pc.xy + vec2(-0.0028, -0.0028)), u)) { k += 1.0; }\n"
-            + "      if (pc.z - 0.0050 > dot(texture2D(u_shadow_map, pc.xy + vec2(0.0028, -0.0028)), u)) { k += 1.0; }\n"
-            + "      if (pc.z - 0.0050 > dot(texture2D(u_shadow_map, pc.xy + vec2(-0.0028, 0.0028)), u)) { k += 1.0; }\n"
-            + "      if (pc.z - 0.0050 > dot(texture2D(u_shadow_map, pc.xy + vec2(0.0028, 0.0028)), u)) { k += 1.0; }\n"
+            + "      if (pc.z - bias > dot(texture2D(u_shadow_map, pc.xy + vec2(-0.0028, -0.0028)), u)) { k += 1.0; }\n"
+            + "      if (pc.z - bias > dot(texture2D(u_shadow_map, pc.xy + vec2(0.0028, -0.0028)), u)) { k += 1.0; }\n"
+            + "      if (pc.z - bias > dot(texture2D(u_shadow_map, pc.xy + vec2(-0.0028, 0.0028)), u)) { k += 1.0; }\n"
+            + "      if (pc.z - bias > dot(texture2D(u_shadow_map, pc.xy + vec2(0.0028, 0.0028)), u)) { k += 1.0; }\n"
             + "      sh = mix(1.0, 0.30, k * 0.25);\n"
             + "    }\n"
             + "  }\n"
@@ -183,7 +185,7 @@ public class SceneView extends GLSurfaceView {
             + "    float a = smoothstep(u_radius, u_radius * 0.20, dd);\n"
             + "    gl_FragColor = vec4(vec3(0.26, 0.22, 0.19), a * 0.40);\n"
             + "  } else {\n"
-            + "    gl_FragColor = vec4(u_shadows_on, sh, pc_dbg, 1.0);\n"
+            + "    gl_FragColor = vec4(mix(lit + s, u_bg, fade), 1.0);\n"
             + "  }\n"
             + "}\n";
 
@@ -370,13 +372,6 @@ public class SceneView extends GLSurfaceView {
             GLES20.glUseProgram(prog);
             if (!shadowPassLogged) {
                 shadowPassLogged = true;
-                float[] m = new float[16];
-                GLES20.glGetUniformfv(prog, uLightMvp, m, 0);
-                float[] on = new float[1];
-                GLES20.glGetUniformfv(prog, uShadowsOn, on, 0);
-                SceneLog.line("renderer: shadow state on " + on[0]
-                        + " m " + m[0] + "," + m[5] + "," + m[10] + "," + m[12]
-                        + "," + m[13] + "," + m[14]);
                 // Read four texels of the map back and say what is in them: the
                 // difference between an empty map and a full one is invisible in
                 // the final frame, and that is what cost two builds.
@@ -440,7 +435,7 @@ public class SceneView extends GLSurfaceView {
                     scene.lookX, scene.lookY, scene.lookZ, 0f, 1f, 0f);
             Matrix.multiplyMM(vp, 0, proj, 0, viewM, 0);
 
-            GLES20.glUniform3f(uSun, 0.55f, 0.62f, 0.56f);
+            GLES20.glUniform3f(uSun, 0.72f, 0.42f, 0.55f);
             GLES20.glUniform3f(uEye, cx + scene.lookX, cy + scene.lookY, cz + scene.lookZ);
             GLES20.glUniform3f(uBg, 0.949f, 0.922f, 0.875f);
             GLES20.glUniform3f(uSky, 0.62f, 0.66f, 0.72f);
@@ -449,7 +444,7 @@ public class SceneView extends GLSurfaceView {
             GLES20.glUniform1f(uGlow, 0f);
             GLES20.glUniform1i(uShadowMap, 1);
             if (shadowsOn) {
-                renderShadowMap(0.55f, 0.62f, 0.56f);
+                renderShadowMap(0.72f, 0.42f, 0.55f);
                 GLES20.glActiveTexture(GLES20.GL_TEXTURE1);
                 GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, shadowTex);
                 GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
