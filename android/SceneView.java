@@ -68,6 +68,13 @@ public class SceneView extends GLSurfaceView {
         private int surfW, surfH;
         private int prog;
         private int aPos, aNrm, uMvp, uModel, uColor, uSun, uEye, uBg, uFade, uGlow;
+        private int uShadowMap, uLightMvp, uShadowsOn;
+        /** The sun's own view of the room, and the depth map it leaves behind. */
+        private static final int SHADOW_SIZE = 512;
+        private int shadowFbo = 0, shadowTex = 0, shadowColor = 0;
+        private boolean shadowsOn = false;
+        private float[] lightProj = new float[16], lightView = new float[16];
+        private float[] lightVp = new float[16];
         private int uSky, uGround, uShadow, uCenter, uRadius;
         private final Map<Integer, Mesh> meshes = new HashMap<Integer, Mesh>();
         private Mesh grid;
@@ -111,6 +118,9 @@ public class SceneView extends GLSurfaceView {
             + "uniform float u_fade;\n"
             + "uniform float u_shadow;\n"
             + "uniform float u_glow;\n"
+            + "uniform sampler2D u_shadow_map;\n"
+            + "uniform mat4 u_light_mvp;\n"
+            + "uniform float u_shadows_on;\n"
             + "uniform vec3 u_center;\n"
             + "uniform float u_radius;\n"
             + "void main() {\n"
@@ -123,7 +133,28 @@ public class SceneView extends GLSurfaceView {
             // the thing that stops a lit box looking like a flat cut-out.
             + "  vec3 amb = mix(u_ground, u_sky, clamp(n.y * 0.5 + 0.5, 0.0, 1.0));\n"
             + "  float d = max(dot(n, u_sun), 0.0);\n"
-            + "  vec3 lit = u_color * (amb + d * 0.9);\n"
+            // A real cast shadow: the room is drawn once from the sun into a
+            // depth map, and every lit fragment asks that map whether something
+            // stands between it and the sun. This is the difference between a
+            // room and a set of cardboard cut-outs.
+            + "  float sh = 1.0;\n"
+            + "  if (u_shadows_on > 0.5) {\n"
+            + "    vec4 sp = u_light_mvp * vec4(v_pos, 1.0);\n"
+            + "    vec3 pc = sp.xyz / sp.w * 0.5 + 0.5;\n"
+            + "    if (pc.x > 0.0 && pc.x < 1.0 && pc.y > 0.0 && pc.y < 1.0 && pc.z < 1.0) {\n"
+            + "      float k = 0.0;\n"
+            + "      float dep = texture2D(u_shadow_map, pc.xy + vec2(-0.0028, -0.0028)).r;\n"
+            + "      if (pc.z - 0.0050 > dep) { k += 1.0; }\n"
+            + "      dep = texture2D(u_shadow_map, pc.xy + vec2(0.0028, -0.0028)).r;\n"
+            + "      if (pc.z - 0.0050 > dep) { k += 1.0; }\n"
+            + "      dep = texture2D(u_shadow_map, pc.xy + vec2(-0.0028, 0.0028)).r;\n"
+            + "      if (pc.z - 0.0050 > dep) { k += 1.0; }\n"
+            + "      dep = texture2D(u_shadow_map, pc.xy + vec2(0.0028, 0.0028)).r;\n"
+            + "      if (pc.z - 0.0050 > dep) { k += 1.0; }\n"
+            + "      sh = mix(1.0, 0.42, k * 0.25);\n"
+            + "    }\n"
+            + "  }\n"
+            + "  vec3 lit = u_color * (amb + d * 0.9 * sh);\n"
             + "  vec3 v = normalize(u_eye - v_pos);\n"
             + "  vec3 h = normalize(u_sun + v);\n"
             + "  float s = pow(max(dot(n, h), 0.0), 48.0) * 0.20;\n"
@@ -134,7 +165,7 @@ public class SceneView extends GLSurfaceView {
             + "  if (u_glow > 0.5) {\n"
             + "    float gd = length(v_pos - u_center);\n"
             + "    float ga = smoothstep(u_radius, 0.0, gd);\n"
-            + "    gl_FragColor = vec4(vec3(1.0, 0.84, 0.60) * ga * 0.30, 1.0);\n"
+            + "    gl_FragColor = vec4(vec3(1.0, 0.84, 0.60) * ga * 0.20, 1.0);\n"
             + "  } else if (u_shadow > 0.5) {\n"
             // A soft disc under each object: what makes furniture sit on a
             // floor instead of hover over it.
@@ -168,10 +199,14 @@ public class SceneView extends GLSurfaceView {
             uGround = GLES20.glGetUniformLocation(prog, "u_ground");
             uShadow = GLES20.glGetUniformLocation(prog, "u_shadow");
             uGlow = GLES20.glGetUniformLocation(prog, "u_glow");
+            uShadowMap = GLES20.glGetUniformLocation(prog, "u_shadow_map");
+            uLightMvp = GLES20.glGetUniformLocation(prog, "u_light_mvp");
+            uShadowsOn = GLES20.glGetUniformLocation(prog, "u_shadows_on");
             uCenter = GLES20.glGetUniformLocation(prog, "u_center");
             uRadius = GLES20.glGetUniformLocation(prog, "u_radius");
             meshes.clear();
             grid = new Mesh(gridVerts());
+            shadowsOn = buildShadowMap();
             SceneLog.line("renderer: program " + prog + " attributes " + aPos + "," + aNrm);
         }
 
@@ -221,7 +256,89 @@ public class SceneView extends GLSurfaceView {
             scene.camDist = Math.max(byHeight, byWidth) * 1.18f;
         }
 
-        /** One soft additive disc of lamp light, flat or stood up on the wall. */
+        /**
+         * A depth map of the room as the sun sees it.
+         *
+         * ES2 has no depth-texture guarantee, so this asks for the extension and
+         * gives up quietly when it is missing: the room then renders lit but
+         * unshadowed, rather than not at all.
+         */
+        private boolean buildShadowMap() {
+            String ext = GLES20.glGetString(GLES20.GL_EXTENSIONS);
+            if (ext == null || ext.indexOf("GL_OES_depth_texture") < 0) {
+                SceneLog.line("renderer: no GL_OES_depth_texture, cast shadows off");
+                return false;
+            }
+            int[] t = new int[1];
+            GLES20.glGenTextures(1, t, 0);
+            shadowTex = t[0];
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, shadowTex);
+            GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES20.GL_DEPTH_COMPONENT,
+                    SHADOW_SIZE, SHADOW_SIZE, 0, GLES20.GL_DEPTH_COMPONENT,
+                    GLES20.GL_UNSIGNED_SHORT, null);
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER,
+                    GLES20.GL_NEAREST);
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER,
+                    GLES20.GL_NEAREST);
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S,
+                    GLES20.GL_CLAMP_TO_EDGE);
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T,
+                    GLES20.GL_CLAMP_TO_EDGE);
+            int[] c = new int[1];
+            GLES20.glGenRenderbuffers(1, c, 0);
+            shadowColor = c[0];
+            GLES20.glBindRenderbuffer(GLES20.GL_RENDERBUFFER, shadowColor);
+            GLES20.glRenderbufferStorage(GLES20.GL_RENDERBUFFER, GLES20.GL_RGBA4,
+                    SHADOW_SIZE, SHADOW_SIZE);
+            int[] f = new int[1];
+            GLES20.glGenFramebuffers(1, f, 0);
+            shadowFbo = f[0];
+            GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, shadowFbo);
+            GLES20.glFramebufferTexture2D(GLES20.GL_FRAMEBUFFER, GLES20.GL_DEPTH_ATTACHMENT,
+                    GLES20.GL_TEXTURE_2D, shadowTex, 0);
+            GLES20.glFramebufferRenderbuffer(GLES20.GL_FRAMEBUFFER,
+                    GLES20.GL_COLOR_ATTACHMENT0, GLES20.GL_RENDERBUFFER, shadowColor);
+            int st = GLES20.glCheckFramebufferStatus(GLES20.GL_FRAMEBUFFER);
+            GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0);
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, 0);
+            SceneLog.line("renderer: shadow map " + SHADOW_SIZE + " status " + st);
+            return st == GLES20.GL_FRAMEBUFFER_COMPLETE;
+        }
+
+        /** Draw the room from the sun: depth only, no textures, no tricks. */
+        private void renderShadowMap(float sunX, float sunY, float sunZ) {
+            float cx = scene.lookX, cy = 0.9f, cz = scene.lookZ;
+            Matrix.setLookAtM(lightView, 0,
+                    cx + sunX * 14f, cy + sunY * 14f, cz + sunZ * 14f,
+                    cx, cy, cz, 0f, 1f, 0f);
+            Matrix.orthoM(lightProj, 0, -6f, 6f, -5f, 5f, 1f, 34f);
+            Matrix.multiplyMM(lightVp, 0, lightProj, 0, lightView, 0);
+            GLES20.glActiveTexture(GLES20.GL_TEXTURE1);
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, 0);
+            GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
+            GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, shadowFbo);
+            GLES20.glViewport(0, 0, SHADOW_SIZE, SHADOW_SIZE);
+            GLES20.glClear(GLES20.GL_DEPTH_BUFFER_BIT);
+            GLES20.glUniform1f(uShadowsOn, 0f);
+            GLES20.glUniform1f(uGlow, 0f);
+            GLES20.glUniform1f(uShadow, 0f);
+            GLES20.glUniform1f(uFade, 0f);
+            for (int i = 0; i < scene.objects.size(); i++) {
+                Scene.Obj o = scene.objects.get(i);
+                Matrix.setIdentityM(model, 0);
+                Matrix.translateM(model, 0, o.x, o.y, o.z);
+                Matrix.rotateM(model, 0, o.yaw * 57.29578f, 0f, 1f, 0f);
+                Matrix.scaleM(model, 0, o.scale, o.scale, o.scale);
+                Matrix.multiplyMM(mvp, 0, lightVp, 0, model, 0);
+                GLES20.glUniformMatrix4fv(uMvp, 1, false, mvp, 0);
+                mesh(o.mesh).draw(aPos, aNrm);
+            }
+            GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0);
+            GLES20.glViewport(0, 0, surfW, surfH);
+        }
+
+        /**
+         * One soft additive disc of lamp light, flat or stood up on the wall. */
         private void glow(float x, float y, float z, float rad, float tiltDeg) {
             Matrix.setIdentityM(model, 0);
             Matrix.translateM(model, 0, x, y, z);
@@ -269,6 +386,16 @@ public class SceneView extends GLSurfaceView {
             GLES20.glUniform3f(uGround, 0.42f, 0.38f, 0.33f);
             GLES20.glUniform1f(uShadow, 0f);
             GLES20.glUniform1f(uGlow, 0f);
+            GLES20.glUniform1i(uShadowMap, 1);
+            if (shadowsOn) {
+                renderShadowMap(0.45f, 0.78f, 0.42f);
+                GLES20.glActiveTexture(GLES20.GL_TEXTURE1);
+                GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, shadowTex);
+                GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
+                GLES20.glUniformMatrix4fv(uLightMvp, 1, false, lightVp, 0);
+            }
+            // After the depth pass, which switches shadows off for itself.
+            GLES20.glUniform1f(uShadowsOn, shadowsOn ? 1f : 0f);
 
             // The floor, faded at its far edge so the room stands on something
             // that has no visible end.
@@ -281,7 +408,7 @@ public class SceneView extends GLSurfaceView {
             mesh(Meshes.FLOOR).draw(aPos, aNrm);
 
             // The grid, on the floor rather than in the air.
-            GLES20.glUniform3f(uColor, 0.300f, 0.210f, 0.140f);
+            GLES20.glUniform3f(uColor, 0.430f, 0.330f, 0.235f);
             GLES20.glUniform1f(uFade, 1f);
             grid.draw(aPos, aNrm);
             GLES20.glUniform1f(uFade, 0f);
@@ -318,7 +445,7 @@ public class SceneView extends GLSurfaceView {
                 GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE);
                 GLES20.glUniform1f(uGlow, 1f);
                 glow(scene.lampX, 0.008f, scene.lampZ, scene.glowRadius, 0f);
-                glow(scene.lampX, 1.15f, scene.wallZ + 0.10f, scene.glowRadius * 0.62f, 90f);
+                glow(scene.lampX, 1.15f, scene.wallZ + 0.10f, scene.glowRadius * 0.95f, 90f);
                 GLES20.glUniform1f(uGlow, 0f);
             }
             GLES20.glDepthMask(true);
@@ -424,7 +551,7 @@ public class SceneView extends GLSurfaceView {
         private static int line(float[] out, int k, float x0, float z0, float x1, float z1) {
             // 0.012 of a unit was under a pixel at this camera and the grid
             // came back as a field of dots. A line has to be a line.
-            float w = 0.06f;
+            float w = 0.035f;
             float[][] quad = {
                 {x0 - w, GRID_Y, z0}, {x0 + w, GRID_Y, z0},
                 {x1 + w, GRID_Y, z1}, {x1 - w, GRID_Y, z1},
