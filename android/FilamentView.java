@@ -412,7 +412,8 @@ public class FilamentView extends SurfaceView implements SurfaceHolder.Callback,
                     .sampler(Texture.Sampler.SAMPLER_2D)
                     .format(Texture.InternalFormat.RGB16F)
                     .build(engine);
-            equirect.setImage(engine, 0, img.width, img.height, 1,
+            // The nine argument form: level, x, y, z, width, height, depth.
+            equirect.setImage(engine, 0, 0, 0, 0, img.width, img.height, 1,
                     new Texture.PixelBufferDescriptor(buf, Texture.Format.RGB, Texture.Type.FLOAT));
 
             prefilter = new IBLPrefilterContext(engine);
