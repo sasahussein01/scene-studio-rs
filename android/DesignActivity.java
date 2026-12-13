@@ -69,6 +69,7 @@ public class DesignActivity extends Activity
 
     private String shotName = "main";
     private boolean wantShot = true;
+    private boolean shotDue;
 
     @Override
     protected void onCreate(Bundle state) {
@@ -83,15 +84,11 @@ public class DesignActivity extends Activity
         // close, or the room is a speck in a letterbox.
         // Orbited to the far side of the room: from the near side the lamp
         // stands between the eye and the table and fills a third of the frame.
-        // The lamp is 2.22 units tall and stands behind the room: with the
-        // eye tilted down its shade fell outside the top of the frame, so the
-        // view is nearly level and looks a little higher.
-        scene.camYaw = 2.5f;
-        scene.camDist = 4.6f;
-        scene.camPitch = 0.15f;
-        scene.lookX = 0.25f;
-        scene.lookY = 1.2f;
-        scene.lookZ = -0.15f;
+        // Only the angle is chosen here. The distance and the point the camera
+        // looks at are measured from the scene and the viewport's shape, so a
+        // wider viewport frames the room closer instead of leaving it small.
+        scene.camYaw = 2.3f;
+        scene.camPitch = 0.12f;
 
         view = new SceneView(this, scene);
         view.setBackgroundColor(PAGE);
@@ -383,8 +380,10 @@ public class DesignActivity extends Activity
             collapseKey.setText(propsFolded ? "\u00AB" : "\u00BB");
             SceneLog.line("studio: properties " + (propsFolded ? "folded" : "open"));
             shotName = propsFolded ? "folded" : "main";
-            wantShot = true;
-            view.requestRender();
+            // The shot waits for the layout pass: the last folded frame was
+            // taken at the click and showed the old width.
+            shotDue = true;
+            root.postDelayed(this, 400);
             return;
         }
         if (TAG_ADD.equals(what)) {
@@ -395,12 +394,17 @@ public class DesignActivity extends Activity
             scene.apply(Scene.ACTION_DELETE);
         }
         shotName = "after";
-        wantShot = true;
-        view.requestRender();
+        shotDue = true;
+        root.postDelayed(this, 400);
     }
 
-    /** Names the viewport with the size it is actually drawn at. */
+    /** Names the viewport with its size, and takes a shot once layout is done. */
     public void run() {
+        if (shotDue) {
+            shotDue = false;
+            wantShot = true;
+            view.requestRender();
+        }
         if (sizeLabel == null || view.getWidth() <= 0) {
             return;
         }

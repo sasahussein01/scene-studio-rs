@@ -116,7 +116,7 @@ public class SceneView extends GLSurfaceView {
             // A thin line stops being a line once it is under a pixel, so the
             // floor fades into the background before it gets that far away.
             + "  float dist = length(u_eye - v_pos);\n"
-            + "  float fade = u_fade * clamp((dist - 2.5) / 5.0, 0.0, 1.0);\n"
+            + "  float fade = u_fade * clamp((dist - 3.0) / 6.0, 0.0, 1.0);\n"
             + "  gl_FragColor = vec4(mix(lit + s, u_bg, fade), 1.0);\n"
             + "}\n";
 
@@ -153,7 +153,40 @@ public class SceneView extends GLSurfaceView {
             // the near chair from swelling to twice the table's size, which is
             // what a wide lens in a short wide viewport does.
             Matrix.perspectiveM(proj, 0, 32f, aspect, 0.1f, 200f);
-            SceneLog.line("renderer: surface " + w + "x" + h);
+            fit(aspect);
+            SceneLog.line("renderer: surface " + w + "x" + h + " distance " + scene.camDist
+                    + " look " + scene.lookX + "," + scene.lookY + "," + scene.lookZ);
+        }
+
+        /**
+         * Frames the scene in whatever viewport it has been given.
+         *
+         * The box is measured from the meshes, the distance is the one where
+         * the box fits both ways, and the camera looks at the middle of the
+         * box. A wider viewport gets a closer camera by itself.
+         */
+        private void fit(float aspect) {
+            float[] b = scene.bounds();
+            if (b == null) {
+                return;
+            }
+            float cx = (b[0] + b[3]) * 0.5f;
+            float cy = (b[1] + b[4]) * 0.5f;
+            float cz = (b[2] + b[5]) * 0.5f;
+            float hx = (b[3] - b[0]) * 0.5f;
+            float hy = (b[4] - b[1]) * 0.5f;
+            float hz = (b[5] - b[2]) * 0.5f;
+            scene.lookX = cx;
+            scene.lookY = cy;
+            scene.lookZ = cz;
+            double vHalf = Math.toRadians(16.0);
+            double hHalf = Math.atan(Math.tan(vHalf) * aspect);
+            float c = Math.abs((float) Math.cos(scene.camYaw));
+            float sn = Math.abs((float) Math.sin(scene.camYaw));
+            float halfW = hx * c + hz * sn;
+            float byHeight = (float) (hy / Math.tan(vHalf));
+            float byWidth = (float) (halfW / Math.tan(hHalf));
+            scene.camDist = Math.max(byHeight, byWidth) * 1.08f;
         }
 
         @Override

@@ -18,10 +18,28 @@ public class Meshes {
     public final float[] verts;
     /** Triangle indices. */
     public final short[] idx;
+    /** The box this mesh occupies, so a camera can frame it without guessing. */
+    public final float minX, minY, minZ, maxX, maxY, maxZ;
 
     private Meshes(float[] v, short[] i) {
         this.verts = v;
         this.idx = i;
+        float lo = Float.MAX_VALUE, hi = -Float.MAX_VALUE;
+        float lx = lo, ly = lo, lz = lo, hx = hi, hy = hi, hz = hi;
+        for (int k = 0; k + 5 < v.length; k += 6) {
+            lx = Math.min(lx, v[k]);
+            hx = Math.max(hx, v[k]);
+            ly = Math.min(ly, v[k + 1]);
+            hy = Math.max(hy, v[k + 1]);
+            lz = Math.min(lz, v[k + 2]);
+            hz = Math.max(hz, v[k + 2]);
+        }
+        minX = lx;
+        maxX = hx;
+        minY = ly;
+        maxY = hy;
+        minZ = lz;
+        maxZ = hz;
     }
 
     private static final java.util.Map<Integer, Meshes> CACHE =
@@ -60,9 +78,11 @@ public class Meshes {
             // A cylinder runs from its y up by its height, not around it: the
             // pole was starting at 0.85 and ending past the shade, which is
             // why the lamp read as a ring with a floating shade.
-            b.cylinder(0f, 0.02f, 0f, 0.34f, 0.06f, 16);
-            b.cylinder(0f, 0.06f, 0f, 0.10f, 1.74f, 12);
-            b.cone(0f, 1.80f, 0f, 0.58f, 0.42f, 18);
+            // A shade, not a spike: wide at the bottom, narrower at the top.
+            b.cylinder(0f, 0f, 0f, 0.36f, 0.05f, 16);
+            b.cylinder(0f, 0.05f, 0f, 0.055f, 1.62f, 12);
+            b.frustum(0f, 1.62f, 0f, 0.46f, 0.22f, 0.44f, 18);
+            b.cylinder(0f, 2.06f, 0f, 0.20f, 0.03f, 16);
         } else {
             b.sphere(0f, 0f, 0f, 0.6f, 18, 12);
         }
@@ -166,6 +186,22 @@ public class Meshes {
                 float nx = (float) Math.cos(a), nz = (float) Math.sin(a);
                 vert(cx + nx * radius, cy, cz + nz * radius, nx, 0, nz);
                 vert(cx + nx * radius, cy + height, cz + nz * radius, nx, 0, nz);
+            }
+            for (int i = 0; i < seg; i++) {
+                int o = base + i * 2;
+                quad(o, o + 2, o + 3, o + 1);
+            }
+        }
+
+        void frustum(float cx, float cy, float cz, float rBottom, float rTop,
+                float height, int seg) {
+            int base = vn;
+            for (int i = 0; i <= seg; i++) {
+                float a = (float) (i * 2.0 * Math.PI / seg);
+                float nx = (float) Math.cos(a), nz = (float) Math.sin(a);
+                float ny = (rBottom - rTop) / Math.max(height, 0.0001f);
+                vert(cx + nx * rBottom, cy, cz + nz * rBottom, nx, ny, nz);
+                vert(cx + nx * rTop, cy + height, cz + nz * rTop, nx, ny, nz);
             }
             for (int i = 0; i < seg; i++) {
                 int o = base + i * 2;

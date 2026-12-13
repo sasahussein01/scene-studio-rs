@@ -65,6 +65,42 @@ public class Scene {
         objects.add(new Obj(1.6f, 0f, -0.6f, 0.86f, 0.84f, 0.79f, Meshes.LAMP, 0f, 1f));
     }
 
+    /**
+     * The box everything in the scene occupies: {minX,minY,minZ,maxX,maxY,maxZ}.
+     *
+     * The camera is framed from this rather than from numbers typed into the
+     * activity, so adding an object or widening the viewport reframes the
+     * scene instead of leaving it small in a corner.
+     */
+    public float[] bounds() {
+        if (objects.isEmpty()) {
+            return null;
+        }
+        float minX = Float.MAX_VALUE, minY = Float.MAX_VALUE, minZ = Float.MAX_VALUE;
+        float maxX = -Float.MAX_VALUE, maxY = -Float.MAX_VALUE, maxZ = -Float.MAX_VALUE;
+        for (int i = 0; i < objects.size(); i++) {
+            Obj o = objects.get(i);
+            Meshes m = Meshes.get(o.mesh);
+            float c = Math.abs((float) Math.cos(o.yaw));
+            float sn = Math.abs((float) Math.sin(o.yaw));
+            float hx = (m.maxX - m.minX) * 0.5f * o.scale;
+            float hy = (m.maxY - m.minY) * 0.5f * o.scale;
+            float hz = (m.maxZ - m.minZ) * 0.5f * o.scale;
+            float cx = o.x + (m.maxX + m.minX) * 0.5f * o.scale;
+            float cy = o.y + (m.maxY + m.minY) * 0.5f * o.scale;
+            float cz = o.z + (m.maxZ + m.minZ) * 0.5f * o.scale;
+            float wx = hx * c + hz * sn;
+            float wz = hx * sn + hz * c;
+            minX = Math.min(minX, cx - wx);
+            maxX = Math.max(maxX, cx + wx);
+            minY = Math.min(minY, cy - hy);
+            maxY = Math.max(maxY, cy + hy);
+            minZ = Math.min(minZ, cz - wz);
+            maxZ = Math.max(maxZ, cz + wz);
+        }
+        return new float[] {minX, minY, minZ, maxX, maxY, maxZ};
+    }
+
     public void apply(int action) {
         if (action == ACTION_ADD) {
             int n = objects.size();
