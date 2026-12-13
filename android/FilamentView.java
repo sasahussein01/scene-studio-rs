@@ -185,7 +185,9 @@ public class FilamentView extends SurfaceView implements SurfaceHolder.Callback,
             renderer.render(view);
             renderer.endFrame();
         }
-        handler.postDelayed(this, 16);
+        // 30 frames a second, not 60: the emulator runs the CPU in software
+        // and a busy render loop starves adb until the harness times out.
+        handler.postDelayed(this, 33);
     }
 
     /**

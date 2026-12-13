@@ -344,7 +344,7 @@ jobs:
           arch: x86_64
           disable-animations: true
           emulator-boot-timeout: 1800
-          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -accel off
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -accel off -memory 4096 -partition-size 4096
           script: |
             set -x
             # His phone is a Samsung SM-A725F: 1080x2314 at density 450,
@@ -397,8 +397,9 @@ jobs:
             # tool adds an object, and the frame after it should show one more.
             adb shell input tap 23 91
             # The add key now fetches a CC0 furniture model on demand: the
-            # glTF, its .bin and its textures. Give the download time.
-            sleep 30
+            # glTF, its .bin and its textures. Give the download time, but not
+            # so long that the emulator sits under a software renderer.
+            sleep 14
             # The texture key: fetches a CC0 wood texture from the library and
             # puts it on the floor. The download takes a few seconds.
             adb shell input tap 23 171
