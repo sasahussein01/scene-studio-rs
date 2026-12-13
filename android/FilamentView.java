@@ -1,0 +1,286 @@
+package com.mostafa.scenestudiorust;
+
+import android.content.Context;
+import android.graphics.Bitmap;
+import android.os.Handler;
+import android.os.Looper;
+import android.view.PixelCopy;
+import android.view.SurfaceHolder;
+import android.view.SurfaceView;
+
+import com.google.android.filament.Camera;
+import com.google.android.filament.Engine;
+import com.google.android.filament.EntityManager;
+import com.google.android.filament.IndirectLight;
+import com.google.android.filament.LightManager;
+import com.google.android.filament.Renderer;
+import com.google.android.filament.Scene;
+import com.google.android.filament.Skybox;
+import com.google.android.filament.SwapChain;
+import com.google.android.filament.View;
+import com.google.android.filament.Viewport;
+import com.google.android.filament.gltfio.AssetLoader;
+import com.google.android.filament.gltfio.FilamentAsset;
+import com.google.android.filament.gltfio.ResourceLoader;
+import com.google.android.filament.gltfio.UbershaderProvider;
+
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.nio.ByteBuffer;
+
+/**
+ * The viewport, drawn by Filament instead of our own GLES code.
+ *
+ * Filament owns the surface and the swap chain, so the frame dump no longer
+ * comes from reading our own GL buffer: it comes from PixelCopy, which is the
+ * only honest way to get a picture of a surface we do not render ourselves.
+ *
+ * The room is lit by one sun with real shadows plus a small ambient term from
+ * a spherical harmonic. That ambient is what keeps the shadowed side from
+ * going black without shipping an environment map.
+ */
+public class FilamentView extends SurfaceView implements SurfaceHolder.Callback, Runnable {
+
+    private static final float SUN_LUX = 90000f;
+    private static final float AMBIENT = 12000f;
+
+    private Engine engine;
+    private Renderer renderer;
+    private Scene scene;
+    private View view;
+    private Camera camera;
+    private SwapChain swapChain;
+    private IndirectLight ambient;
+    private Skybox skybox;
+
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private boolean running;
+    private int width = 1;
+    private int height = 1;
+
+    /** A model waiting to be uploaded on the render loop. */
+    private byte[] pendingGltf;
+    private String[] pendingUris;
+    private byte[][] pendingData;
+    private boolean modelPending;
+    private FilamentAsset asset;
+    private AssetLoader loader;
+    private UbershaderProvider materials;
+
+    /** Set once a model is in the scene, so the camera can frame it. */
+    private float[] bounds;
+
+    public FilamentView(Context context) {
+        super(context);
+        getHolder().addCallback(this);
+        setFocusable(true);
+    }
+
+    @Override
+    public void surfaceCreated(SurfaceHolder holder) {
+        engine = Engine.create();
+        renderer = engine.getRenderer();
+        scene = engine.getScene();
+        view = engine.createView();
+        camera = engine.createCamera(EntityManager.get().create());
+
+        // A sun from the upper left with real cast shadows.
+        int sun = new LightManager.Builder(LightManager.Type.DIRECTIONAL)
+                .color(1.0f, 0.96f, 0.90f)
+                .intensity(SUN_LUX)
+                .direction(-0.55f, -0.62f, -0.56f)
+                .castShadows(true)
+                .build(engine);
+        scene.addEntity(sun);
+
+        // Ambient from a three band spherical harmonic: sky above, warm bounce
+        // below. Cheaper than an environment map and enough to stop the shadow
+        // side reading as black.
+        float[] sh = {
+            0.55f, 0.02f, 0.05f,
+            0.10f, 0.12f, 0.10f,
+            -0.02f, 0.0f, 0.0f,
+        };
+        ambient = new IndirectLight.Builder()
+                .irradiance(3, sh)
+                .intensity(AMBIENT)
+                .build(engine);
+        scene.setIndirectLight(ambient);
+
+        skybox = new Skybox.Builder().color(0.93f, 0.90f, 0.86f, 1.0f).build(engine);
+        scene.setSkybox(skybox);
+
+        view.setScene(scene);
+        view.setCamera(camera);
+        view.setShadowingEnabled(true);
+        view.setViewport(new Viewport(0, 0, width, height));
+
+        camera.setProjection(32.0, (double) width / (double) Math.max(1, height),
+                0.05, 200.0, Camera.Fov.VERTICAL);
+        camera.setExposure(16.0f, 1.0f / 125.0f, 100.0f);
+
+        materials = new UbershaderProvider(engine);
+        loader = new AssetLoader(engine, materials);
+
+        swapChain = engine.createSwapChain(holder.getSurface());
+        SceneLog.line("filament: engine up surface " + width + "x" + height);
+        running = true;
+        handler.post(this);
+    }
+
+    @Override
+    public void surfaceChanged(SurfaceHolder holder, int format, int w, int h) {
+        width = Math.max(1, w);
+        height = Math.max(1, h);
+        if (view != null) {
+            view.setViewport(new Viewport(0, 0, width, height));
+            camera.setProjection(32.0, (double) width / (double) height, 0.05, 200.0,
+                    Camera.Fov.VERTICAL);
+        }
+        frameCamera();
+    }
+
+    @Override
+    public void surfaceDestroyed(SurfaceHolder holder) {
+        running = false;
+        handler.removeCallbacks(this);
+        // The swap chain dies with the surface; the engine is rebuilt when a
+        // new one arrives, which is simpler than patching a half-dead engine.
+        if (engine != null) {
+            engine.destroy();
+            engine = null;
+            asset = null;
+        }
+    }
+
+    @Override
+    public void run() {
+        if (!running || engine == null) {
+            return;
+        }
+        if (modelPending) {
+            uploadModel();
+        }
+        if (renderer.beginFrame(swapChain, System.nanoTime())) {
+            renderer.render(view);
+            renderer.endFrame();
+        }
+        handler.postDelayed(this, 16);
+    }
+
+    /**
+     * A glTF and its external files, from the asset cache. Everything is handed
+     * over as bytes because the loader must not touch the network.
+     */
+    public void setModel(byte[] gltf, String[] uris, byte[][] data) {
+        pendingGltf = gltf;
+        pendingUris = uris;
+        pendingData = data;
+        modelPending = true;
+    }
+
+    private void uploadModel() {
+        modelPending = false;
+        try {
+            if (asset != null) {
+                scene.removeEntities(asset.getEntities());
+                loader.destroyAsset(asset);
+                asset = null;
+            }
+            ByteBuffer gltfBuffer = ByteBuffer.allocateDirect(pendingGltf.length);
+            gltfBuffer.put(pendingGltf);
+            gltfBuffer.position(0);
+            asset = loader.createAsset(gltfBuffer);
+            if (asset == null) {
+                SceneLog.line("filament: createAsset returned null");
+                return;
+            }
+            ResourceLoader resources = new ResourceLoader(engine);
+            for (int i = 0; i < pendingUris.length; i++) {
+                ByteBuffer data = ByteBuffer.allocateDirect(pendingData[i].length);
+                data.put(pendingData[i]);
+                data.position(0);
+                resources.addResourceData(pendingUris[i], data);
+            }
+            resources.loadResources(asset);
+            scene.addEntities(asset.getEntities());
+            bounds = asset.getBoundingBox();
+            SceneLog.line("filament: model " + asset.getEntities().length + " entities box "
+                    + bounds[0] + "," + bounds[1] + "," + bounds[2] + " .. "
+                    + bounds[3] + "," + bounds[4] + "," + bounds[5]);
+            frameCamera();
+        } catch (Throwable t) {
+            SceneLog.line("filament: model failed " + t);
+        }
+    }
+
+    /** Frames whatever is in the scene from the same three quarter view. */
+    private void frameCamera() {
+        if (camera == null) {
+            return;
+        }
+        float cx = 0f, cy = 1.2f, cz = 0f, size = 2.5f;
+        if (bounds != null) {
+            cx = (bounds[0] + bounds[3]) * 0.5f;
+            cy = (bounds[1] + bounds[4]) * 0.5f;
+            cz = (bounds[2] + bounds[5]) * 0.5f;
+            size = Math.max(bounds[3] - bounds[0], Math.max(bounds[4] - bounds[1],
+                    bounds[5] - bounds[2]));
+            if (size <= 0f) {
+                size = 2.5f;
+            }
+        }
+        double dist = size * 2.1;
+        double yaw = 2.3;
+        double pitch = 0.30;
+        double ex = cx + Math.cos(yaw) * Math.cos(pitch) * dist;
+        double ey = cy + Math.sin(pitch) * dist;
+        double ez = cz + Math.sin(yaw) * Math.cos(pitch) * dist;
+        camera.lookAt(ex, ey, ez, cx, cy, cz, 0.0, 1.0, 0.0);
+    }
+
+    /** Writes the surface to a PNG in the app's files dir, for the harness. */
+    public void capture(final String name) {
+        if (getWidth() == 0 || getHeight() == 0) {
+            SceneLog.line("filament: capture " + name + " skipped, no surface");
+            return;
+        }
+        final Bitmap bitmap = Bitmap.createBitmap(getWidth(), getHeight(), Bitmap.Config.ARGB_8888);
+        PixelCopy.request(this, bitmap, new CopyDone(this, bitmap, name),
+                new Handler(Looper.getMainLooper()));
+    }
+
+    /** PixelCopy's callback; a named class because this toolchain has no lambdas. */
+    static final class CopyDone implements PixelCopy.OnPixelCopyFinishedListener {
+        private final FilamentView owner;
+        private final Bitmap bitmap;
+        private final String name;
+
+        CopyDone(FilamentView owner, Bitmap bitmap, String name) {
+            this.owner = owner;
+            this.bitmap = bitmap;
+            this.name = name;
+        }
+
+        public void onPixelCopyFinished(int result) {
+            if (result != PixelCopy.SUCCESS) {
+                SceneLog.line("filament: copy " + name + " failed " + result);
+                return;
+            }
+            try {
+                File out = new File(owner.getContext().getFilesDir(), "frame-" + name + ".png");
+                ByteArrayOutputStream png = new ByteArrayOutputStream();
+                bitmap.compress(Bitmap.CompressFormat.PNG, 100, png);
+                FileOutputStream file = new FileOutputStream(out);
+                file.write(png.toByteArray());
+                file.close();
+                SceneLog.line("filament: frame " + name + " " + bitmap.getWidth() + "x"
+                        + bitmap.getHeight() + " " + png.size() + " bytes");
+            } catch (IOException e) {
+                SceneLog.line("filament: write " + name + " failed " + e);
+            }
+        }
+    }
+}
