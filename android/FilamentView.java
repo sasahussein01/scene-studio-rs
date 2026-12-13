@@ -98,6 +98,14 @@ public class FilamentView extends SurfaceView implements SurfaceHolder.Callback,
         // calls the first Engine.create() dies with UnsatisfiedLinkError.
         com.google.android.filament.Filament.init();
         com.google.android.filament.gltfio.Gltfio.init();
+        // The IBL prefilter's natives live in filament-utils-jni, which no
+        // other call in this app had loaded: the class that loads it is
+        // Kotlin, so ask for the library directly instead.
+        try {
+            System.loadLibrary("filament-utils-jni");
+        } catch (Throwable t) {
+            SceneLog.line("filament: utils lib " + t);
+        }
         try {
             start();
         } catch (Throwable t) {
