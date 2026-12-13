@@ -99,7 +99,7 @@ public class Meshes {
         } else if (id == RUG) {
             b.box(0f, 0.012f, 0f, 3.0f, 0.024f, 2.1f);
         } else if (id == WALL) {
-            b.box(0f, 2.0f, 0f, 14f, 4.0f, 0.14f);
+            b.box(0f, 4.0f, 0f, 40f, 8.0f, 0.14f);
         } else if (id == SIDEWALL) {
             b.box(0f, 1.5f, 0f, 0.14f, 3.0f, 5.4f);
         } else {

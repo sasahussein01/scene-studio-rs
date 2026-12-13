@@ -127,7 +127,7 @@ public class SceneView extends GLSurfaceView {
             + "  vec3 h = normalize(u_sun + v);\n"
             + "  float s = pow(max(dot(n, h), 0.0), 48.0) * 0.20;\n"
             + "  float dist = length(u_eye - v_pos);\n"
-            + "  float fade = u_fade * clamp((dist - 5.0) / 6.0, 0.0, 1.0);\n"
+            + "  float fade = u_fade * clamp((dist - 8.0) / 16.0, 0.0, 1.0);\n"
             + "  if (u_shadow > 0.5) {\n"
             // A soft disc under each object: what makes furniture sit on a
             // floor instead of hover over it.
@@ -251,12 +251,12 @@ public class SceneView extends GLSurfaceView {
             Matrix.multiplyMM(mvp, 0, vp, 0, model, 0);
             GLES20.glUniformMatrix4fv(uMvp, 1, false, mvp, 0);
             GLES20.glUniformMatrix4fv(uModel, 1, false, model, 0);
-            GLES20.glUniform3f(uColor, 0.925f, 0.898f, 0.852f);
+            GLES20.glUniform3f(uColor, 0.620f, 0.592f, 0.548f);
             GLES20.glUniform1f(uFade, 1f);
             mesh(Meshes.FLOOR).draw(aPos, aNrm);
 
             // The grid, on the floor rather than in the air.
-            GLES20.glUniform3f(uColor, 0.78f, 0.75f, 0.70f);
+            GLES20.glUniform3f(uColor, 0.430f, 0.405f, 0.372f);
             GLES20.glUniform1f(uFade, 1f);
             grid.draw(aPos, aNrm);
             GLES20.glUniform1f(uFade, 0f);
