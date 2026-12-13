@@ -84,11 +84,11 @@ public class DesignActivity extends Activity
         // Orbited to the far side of the room: from the near side the lamp
         // stands between the eye and the table and fills a third of the frame.
         scene.camYaw = 2.5f;
-        scene.camDist = 4.1f;
-        scene.camPitch = 0.28f;
-        scene.lookX = 0.35f;
-        scene.lookY = 1.15f;
-        scene.lookZ = -0.1f;
+        scene.camDist = 4.6f;
+        scene.camPitch = 0.26f;
+        scene.lookX = 0.25f;
+        scene.lookY = 1.05f;
+        scene.lookZ = -0.15f;
 
         view = new SceneView(this, scene);
         view.setBackgroundColor(PAGE);
