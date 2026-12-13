@@ -150,6 +150,9 @@ public class FilamentView extends SurfaceView implements SurfaceHolder.Callback,
         SceneLog.line("filament: engine up surface " + width + "x" + height);
         running = true;
         handler.post(this);
+        // Always leave a frame behind, even if nothing is tapped: the harness
+        // and I both need to see what the renderer produced.
+        handler.postDelayed(new Shot(this, "main"), 1500);
     }
 
     @Override
@@ -280,6 +283,21 @@ public class FilamentView extends SurfaceView implements SurfaceHolder.Callback,
         final Bitmap bitmap = Bitmap.createBitmap(getWidth(), getHeight(), Bitmap.Config.ARGB_8888);
         PixelCopy.request(this, bitmap, new CopyDone(this, bitmap, name),
                 new Handler(Looper.getMainLooper()));
+    }
+
+    /** A delayed capture, as a named class: no lambdas in this toolchain. */
+    static final class Shot implements Runnable {
+        private final FilamentView owner;
+        private final String name;
+
+        Shot(FilamentView owner, String name) {
+            this.owner = owner;
+            this.name = name;
+        }
+
+        public void run() {
+            owner.capture(name);
+        }
     }
 
     /** PixelCopy's callback; a named class because this toolchain has no lambdas. */

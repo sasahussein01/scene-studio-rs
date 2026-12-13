@@ -1,6 +1,6 @@
 [package]
 name = "scenestudio"
-version = "0.175.8"
+version = "0.175.9"
 edition = "2021"
 publish = false
 
