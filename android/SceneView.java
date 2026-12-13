@@ -180,7 +180,7 @@ public class SceneView extends GLSurfaceView {
             + "  if (u_tex_mode > 0.5) {\n"
             + "    vec2 uv = v_pos.xz * u_tex_scale;\n"
             + "    if (u_tex_mode > 1.5) { uv = v_pos.xy * u_tex_scale; }\n"
-            + "    albedo = u_color * (0.62 + 0.76 * texture2D(u_tex, uv).rgb);\n"
+            + "    albedo = u_color * (0.80 + 0.36 * texture2D(u_tex, uv).rgb);\n"
             + "  }\n"
             + "  vec3 lit = albedo * (amb + d * 0.9 * sh);\n"
             + "  vec3 v = normalize(u_eye - v_pos);\n"
